@@ -143,6 +143,7 @@ Google 登录是可选的，可以和 GitHub 同时用，也可以单独用。�
 | `PLAINMOTE_PUBLIC_URL` | 对外的 HTTP(S) origin，用于生成分享地址和 OAuth 回调地址 |
 | `PLAINMOTE_BLOB_ENDPOINT` | S3 兼容服务端点 |
 | `PLAINMOTE_BLOB_BUCKET` | Bucket 名称 |
+| `PLAINMOTE_R2_ANALYTICS_TOKEN` | 可选。管理端查询 R2 桶指标使用的 Cloudflare Account Analytics Read 令牌，授权范围限定在桶所属账户。 |
 | `PLAINMOTE_BLOB_ACCESS_KEY` | Access Key ID |
 | `PLAINMOTE_BLOB_SECRET_KEY` | Secret Access Key |
 | `PLAINMOTE_TOKEN_KEY` | 32 字节的 Token 加密密钥（64 位十六进制或 Base64），见下文 |

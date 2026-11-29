@@ -292,78 +292,10 @@ DELETE FROM resources WHERE id = ANY($1::uuid[]) RETURNING content_key
 // pruneTrash permanently removes trashed resources older than TrashRetention,
 // in batches, dropping their stored objects after the database rows are gone.
 func (d *Store) pruneTrash(ctx context.Context, conn *pgxpool.Conn, now time.Time) (int64, error) {
-	cutoff := now.Add(-TrashRetention)
-	var removed int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return removed, nil
-		}
-		rows, err := conn.Query(ctx, `
-SELECT id FROM resources
-WHERE deleted_at IS NOT NULL AND deleted_at < $1
-ORDER BY deleted_at
-LIMIT $2
-`, cutoff, pruneBatch)
-		if err != nil {
-			return removed, err
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return removed, err
-		}
-		if len(ids) == 0 {
-			return removed, nil
-		}
-		var keys []string
-		var batchRemoved int64
-		if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-			// Lock only rows still trashed past the cutoff: an owner restoring
-			// a resource concurrently is never raced into deletion.
-			rows, err := tx.Query(ctx, `
-SELECT id FROM resources
-WHERE id = ANY($1::uuid[]) AND deleted_at IS NOT NULL AND deleted_at < $2
-FOR UPDATE
-`, ids, cutoff)
-			if err != nil {
-				return err
-			}
-			locked, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			if err != nil {
-				return err
-			}
-			if len(locked) == 0 {
-				return nil
-			}
-			rows, err = tx.Query(ctx, `
-DELETE FROM resource_versions WHERE resource_id = ANY($1::uuid[]) RETURNING content_key
-`, locked)
-			if err != nil {
-				return err
-			}
-			history, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			if err != nil {
-				return err
-			}
-			rows, err = tx.Query(ctx, `
-DELETE FROM resources WHERE id = ANY($1::uuid[]) RETURNING content_key
-`, locked)
-			if err != nil {
-				return err
-			}
-			current, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			if err != nil {
-				return err
-			}
-			batchRemoved = int64(len(current))
-			keys = append(history, current...)
-			return nil
-		}); err != nil {
-			return removed, err
-		}
-		d.dropObjects(ctx, keys)
-		removed += batchRemoved
-		if len(ids) < pruneBatch {
-			return removed, nil
-		}
-	}
+	// The outer predicate rechecks a row restored while the DELETE waited.
+	// FK cascades enqueue historical bodies in the same transaction.
+	return deleteInBatches(ctx, conn, `
+DELETE FROM resources WHERE deleted_at < $1 AND id IN (
+  SELECT id FROM resources WHERE deleted_at < $1 ORDER BY deleted_at LIMIT $2
+)`, now.Add(-TrashRetention))
 }

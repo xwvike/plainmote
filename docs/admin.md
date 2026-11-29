@@ -142,6 +142,8 @@ An authenticated request that fails receives `{"error": "<code>", "message": "<d
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/_admin/v1/overview` | Deployment overview |
+| `GET` | `/_admin/v1/storage/r2` | Cloudflare bucket metrics |
+| `GET` | `/_admin/v1/storage/reconcile` | Compare bucket objects and database references |
 | `GET` | `/_admin/v1/users` | List accounts |
 | `GET` | `/_admin/v1/users/{id}` | Account details |
 | `POST` | `/_admin/v1/users/{id}/suspend` | Suspend an account |
@@ -285,6 +287,7 @@ No endpoint returns a share link's token or address.
     "history_keep": 10,
     "history_retention_days": 30
   },
+  "storage_capabilities": { "r2_analytics": true, "reconcile": true },
   "health": { "database": "ok", "object_storage": "ok" },
   "users": { "total": 12, "suspended": 0, "signed_in_last_30d": 7, "master_password": 3 },
   "resources": { "total": 84, "taken_down": 0, "current_bytes": 5996544, "history_bytes": 8540160, "history_versions": 41, "quick_shares": 5, "encrypted": 9 },
@@ -303,6 +306,14 @@ No endpoint returns a share link's token or address.
 - `users.master_password`: accounts that have set a master password. `resources.quick_shares`: signed-in quick shares not yet kept, which `resources.total` includes; `resources.encrypted`: end-to-end encrypted resources, quick shares among them.
 - `anonymous`: the number of live quick shares made without signing in, the storage they use and the anonymous allowance. Signed-in users' quick shares count toward their own accounts.
 - `prune`: the result of the most recent scheduled cleanup since the process started; `null` before the first one.
+
+### Bucket metrics and reconciliation
+
+The tracked resource total is `resources.current_bytes + anonymous.bytes + resources.history_bytes`. It includes current content in the trash. The optional `storage_capabilities` field identifies the supported admin endpoints.
+
+`GET /_admin/v1/storage/r2` returns the bucket, the reporting interval, its latest storage sample (time, object count, payload and metadata bytes), and operation counts by action and class. Set the server-side `PLAINMOTE_R2_ANALYTICS_TOKEN` to a Cloudflare **Account Analytics Read** token scoped to the R2 account. The account and jurisdiction are inferred from the R2 endpoint. The default interval is the last 30 days. Optional RFC 3339 parameters `from` (inclusive) and `to` (exclusive) select up to 31 days. A missing sample is returned as `storage: null`. Unknown actions are included under `other`. Counts reflect requests in the selected period. Billing can apply additional rules. [Cloudflare R2 metrics](https://developers.cloudflare.com/r2/platform/metrics-analytics/)
+
+`GET /_admin/v1/storage/reconcile` lists the configured bucket on demand and compares object keys and sizes with a database snapshot. It returns totals for the bucket, unreferenced objects, missing published bodies and size mismatches. Staging reservations and pending deletions are recognized. Bucket listing requires ListObjects permission and incurs Class A operations on R2. Concurrent writes or a shared bucket can produce discrepancies. Repeat the scan after writes settle before investigating persistent differences. The scan only reads metadata.
 
 ### Accounts
 

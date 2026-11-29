@@ -264,3 +264,26 @@ func (s *S3) Ping(ctx context.Context) error {
 	_, err := s.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(s.bucket)})
 	return err
 }
+
+// WalkObjects lists metadata in key order for a general-purpose S3/R2 bucket.
+func (s *S3) WalkObjects(ctx context.Context, visit func(string, int64) error) error {
+	pages := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket)}, func(o *s3.ListObjectsV2PaginatorOptions) { o.StopOnDuplicateToken = true })
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return err
+		}
+		for _, object := range page.Contents {
+			if object.Key == nil || object.Size == nil {
+				return errors.New("incomplete object listing")
+			}
+			if err := visit(*object.Key, *object.Size); err != nil {
+				return err
+			}
+		}
+		if aws.ToBool(page.IsTruncated) && !pages.HasMorePages() {
+			return errors.New("incomplete object listing")
+		}
+	}
+	return nil
+}

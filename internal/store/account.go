@@ -170,7 +170,6 @@ WITH removed AS (
   INSERT INTO blob_garbage(key, since, not_before)
   SELECT staging_key, $2, expires_at
   FROM removed
-  WHERE expires_at > $2
   ON CONFLICT (key) DO UPDATE
     SET not_before = GREATEST(COALESCE(blob_garbage.not_before, EXCLUDED.not_before), EXCLUDED.not_before)
 )

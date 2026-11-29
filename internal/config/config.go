@@ -22,6 +22,7 @@ type Config struct {
 	DatabaseURL      string
 	BlobEndpoint     string
 	BlobBucket       string
+	R2AnalyticsToken string
 	BlobRegion       string
 	BlobAccessKey    string
 	BlobSecretKey    string
@@ -67,18 +68,19 @@ const DefaultSourceURL = "https://github.com/xwvike/plainmote"
 // has no configuration file and no writable local state.
 func Load() (Config, error) {
 	cfg := Config{
-		Listen:        env("PLAINMOTE_LISTEN", ":8964"),
-		DatabaseURL:   strings.TrimSpace(os.Getenv("DATABASE_URL")),
-		BlobEndpoint:  strings.TrimSpace(os.Getenv("PLAINMOTE_BLOB_ENDPOINT")),
-		BlobBucket:    strings.TrimSpace(os.Getenv("PLAINMOTE_BLOB_BUCKET")),
-		BlobRegion:    env("PLAINMOTE_BLOB_REGION", "auto"),
-		BlobAccessKey: strings.TrimSpace(os.Getenv("PLAINMOTE_BLOB_ACCESS_KEY")),
-		BlobSecretKey: strings.TrimSpace(os.Getenv("PLAINMOTE_BLOB_SECRET_KEY")),
-		PublicURL:     strings.TrimRight(strings.TrimSpace(os.Getenv("PLAINMOTE_PUBLIC_URL")), "/"),
-		GitHubID:      strings.TrimSpace(os.Getenv("GITHUB_CLIENT_ID")),
-		GitHubSecret:  strings.TrimSpace(os.Getenv("GITHUB_CLIENT_SECRET")),
-		GoogleID:      strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
-		GoogleSecret:  strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
+		Listen:           env("PLAINMOTE_LISTEN", ":8964"),
+		DatabaseURL:      strings.TrimSpace(os.Getenv("DATABASE_URL")),
+		BlobEndpoint:     strings.TrimSpace(os.Getenv("PLAINMOTE_BLOB_ENDPOINT")),
+		R2AnalyticsToken: strings.TrimSpace(os.Getenv("PLAINMOTE_R2_ANALYTICS_TOKEN")),
+		BlobBucket:       strings.TrimSpace(os.Getenv("PLAINMOTE_BLOB_BUCKET")),
+		BlobRegion:       env("PLAINMOTE_BLOB_REGION", "auto"),
+		BlobAccessKey:    strings.TrimSpace(os.Getenv("PLAINMOTE_BLOB_ACCESS_KEY")),
+		BlobSecretKey:    strings.TrimSpace(os.Getenv("PLAINMOTE_BLOB_SECRET_KEY")),
+		PublicURL:        strings.TrimRight(strings.TrimSpace(os.Getenv("PLAINMOTE_PUBLIC_URL")), "/"),
+		GitHubID:         strings.TrimSpace(os.Getenv("GITHUB_CLIENT_ID")),
+		GitHubSecret:     strings.TrimSpace(os.Getenv("GITHUB_CLIENT_SECRET")),
+		GoogleID:         strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_ID")),
+		GoogleSecret:     strings.TrimSpace(os.Getenv("GOOGLE_CLIENT_SECRET")),
 	}
 
 	for _, required := range []struct{ name, value string }{

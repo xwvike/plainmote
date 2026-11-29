@@ -475,3 +475,21 @@ func TestAdminSeesEncryptionWithoutKeys(t *testing.T) {
 		t.Fatalf("lookup with a key after #: %d %s", status, body)
 	}
 }
+
+func TestAdminStorageEndpoints(t *testing.T) {
+	db, _, resource := testDatabase(t)
+	client := newAdminClient(t, db)
+	for _, path := range []string{"/_admin/v1/storage/r2", "/_admin/v1/storage/reconcile"} {
+		if response := client.serve(httptest.NewRequest(http.MethodGet, "https://cfg.test"+path, nil)); response.Code != http.StatusNotFound {
+			t.Fatalf("unsigned %s returned %d", path, response.Code)
+		}
+	}
+	status, usage, _ := client.call(http.MethodGet, "/_admin/v1/storage/r2", nil)
+	if status != http.StatusServiceUnavailable || usage["error"] != "analytics_unconfigured" {
+		t.Fatalf("disabled: %d %+v", status, usage)
+	}
+	status, scan, body := client.call(http.MethodGet, "/_admin/v1/storage/reconcile", nil)
+	if status != http.StatusOK || scan["bucket"].(map[string]any)["objects"] != float64(1) || strings.Contains(body, resource.ContentKey) {
+		t.Fatalf("scan: %d %s", status, body)
+	}
+}

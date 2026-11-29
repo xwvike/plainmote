@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -260,6 +261,10 @@ func (q adminRequest) route(parts []string) {
 	switch {
 	case is(http.MethodGet, 1) && parts[0] == "overview":
 		q.overview()
+	case is(http.MethodGet, 2) && parts[0] == "storage" && parts[1] == "r2":
+		q.r2Usage()
+	case is(http.MethodGet, 2) && parts[0] == "storage" && parts[1] == "reconcile":
+		q.reconcileStorage()
 	case is(http.MethodGet, 1) && parts[0] == "users":
 		q.users()
 	case is(http.MethodGet, 2) && parts[0] == "users":
@@ -328,14 +333,63 @@ func (q adminRequest) overview() {
 			"history_keep":           store.HistoryKeep,
 			"history_retention_days": int(store.HistoryRetention / (24 * time.Hour)),
 		},
-		"health":    map[string]string{"database": database, "object_storage": objects},
-		"users":     overview.Users,
-		"resources": overview.Resources,
-		"links":     overview.Links,
-		"access":    overview.Access,
-		"anonymous": overview.Anonymous,
-		"prune":     lastPrune,
+		"storage_capabilities": map[string]bool{"r2_analytics": a.cfg.R2Analytics != nil, "reconcile": true},
+		"health":               map[string]string{"database": database, "object_storage": objects},
+		"users":                overview.Users,
+		"resources":            overview.Resources,
+		"links":                overview.Links,
+		"access":               overview.Access,
+		"anonymous":            overview.Anonymous,
+		"prune":                lastPrune,
 	})
+}
+
+func (q adminRequest) r2Usage() {
+	client := q.app.cfg.R2Analytics
+	if client == nil {
+		q.fail(http.StatusServiceUnavailable, "analytics_unconfigured", "R2 analytics is not configured")
+		return
+	}
+	values := q.r.URL.Query()
+	to := q.now.UTC().Truncate(time.Second)
+	var err error
+	if raw := values.Get("to"); raw != "" {
+		to, err = time.Parse(time.RFC3339, raw)
+	}
+	if err != nil || to.After(q.now) {
+		q.fail(http.StatusBadRequest, "bad_range", "invalid end time")
+		return
+	}
+	from := to.AddDate(0, 0, -30)
+	if raw := values.Get("from"); raw != "" {
+		from, err = time.Parse(time.RFC3339, raw)
+	}
+	if err != nil || !from.Before(to) || to.Sub(from) > 31*24*time.Hour {
+		q.fail(http.StatusBadRequest, "bad_range", "expected an interval of up to 31 days")
+		return
+	}
+	result, err := client.Usage(q.r.Context(), from.UTC(), to.UTC())
+	if err != nil {
+		q.fail(http.StatusBadGateway, "analytics_unavailable", "Cloudflare analytics is unavailable")
+		return
+	}
+	q.json(http.StatusOK, result)
+}
+
+func (q adminRequest) reconcileStorage() {
+	if !q.app.auditStorage.TryLock() {
+		q.fail(http.StatusConflict, "scan_running", "a storage reconciliation is running")
+		return
+	}
+	defer q.app.auditStorage.Unlock()
+	ctx, cancel := context.WithTimeout(q.r.Context(), 25*time.Second)
+	defer cancel()
+	result, err := q.app.db.Reconcile(ctx)
+	if err != nil {
+		q.failWith(err)
+		return
+	}
+	q.json(http.StatusOK, result)
 }
 
 func (q adminRequest) users() {

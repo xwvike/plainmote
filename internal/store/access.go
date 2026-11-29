@@ -471,13 +471,14 @@ WHERE id IN (SELECT id FROM account_exports WHERE created_at < $1 ORDER BY creat
 }
 
 // deleteInBatches keeps a months-old backlog from becoming one long transaction.
-func deleteInBatches(ctx context.Context, conn *pgxpool.Conn, statement string, cutoff time.Time) (int64, error) {
+func deleteInBatches(ctx context.Context, conn *pgxpool.Conn, statement string, cutoff time.Time, extra ...any) (int64, error) {
+	args := append([]any{cutoff, pruneBatch}, extra...)
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
 			return total, nil
 		}
-		tag, err := conn.Exec(ctx, statement, cutoff, pruneBatch)
+		tag, err := conn.Exec(ctx, statement, args...)
 		if err != nil {
 			return total, err
 		}

@@ -155,7 +155,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS folders_child_name_idx ON folders(owner_id, pa
 ALTER TABLE resources ADD COLUMN IF NOT EXISTS folder_id UUID REFERENCES folders(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS resources_owner_folder_idx ON resources(owner_id, folder_id) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS resources_owner_folder_created_idx ON resources(owner_id, folder_id, created_at DESC, id DESC) WHERE deleted_at IS NULL;
--- Objects whose delete failed once no row pointed at them any more. The
+-- Durable deletion intents and uncertain publications. The
 -- prune deletes them again. Keys are made new for every write, so none of
 -- these can come back into use. not_before defers deletion until a presigned
 -- URL for the key can no longer overwrite it.
@@ -527,3 +527,34 @@ ALTER TABLE staged_uploads ALTER COLUMN owner_id DROP NOT NULL;
 ALTER TABLE staged_uploads ADD COLUMN IF NOT EXISTS staging_cleaned_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS staged_uploads_owner_idx ON staged_uploads(owner_id) WHERE committed_at IS NULL;
 CREATE INDEX IF NOT EXISTS staged_uploads_expiry_idx ON staged_uploads(expires_at);
+
+CREATE INDEX IF NOT EXISTS resources_content_key_idx ON resources(content_key);
+CREATE INDEX IF NOT EXISTS resource_versions_content_key_idx ON resource_versions(content_key);
+
+-- Keep the deletion intent across crashes, including deletes by FK cascade.
+-- A regular save has already filed the previous head as a historical version.
+CREATE OR REPLACE FUNCTION queue_retired_content() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'resources' THEN
+    IF EXISTS (SELECT 1 FROM resource_versions WHERE resource_id = OLD.id
+               AND version = OLD.version AND content_key = OLD.content_key) THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+  INSERT INTO blob_garbage(key, since) VALUES (OLD.content_key, now())
+  ON CONFLICT (key) DO UPDATE SET since = EXCLUDED.since;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS queue_resource_delete ON resources;
+CREATE TRIGGER queue_resource_delete AFTER DELETE ON resources
+FOR EACH ROW WHEN (OLD.content_key <> '') EXECUTE FUNCTION queue_retired_content();
+DROP TRIGGER IF EXISTS queue_version_delete ON resource_versions;
+CREATE TRIGGER queue_version_delete AFTER DELETE ON resource_versions
+FOR EACH ROW WHEN (OLD.content_key <> '') EXECUTE FUNCTION queue_retired_content();
+DROP TRIGGER IF EXISTS queue_resource_replace ON resources;
+CREATE TRIGGER queue_resource_replace AFTER UPDATE OF content_key ON resources
+FOR EACH ROW WHEN (OLD.content_key <> '' AND OLD.content_key <> NEW.content_key) EXECUTE FUNCTION queue_retired_content();
+DROP TRIGGER IF EXISTS queue_version_replace ON resource_versions;
+CREATE TRIGGER queue_version_replace AFTER UPDATE OF content_key ON resource_versions
+FOR EACH ROW WHEN (OLD.content_key <> '' AND OLD.content_key <> NEW.content_key) EXECUTE FUNCTION queue_retired_content();

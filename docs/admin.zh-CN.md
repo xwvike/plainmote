@@ -142,6 +142,8 @@ PLAINMOTE-ADMIN-V1
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/_admin/v1/overview` | 部署概况 |
+| `GET` | `/_admin/v1/storage/r2` | Cloudflare 桶用量和操作次数 |
+| `GET` | `/_admin/v1/storage/reconcile` | 核对存储桶对象与数据库引用 |
 | `GET` | `/_admin/v1/users` | 账号列表 |
 | `GET` | `/_admin/v1/users/{id}` | 账号详情 |
 | `POST` | `/_admin/v1/users/{id}/suspend` | 停用账号 |
@@ -285,6 +287,7 @@ PLAINMOTE-ADMIN-V1
     "history_keep": 10,
     "history_retention_days": 30
   },
+  "storage_capabilities": { "r2_analytics": true, "reconcile": true },
   "health": { "database": "ok", "object_storage": "ok" },
   "users": { "total": 12, "suspended": 0, "signed_in_last_30d": 7, "master_password": 3 },
   "resources": { "total": 84, "taken_down": 0, "current_bytes": 5996544, "history_bytes": 8540160, "history_versions": 41, "quick_shares": 5, "encrypted": 9 },
@@ -303,6 +306,14 @@ PLAINMOTE-ADMIN-V1
 - `users.master_password`：已设置主密码的账号数量。`resources.quick_shares`：尚未转为资源的登录用户快速分享数量，已计入 `resources.total`；`resources.encrypted`：端到端加密的资源数量，含快速分享。
 - `anonymous`：未登录创建的有效快速分享数量、其占用的容量与匿名额度上限。登录用户的快速分享计入各自账号。
 - `prune`：本进程启动后最近一次定时清理的结果，尚未清理时为 `null`。
+
+### 桶用量与对账
+
+已登记的资源容量为 `resources.current_bytes + anonymous.bytes + resources.history_bytes`，包含回收站中的当前内容。概况中的可选字段 `storage_capabilities` 表示服务支持哪些存储管理接口。
+
+`GET /_admin/v1/storage/r2` 返回桶名、统计时段、时段内最近一次存储采样的时间、对象数、内容与元数据字节数，以及按操作名称和类别汇总的请求数。在服务端将 `PLAINMOTE_R2_ANALYTICS_TOKEN` 设为限本 R2 账户的 **Account Analytics Read** 令牌。服务从 R2 端点识别账户和地域。默认查询最近 30 天，可用 RFC 3339 格式的 `from`（含）和 `to`（不含）指定最长 31 天的区间。没有存储样本时返回 `storage: null`。未知操作计入 `other`。请求数按查询时段汇总，账单另有计费规则。[Cloudflare R2 指标](https://developers.cloudflare.com/r2/platform/metrics-analytics/)
+
+`GET /_admin/v1/storage/reconcile` 按需列举配置的桶，与数据库快照逐键核对大小，汇总桶内对象、无引用对象、缺失的已发布对象和大小不符的对象。对账识别临时上传与待删除队列。列举需要 ListObjects 权限，在 R2 计入 A 类操作。并发写入或与其他应用共享桶可能造成差异，应在写入平稳后复查。接口只读取元数据。
 
 ### 账号
 

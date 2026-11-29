@@ -344,49 +344,15 @@ func (d *Store) ClaimAnonymousPaste(ctx context.Context, userID, resourceID stri
 // The rows go first and the objects after, so a failure here leaves an object
 // nothing points at rather than a row pointing at nothing.
 func (d *Store) pruneAnonymous(ctx context.Context, conn *pgxpool.Conn, now time.Time) (int64, error) {
-	var removed int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return removed, nil
-		}
-		rows, err := conn.Query(ctx, `
-DELETE FROM resources
-WHERE id IN (
+	return deleteInBatches(ctx, conn, `
+DELETE FROM resources WHERE owner_id = $3 AND id IN (
   SELECT r.id FROM resources r
-  WHERE r.owner_id = $1
-    AND NOT EXISTS (
-      SELECT 1 FROM links l
-      WHERE l.resource_id = r.id
-        AND l.revoked_at IS NULL
-        AND (l.expires_at IS NULL OR l.expires_at > $2)
-    )
-  ORDER BY r.created_at
-  LIMIT $3
-)
-RETURNING content_key
-`, AnonymousUserID, now, pruneBatch)
-		if err != nil {
-			return removed, err
-		}
-		var keys []string
-		for rows.Next() {
-			var key string
-			if err := rows.Scan(&key); err != nil {
-				rows.Close()
-				return removed, err
-			}
-			keys = append(keys, key)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return removed, err
-		}
-		d.dropObjects(ctx, keys)
-		removed += int64(len(keys))
-		if len(keys) < pruneBatch {
-			return removed, nil
-		}
-	}
+  WHERE r.owner_id = $3 AND NOT EXISTS (
+    SELECT 1 FROM links l WHERE l.resource_id = r.id
+    AND l.revoked_at IS NULL AND (l.expires_at IS NULL OR l.expires_at > $1)
+  )
+  ORDER BY r.created_at LIMIT $2
+)`, now, AnonymousUserID)
 }
 
 // pasteLinkError reads a quick share whose address can no longer be decrypted

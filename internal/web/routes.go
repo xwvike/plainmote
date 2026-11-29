@@ -14,13 +14,15 @@ import (
 	"time"
 
 	"plainmote/internal/auth"
+	"plainmote/internal/r2analytics"
 	"plainmote/internal/store"
 	"plainmote/internal/upstream"
 )
 
 type App struct {
-	cfg Config
-	db  *store.Store
+	auditStorage sync.Mutex
+	cfg          Config
+	db           *store.Store
 	// clientDocs fetches MCP clients' metadata documents: small, and only
 	// from public addresses.
 	clientDocs documentFetcher
@@ -46,9 +48,10 @@ type Link = store.Link
 type AccessLog = store.AccessLog
 
 type Config struct {
-	PublicURL  string
-	SessionTTL time.Duration
-	MaxContent int64
+	R2Analytics *r2analytics.Client
+	PublicURL   string
+	SessionTTL  time.Duration
+	MaxContent  int64
 	// Google sign-in is on when both halves of its client are set.
 	GoogleClientID     string
 	GoogleClientSecret string
@@ -61,18 +64,18 @@ type Config struct {
 	LogRetention       time.Duration
 	Operator           string
 	ContactEmail       string
-	SourceURL    string
-	BlobEndpoint string
+	SourceURL          string
+	BlobEndpoint       string
 	// DirectUpload enables browser-to-S3 presigned PUT uploads even when
 	// BlobEndpoint is not https:// (for example in tests).
 	DirectUpload bool
 	// The admin interface exists only when there is a key to call it with.
 	AdminKeys    []ed25519.PublicKey
 	AdminOrigins []string
-	Version     string
-	Revision    string
-	StartedAt   time.Time
-	IndexNowKey string
+	Version      string
+	Revision     string
+	StartedAt    time.Time
+	IndexNowKey  string
 }
 
 func New(cfg Config, db *store.Store, github *auth.GitHub) *App {

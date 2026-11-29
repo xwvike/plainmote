@@ -174,7 +174,7 @@ func (d *Store) dropObjects(ctx context.Context, keys []string) {
 	}
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	var failed []string
+	var deleted, failed []string
 	for _, key := range keys {
 		if key == "" {
 			continue
@@ -182,13 +182,21 @@ func (d *Store) dropObjects(ctx context.Context, keys []string) {
 		if err := d.blobs.Delete(cleanupCtx, key); err != nil {
 			fmt.Fprintf(os.Stderr, "delete object %s: %v\n", key, err)
 			failed = append(failed, key)
+		} else {
+			deleted = append(deleted, key)
+		}
+	}
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancelRecord()
+	if len(deleted) > 0 {
+		// Presigned staging keys can be written again until expiry.
+		if _, err := d.db.Exec(recordCtx, `DELETE FROM blob_garbage WHERE key = ANY($1) AND not_before IS NULL`, deleted); err != nil {
+			fmt.Fprintf(os.Stderr, "acknowledge deleted objects: %v\n", err)
 		}
 	}
 	if len(failed) == 0 {
 		return
 	}
-	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancelRecord()
 	if _, err := d.db.Exec(recordCtx, `
 INSERT INTO blob_garbage(key, since) SELECT unnest($1::text[]), now()
 ON CONFLICT (key) DO NOTHING
@@ -241,6 +249,10 @@ ORDER BY key LIMIT $3`, after, now, pruneBatch)
 			if _, err := tx.Exec(ctx, `
 SELECT id FROM users WHERE id IN (SELECT wait_owner FROM blob_garbage WHERE key = ANY($1))
 ORDER BY id FOR UPDATE`, batch); err != nil {
+				return err
+			}
+			// Serialize with transactions retiring a previously live candidate.
+			if _, err := tx.Exec(ctx, `SELECT key FROM blob_garbage WHERE key = ANY($1) ORDER BY key FOR UPDATE`, batch); err != nil {
 				return err
 			}
 			rows, err := tx.Query(ctx, `
@@ -407,7 +419,7 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 	now := time.Now().UTC()
 	var result SaveResult
 	var dropped []string
-	err = d.withTx(ctx, func(tx pgx.Tx) error {
+	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, ownerID, resourceID, now)
 		if err != nil {
 			return err
@@ -444,7 +456,7 @@ WHERE id = $10 AND owner_id = $11
 		return err
 	})
 	if err != nil {
-		d.dropObjects(ctx, []string{key})
+		d.dropPublishedOnError(ctx, ownerID, rolledBack, key)
 		return SaveResult{}, err
 	}
 	d.dropObjects(ctx, dropped)
@@ -554,30 +566,9 @@ ORDER BY l.created_at, l.id
 // pruneHistory drops versions replaced longer ago than HistoryRetention, rows
 // first and objects after, in batches.
 func (d *Store) pruneHistory(ctx context.Context, conn *pgxpool.Conn, now time.Time) (int64, error) {
-	var removed int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return removed, nil
-		}
-		rows, err := conn.Query(ctx, `
-DELETE FROM resource_versions
-WHERE (resource_id, version) IN (
+	return deleteInBatches(ctx, conn, `
+DELETE FROM resource_versions WHERE (resource_id, version) IN (
   SELECT resource_id, version FROM resource_versions
   WHERE replaced_at < $1 ORDER BY replaced_at LIMIT $2
-)
-RETURNING content_key
-`, now.Add(-HistoryRetention), pruneBatch)
-		if err != nil {
-			return removed, err
-		}
-		keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return removed, err
-		}
-		d.dropObjects(ctx, keys)
-		removed += int64(len(keys))
-		if len(keys) < pruneBatch {
-			return removed, nil
-		}
-	}
+)`, now.Add(-HistoryRetention))
 }

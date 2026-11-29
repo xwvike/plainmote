@@ -143,6 +143,7 @@ Required:
 | `PLAINMOTE_PUBLIC_URL` | Public HTTP(S) origin, used for share links and the OAuth callback |
 | `PLAINMOTE_BLOB_ENDPOINT` | S3-compatible endpoint |
 | `PLAINMOTE_BLOB_BUCKET` | Bucket name |
+| `PLAINMOTE_R2_ANALYTICS_TOKEN` | Optional Cloudflare Account Analytics Read token for admin R2 metrics. Scope it to the account that owns the bucket. |
 | `PLAINMOTE_BLOB_ACCESS_KEY` | Access Key ID |
 | `PLAINMOTE_BLOB_SECRET_KEY` | Secret Access Key |
 | `PLAINMOTE_TOKEN_KEY` | 32-byte token encryption key (64 hex digits or Base64); see below |

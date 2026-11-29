@@ -13,6 +13,7 @@ import (
 	"plainmote/internal/auth"
 	"plainmote/internal/blob"
 	"plainmote/internal/config"
+	"plainmote/internal/r2analytics"
 	"plainmote/internal/store"
 	"plainmote/internal/web"
 )
@@ -42,6 +43,11 @@ func Run() error {
 		return err
 	}
 
+	analytics, err := r2analytics.New(cfg.BlobEndpoint, cfg.BlobBucket, cfg.R2AnalyticsToken)
+	if err != nil {
+		return err
+	}
+
 	for _, provider := range []struct{ name, id, secret string }{
 		{"GITHUB", cfg.GitHubID, cfg.GitHubSecret},
 		{"GOOGLE", cfg.GoogleID, cfg.GoogleSecret},
@@ -63,6 +69,7 @@ func Run() error {
 
 	site := web.New(web.Config{
 		PublicURL:          cfg.PublicURL,
+		R2Analytics:        analytics,
 		SessionTTL:         cfg.SessionTTL,
 		MaxContent:         cfg.MaxContent,
 		GoogleClientID:     cfg.GoogleID,

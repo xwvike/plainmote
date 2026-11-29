@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -148,3 +150,17 @@ func (m *MemoryBlobs) Copy(_ context.Context, srcKey, dstKey, expectedETag strin
 }
 
 func sha256Sum(data []byte) [32]byte { return sha256.Sum256(data) }
+
+func (m *MemoryBlobs) WalkObjects(ctx context.Context, visit func(string, int64) error) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, key := range slices.Sorted(maps.Keys(m.objects)) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := visit(key, int64(len(m.objects[key]))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
