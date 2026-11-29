@@ -390,9 +390,9 @@ function bakeBase(scene, w, h, aspect, dark) {
 }
 
 const canvas = document.querySelector("canvas[data-dunes]");
-if (canvas) {
+const ctx = canvas && canvas.getContext("2d", { alpha: true });
+if (ctx) {
   const root = document.documentElement;
-  const ctx = canvas.getContext("2d", { alpha: true });
   const scene = createScene(sessionSeed());
 
   let width = 0;
@@ -446,7 +446,7 @@ if (canvas) {
   }
 
   function paintFrame(now, staticOnly = false) {
-    if (!ctx || !baked) return;
+    if (!baked) return;
     ctx.clearRect(0, 0, width, height);
     ctx.drawImage(baked.canvas, 0, 0);
 
@@ -632,14 +632,18 @@ if (canvas) {
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) ensureLoop();
   });
-  if (window.matchMedia) {
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-      rebuild();
-      ensureLoop();
-    });
-    window.matchMedia("(prefers-reduced-motion: reduce)").addEventListener("change", () => {
-      if (prefersReducedMotion()) paintFrame(performance.now(), true);
-      else ensureLoop();
-    });
+  function onMediaChange(query, listener) {
+    const media = window.matchMedia && window.matchMedia(query);
+    if (media && typeof media.addEventListener === "function") {
+      media.addEventListener("change", listener);
+    }
   }
+  onMediaChange("(prefers-color-scheme: dark)", () => {
+    rebuild();
+    ensureLoop();
+  });
+  onMediaChange("(prefers-reduced-motion: reduce)", () => {
+    if (prefersReducedMotion()) paintFrame(performance.now(), true);
+    else ensureLoop();
+  });
 }
