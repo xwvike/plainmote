@@ -187,11 +187,12 @@ func (a *App) handleSealedCreate(w http.ResponseWriter, r *http.Request, user Us
 		resource Resource
 		err      error
 	)
+	folderID := strings.TrimSpace(r.FormValue("folder_id"))
 	if uploadToken := r.FormValue("upload_token"); uploadToken != "" {
 		var ticket store.UploadTicket
 		ticket, err = a.verifyUploadToken(uploadToken, uploadPurposeSealedCreate, user.ID, r.FormValue("id"))
 		if err == nil {
-			resource, err = a.db.CreateSealedResourceFromUpload(r.Context(), user.ID, ticket,
+			resource, err = a.db.CreateSealedResourceFromUploadInFolder(r.Context(), user.ID, folderID, ticket,
 				base64Field(r, "meta"), base64Field(r, "sealed_key"))
 		}
 	} else {
@@ -204,16 +205,13 @@ func (a *App) handleSealedCreate(w http.ResponseWriter, r *http.Request, user Us
 		var fallbackUploadID string
 		fallbackUploadID, err = a.fallbackUploadID(r.FormValue("fallback_upload_token"), uploadPurposeSealedCreate, user.ID, r.FormValue("id"))
 		if err == nil {
-			resource, err = a.db.CreateSealedResourceWithFallbackUpload(r.Context(), user.ID, r.FormValue("id"), fallbackUploadID,
+			resource, err = a.db.CreateSealedResourceInFolder(r.Context(), user.ID, r.FormValue("id"), folderID, fallbackUploadID,
 				store.SealedPart{Content: content, Meta: base64Field(r, "meta")}, base64Field(r, "sealed_key"))
 		}
 	}
 	if err != nil {
 		a.sealedFail(w, r, http.StatusBadRequest, "refused", err)
 		return
-	}
-	if folderID := strings.TrimSpace(r.FormValue("folder_id")); folderID != "" {
-		_ = a.db.MoveResource(r.Context(), user.ID, resource.ID, folderID)
 	}
 	a.writeAPI(w, http.StatusCreated, map[string]string{"location": appendModalParam("/resources/"+resource.ID+"?created=1", modalModeFromRequest(r))})
 }

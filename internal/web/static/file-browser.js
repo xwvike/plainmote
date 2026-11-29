@@ -30,6 +30,7 @@ let suppressNextClick = false;
 let dragState = null;
 let loadMoreObserver = null;
 let batchController = null;
+let navigationController = null;
 let loadingMore = false;
 let sheetDirty = false;
 let sheetResourceId = "";
@@ -127,17 +128,11 @@ function selectById(id) {
   }
 }
 
-function tryCloseSheet(force = false) {
+function tryCloseSheet(afterSave = false) {
   if (!dlgSheet?.open) return;
-  if (!force) {
-    try {
-      const hasUnsaved = Boolean(sheetFrame?.contentDocument?.querySelector("[data-unsaved].show"));
-      if (hasUnsaved && !window.confirm(dlgSheet.dataset.msgUnsaved || "Discard unsaved changes?")) {
-        return;
-      }
-    } catch {
-      // Ignore if iframe is still navigating.
-    }
+  const hasUnsaved = sheetFrame?.contentDocument?.querySelector("[data-draft-revision], [data-unsaved].show");
+  if (hasUnsaved && (afterSave || !window.confirm(dlgSheet.dataset.msgUnsaved || "Discard unsaved changes?"))) {
+    return;
   }
   const shouldRefresh = sheetDirty;
   const reselectId = sheetResourceId;
@@ -161,12 +156,15 @@ function openItem(info) {
   }
 }
 
-async function navigateFolder(href, push = true, selectId = "") {
+export async function navigateFolder(href, push = true, selectId = "", onError = null) {
   const results = resultsRoot();
   if (!results) {
     location.assign(href);
     return;
   }
+  navigationController?.abort();
+  const request = new AbortController();
+  navigationController = request;
   cancelPendingBatch();
   closeMenu();
   setSelected(null);
@@ -175,49 +173,49 @@ async function navigateFolder(href, push = true, selectId = "") {
     const response = await fetch(href, {
       headers: { "X-PlainMote-Fragment": "1" },
       credentials: "same-origin",
+      signal: request.signal,
     });
-    if (!response.ok) {
-      location.assign(href);
-      return;
-    }
+    if (request.signal.aborted) return;
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    if (request.signal.aborted) return;
     const nextResults = doc.getElementById("resource-results");
     const nextFilters = doc.getElementById("resource-filters");
-    if (!nextResults) {
-      location.assign(href);
+    if (!nextResults || !nextFilters) {
+      location.assign(response.url);
       return;
     }
+    const scrollLeft = results.querySelector(".table-scroll")?.scrollLeft;
     results.replaceWith(nextResults);
-    const filters = document.getElementById("resource-filters");
-    if (filters && nextFilters) {
-      const nextFolder = nextResults.dataset.currentFolder || "";
-      let folderInput = filters.querySelector('input[name="folder"]');
-      if (nextFolder) {
-        if (!folderInput) {
-          folderInput = document.createElement("input");
-          folderInput.type = "hidden";
-          folderInput.name = "folder";
-          filters.append(folderInput);
-        }
-        folderInput.value = nextFolder;
-      } else {
-        folderInput?.remove();
+    const table = nextResults.querySelector(".table-scroll");
+    if (table && scrollLeft && results.dataset.currentFolder === nextResults.dataset.currentFolder) {
+      table.scrollLeft = scrollLeft;
+    }
+    document.getElementById("resource-filters")?.replaceWith(nextFilters);
+    const tagClear = doc.getElementById("tag-clear");
+    const currentClear = document.getElementById("tag-clear");
+    if (currentClear && tagClear) {
+      if (tagClear.hidden && document.activeElement === currentClear) {
+        document.querySelector("[data-tag-search]")?.focus({ preventScroll: true });
       }
+      currentClear.hidden = tagClear.hidden;
+      currentClear.setAttribute("href", tagClear.getAttribute("href"));
     }
-    const newBtn = document.getElementById("new-resource-link");
-    if (newBtn) {
-      const folder = nextResults.dataset.currentFolder || "";
-      newBtn.href = folder ? `/resources/new?folder=${encodeURIComponent(folder)}` : "/resources/new";
+    if (response.url !== location.href) {
+      if (push) history.pushState(null, "", response.url);
+      else history.replaceState(history.state, "", response.url);
     }
-    if (push && response.url !== location.href) {
-      history.pushState(null, "", response.url);
-    }
-    syncReturnInputs();
-    observeLoadMore();
-    document.dispatchEvent(new Event("plainmote:resource-results"));
+    document.dispatchEvent(new CustomEvent("plainmote:resource-results", { detail: doc }));
     if (selectId) selectById(selectId);
-  } catch {
-    location.assign(href);
+  } catch (error) {
+    if (request.signal.aborted) return;
+    if (onError) onError(error);
+    else location.assign(href);
+  } finally {
+    if (navigationController === request) {
+      navigationController = null;
+      results.removeAttribute("aria-busy");
+    }
   }
 }
 
@@ -1237,7 +1235,7 @@ dlgTags?.addEventListener("close", () => {
 });
 
 window.addEventListener("message", (event) => {
-  if (event.origin !== location.origin || !event.data || typeof event.data !== "object") return;
+  if (event.source !== sheetFrame?.contentWindow || event.origin !== location.origin || !event.data || typeof event.data !== "object") return;
   if (event.data.type === "plainmote:modal-saved") {
     sheetDirty = true;
     if (event.data.resourceId) sheetResourceId = event.data.resourceId;

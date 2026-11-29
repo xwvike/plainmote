@@ -454,3 +454,32 @@ func TestLegacyEncryptedQuickShareIsNotKept(t *testing.T) {
 		t.Fatalf("kept: %v", err)
 	}
 }
+
+func TestSealedCreateFolderAndTrashGuard(t *testing.T) {
+	db, user, _ := testDatabase(t)
+	ctx := context.Background()
+	folder, err := db.CreateFolder(ctx, user.ID, "", "Encrypted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	if _, err := db.CreateSealedResourceInFolder(ctx, user.ID, id, uuid.NewString(), "", sealedPart(1), wrappedKey(1)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing destination: %v", err)
+	}
+	if _, err := db.ResourceForOwner(ctx, user.ID, id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("partial create: %v", err)
+	}
+	if _, err := db.CreateSealedResourceInFolder(ctx, user.ID, id, folder.ID, "", sealedPart(1), wrappedKey(1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.TrashPlainResource(ctx, user.ID, id, time.Now()); err == nil || !IsRefusal(err) {
+		t.Fatalf("plain-only trash: %v", err)
+	}
+	res, err := db.ResourceForOwner(ctx, user.ID, id)
+	if err != nil || res.FolderID != folder.ID {
+		t.Fatalf("stored destination: %+v, %v", res, err)
+	}
+	if _, err := db.TrashResource(ctx, user.ID, id, time.Now()); err != nil {
+		t.Fatalf("owner trash: %v", err)
+	}
+}

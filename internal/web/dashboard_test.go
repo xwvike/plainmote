@@ -50,13 +50,13 @@ func TestDashboardURLKeepsSelectedTagsAndCursor(t *testing.T) {
 	})
 	address, err := url.Parse(dashboardURL(store.ResourceFilter{
 		Query: "nginx", Kind: store.KindResource, Tags: tags,
-	}, cursor))
+	}, cursor, viewList))
 	if err != nil {
 		t.Fatal(err)
 	}
 	query := address.Query()
 	if !slices.Equal(query["tag"], tags) || query.Get("q") != "nginx" ||
-		query.Get("kind") != store.KindResource || query.Get("cursor") != cursor {
+		query.Get("kind") != store.KindResource || query.Get("cursor") != cursor || query.Get("view") != viewList {
 		t.Fatalf("filters and cursor did not round-trip: %v", query)
 	}
 	if query.Has("size") || query.Has("page") {

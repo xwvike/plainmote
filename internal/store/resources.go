@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -150,11 +151,8 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		if err != nil {
 			return err
 		}
-		if folderID != "" {
-			var ok string
-			if err := tx.QueryRow(ctx, `SELECT id FROM folders WHERE id = $1 AND owner_id = $2`, folderID, ownerID).Scan(&ok); err != nil {
-				return translateNotFound(err)
-			}
+		if err := checkDestinationFolder(ctx, tx, ownerID, folderID); err != nil {
+			return err
 		}
 		if eff := effectiveResourceFilename(resource.Name, resource.Filename); eff != "" {
 			if autoDedupe {
@@ -517,6 +515,36 @@ func (d *Store) SaveResource(ctx context.Context, ownerID, id string, edit Resou
 	if err != nil {
 		return SaveResult{}, err
 	}
+	return d.saveResource(ctx, ownerID, id, current, edit, false)
+}
+
+var errMetadataChanged = errors.New("resource metadata changed before save")
+
+// PatchResourceMetadata preserves omitted fields. Filename changes can require a
+// blob read for type detection, so prepare outside the lock and retry if another
+// writer changed that snapshot before the transaction acquired the row.
+func (d *Store) PatchResourceMetadata(ctx context.Context, ownerID, id string, name, filename *string) error {
+	for {
+		current, err := d.ResourceForOwner(ctx, ownerID, id)
+		if err != nil {
+			return err
+		}
+		edit := ResourceEdit{Name: current.Name, Filename: current.Filename}
+		if name != nil {
+			edit.Name = *name
+		}
+		if filename != nil {
+			edit.Filename = strings.TrimSpace(*filename)
+		}
+		_, err = d.saveResource(ctx, ownerID, id, current, edit, true)
+		if !errors.Is(err, errMetadataChanged) {
+			return err
+		}
+	}
+}
+
+func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Resource, edit ResourceEdit, checkSnapshot bool) (SaveResult, error) {
+	var err error
 	if err := refuseQuickShare(current); err != nil {
 		return SaveResult{}, err
 	}
@@ -596,6 +624,10 @@ func (d *Store) SaveResource(ctx context.Context, ownerID, id string, edit Resou
 		}
 		if locked.Sealed {
 			return errSealedInBrowser
+		}
+		if checkSnapshot && (locked.Name != current.Name || locked.Filename != current.Filename ||
+			locked.Key != current.ContentKey || locked.Type != current.ContentType || locked.Encoding != current.ContentEncoding) {
+			return errMetadataChanged
 		}
 		// Enforce same-folder filename uniqueness when renaming (while still
 		// allowing content-only edits on any pre-existing legacy duplicates).

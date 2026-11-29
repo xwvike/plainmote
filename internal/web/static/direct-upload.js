@@ -133,6 +133,10 @@ export function createUploadProgress(form, button) {
   const originalLabel = button ? button.textContent : "";
   const tplUploading = document.body?.dataset?.msgUploading || "Uploading %d%%…";
   const msgSaving = document.body?.dataset?.msgSaving || "Saving…";
+  // These submissions navigate on success. Keep the captured modal draft stable
+  // while it uploads; inert controls still participate in FormData.
+  const modal = document.body?.dataset.modalMode === "edit" ? document.body : null;
+  if (modal) modal.inert = true;
   const barHost = form?.querySelector(".savebar") || form;
   let bar = null;
 
@@ -160,6 +164,7 @@ export function createUploadProgress(form, button) {
       if (button) button.textContent = msgSaving;
     },
     reset() {
+      if (modal) modal.inert = false;
       if (bar) {
         bar.remove();
         bar = null;

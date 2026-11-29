@@ -98,6 +98,9 @@ func buildFolderOptions(folders []store.Folder) []folderOption {
 func (a *App) resolveViewMode(w http.ResponseWriter, r *http.Request) string {
 	q := strings.TrimSpace(r.URL.Query().Get("view"))
 	if q == viewIcon || q == viewList {
+		if r.Header.Get(batchHeader) != "" || r.URL.Query().Has("cursor") {
+			return q
+		}
 		http.SetCookie(w, &http.Cookie{
 			Name:     viewCookie,
 			Value:    q,

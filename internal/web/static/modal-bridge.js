@@ -53,12 +53,23 @@ if (isEditModal && (params.has("created") || params.has("saved")) && !hasPageErr
 
 // In-place parts.js save inside the edit modal auto-closes on success (keeping
 // the modal open if a conflict or error prevented the save).
-const editForm = isEditModal ? document.querySelector("form.rform[data-parts]") : null;
-editForm?.addEventListener("plainmote:submitted", (event) => {
-  if (event.detail?.saved) {
+const editForm = isEditModal ? document.getElementById("modal-rform") : null;
+if (editForm) {
+  let revision = 0;
+  const markDirty = () => { editForm.dataset.draftRevision = String(++revision); };
+  const trackControl = (event) => {
+    if (event.target.form === editForm) markDirty();
+  };
+  document.addEventListener("input", trackControl);
+  document.addEventListener("change", trackControl);
+  editForm.addEventListener("plainmote:draft-change", markDirty);
+  if (hasPageError()) markDirty();
+  editForm.addEventListener("plainmote:submitted", (event) => {
+    if (!event.detail?.saved || editForm.dataset.draftRevision !== event.detail.draftRevision) return;
+    delete editForm.dataset.draftRevision;
     notifyParent("plainmote:modal-saved", { resourceId: currentResourceID() });
-  }
-});
+  });
+}
 
 // In-place parts.js updates (saving text, creating/revoking shares) also mark
 // the parent folder view dirty so icons & share dots refresh on close.

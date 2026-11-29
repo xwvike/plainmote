@@ -342,31 +342,19 @@ func (a *App) apiUpdateResourceMeta(w http.ResponseWriter, r *http.Request, user
 		}
 	}
 	ctx := r.Context()
-	resource, err := a.db.ResourceForOwner(ctx, user.ID, id)
-	if err != nil {
-		a.apiRefused(w, "update resource", err)
-		return
-	}
 	if in.Name != nil || in.Filename != nil {
-		name, filename := resource.Name, resource.Filename
-		if in.Name != nil {
-			name = *in.Name
-		}
-		if in.Filename != nil {
-			filename = strings.TrimSpace(*in.Filename)
-		}
-		if _, err := a.db.SaveResource(ctx, user.ID, resource.ID, store.ResourceEdit{Name: name, Filename: filename}); err != nil {
+		if err := a.db.PatchResourceMetadata(ctx, user.ID, id, in.Name, in.Filename); err != nil {
 			a.apiRefused(w, "update resource", err)
 			return
 		}
 	}
 	if in.Tags != nil {
-		if _, err := a.db.SetResourceTags(ctx, user.ID, resource.ID, *in.Tags); err != nil {
+		if _, err := a.db.SetResourceTags(ctx, user.ID, id, *in.Tags); err != nil {
 			a.apiRefused(w, "tag resource", err)
 			return
 		}
 	}
-	updated, err := a.db.ResourceForOwner(ctx, user.ID, resource.ID)
+	updated, err := a.db.ResourceForOwner(ctx, user.ID, id)
 	if err != nil {
 		a.apiRefused(w, "read resource", err)
 		return
@@ -394,7 +382,7 @@ func (a *App) apiDeleteResource(w http.ResponseWriter, r *http.Request, user Use
 		a.apiFail(w, http.StatusTooManyRequests, "rate_limited", "too many deletions; try again later")
 		return
 	}
-	revoked, err := a.db.TrashResource(ctx, user.ID, resource.ID, now)
+	revoked, err := a.db.TrashPlainResource(ctx, user.ID, resource.ID, now)
 	if err != nil {
 		a.apiRefused(w, "delete resource", err)
 		return

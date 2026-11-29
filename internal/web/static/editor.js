@@ -464,6 +464,7 @@ function setupMarkdownPreview({ textarea, host, view, filenameInput, defaultMode
   const render = () => {
     renderMarkdown(view.state.sliceDoc(), previewEl, {
       emptyText: message("msgMdEmpty"),
+      loadImageLabel: message("msgMdLoadImage"),
       copyLabel: message("msgCopy"),
       copiedLabel: message("msgCopied"),
     });
@@ -597,6 +598,7 @@ function enhance(textarea) {
   // form must submit its text instead of the file.
   const markContentForSave = (message) => {
     editorDirty = true;
+    form?.dispatchEvent(new Event("plainmote:draft-change"));
     markDirty();
     operationVersion += 1;
     if (upload && upload.files.length > 0) {
@@ -751,9 +753,9 @@ function enhance(textarea) {
     // has to stop saying there is something unsaved - unless more was typed
     // while the save was on its way, which that save did not carry.
     let sent = null;
-    form.addEventListener("submit", () => {
+    form.addEventListener("plainmote:submitting", () => {
       sent = { doc: view.state.doc, changes };
-    }, true);
+    });
     form.addEventListener("plainmote:submitted", (event) => {
       if (!event.detail.saved || !sent) return;
       if (sent.doc === view.state.doc && sent.changes === changes) {

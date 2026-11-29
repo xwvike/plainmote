@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -499,6 +500,7 @@ func TestFinderKeysetCursorStreaming(t *testing.T) {
 	getBatch := func(path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "https://cfg.test"+path, nil)
 		req.Header.Set(batchHeader, "1")
+		req.AddCookie(&http.Cookie{Name: viewCookie, Value: viewList})
 		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: client.session})
 		rec := httptest.NewRecorder()
 		client.app.handler.ServeHTTP(rec, req)
@@ -532,6 +534,9 @@ func TestFinderKeysetCursorStreaming(t *testing.T) {
 		t.Fatalf("GET batch 2: %d", batch2.Code)
 	}
 	b2 := batch2.Body.String()
+	if !strings.Contains(b2, `class="fb-tile is-file"`) || len(batch2.Result().Cookies()) != 0 {
+		t.Fatal("icon batch must retain its format and leave the list preference alone")
+	}
 	if strings.Contains(b2, "<!doctype html>") || strings.Contains(b2, "tag-sidebar") {
 		t.Fatal("batch response must not include full page shell")
 	}
@@ -592,7 +597,8 @@ func TestFinderKeysetCursorStreaming(t *testing.T) {
 
 	// 5. List view batch returns <tr class="fb-row"> inside <template data-batch-items>.
 	dashboardBatchLimit = 5
-	listBatch := getBatch(next1 + "&view=list")
+	listPage := client.do(http.MethodGet, "/resources/?view=list", nil)
+	listBatch := getBatch(extractAttr(listPage.Body.String(), `data-load-more="`))
 	if listBatch.Code != http.StatusOK {
 		t.Fatalf("GET list batch: %d", listBatch.Code)
 	}
@@ -624,6 +630,22 @@ func TestFinderKeysetCursorStreaming(t *testing.T) {
 		body := rec.Body.String()
 		if !strings.Contains(body, tc.wantFile) || !strings.Contains(body, `data-select-stem="1"`) {
 			t.Fatalf("GET /resources/new?modal=edit&%s missing pre-fill %s or stem select", tc.query, tc.wantFile)
+		}
+	}
+}
+
+func TestSealedQuickShareModalHasUnlockAndCopy(t *testing.T) {
+	expires := time.Now().Add(time.Hour)
+	app := &App{}
+	data := pageData{ModalMode: "share", Resource: Resource{ID: "file", ContentType: store.SealedContentType, SealedKey: []byte{1}, ExpiresAt: &expires},
+		Shares: []linkView{{Link: Link{ID: "link", ExpiresAt: &expires}}}}
+	var out bytes.Buffer
+	if err := app.templateSet().ExecuteTemplate(&out, "resource.html", data); err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{`data-sealed data-resource="file"`, "data-sealed-unlock", `data-sealed-copy="link"`} {
+		if !strings.Contains(out.String(), part) {
+			t.Fatalf("sealed quick-share modal missing %s", part)
 		}
 	}
 }

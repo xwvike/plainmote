@@ -15,6 +15,7 @@
       data-msg-request-failed="{{tr .Locale "request_unconfirmed"}}"
       data-msg-uploading="{{tr .Locale "uploading"}}"
       data-msg-saving="{{tr .Locale "saving"}}"
+      data-msg-md-load-image="{{tr .Locale "md_load_image"}}"
       data-msg-md-empty="{{tr .Locale "md_empty"}}"
       data-msg-copy="{{tr .Locale "copy"}}"
       data-msg-copied="{{tr .Locale "copied"}}">
@@ -32,10 +33,7 @@
   </header>
   <main class="page modal-page">
     {{template "resource-notices" .}}
-    {{if .Resource.QuickShare}}
-      {{template "quick-share-ticket" .}}
-    {{else}}
-      {{if .Resource.Sealed}}
+    {{if .Resource.Sealed}}
       <div data-sealed data-resource="{{.Resource.ID}}" data-version="{{.Resource.Version}}" data-sealed-key="{{b64 .Resource.SealedKey}}" data-sealed-meta="{{b64 .Resource.SealedMeta}}" data-size="{{.Resource.ContentSize}}"
            data-msg-failed="{{tr .Locale "seal_failed"}}" data-msg-wrong="{{tr .Locale "keyring_wrong"}}" data-msg-no-storage="{{tr .Locale "keyring_no_storage"}}"
            data-msg-decrypting="{{tr .Locale "sealed_decrypting"}}" data-msg-download="{{tr .Locale "sealed_download"}}" data-msg-locked="{{tr .Locale "keylock_locked_hint"}}">
@@ -48,7 +46,10 @@
           <span class="err" data-sealed-error role="alert"></span>
         </form>
       </div>
-      {{end}}
+    {{end}}
+    {{if .Resource.QuickShare}}
+      {{template "quick-share-ticket" .}}
+    {{else}}
       {{template "share-panel" .}}
     {{end}}
   </main>

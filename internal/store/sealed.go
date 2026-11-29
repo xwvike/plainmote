@@ -89,12 +89,16 @@ func (d *Store) CreateSealedResource(ctx context.Context, ownerID, id string, pa
 }
 
 func (d *Store) CreateSealedResourceWithFallbackUpload(ctx context.Context, ownerID, id, fallbackUploadID string, part SealedPart, sealedKey []byte) (Resource, error) {
+	return d.CreateSealedResourceInFolder(ctx, ownerID, id, "", fallbackUploadID, part, sealedKey)
+}
+
+func (d *Store) CreateSealedResourceInFolder(ctx context.Context, ownerID, id, folderID, fallbackUploadID string, part SealedPart, sealedKey []byte) (Resource, error) {
 	if fallbackUploadID != "" {
 		ticket, err := d.fallbackTicket(ctx, fallbackUploadID, ownerID, "sealed_create", id, part.Content)
 		if err != nil {
 			return Resource{}, err
 		}
-		return d.CreateSealedResourceFromUpload(ctx, ownerID, ticket, part.Meta, sealedKey)
+		return d.CreateSealedResourceFromUploadInFolder(ctx, ownerID, folderID, ticket, part.Meta, sealedKey)
 	}
 	if !validUUIDs(ownerID, id) || ownerID == AnonymousUserID {
 		return Resource{}, ErrNotFound
@@ -104,7 +108,7 @@ func (d *Store) CreateSealedResourceWithFallbackUpload(ctx context.Context, owne
 	}
 	now := time.Now().UTC()
 	resource := Resource{
-		ID: id, OwnerID: ownerID, ContentType: SealedContentType, ContentKey: contentKey(id),
+		ID: id, OwnerID: ownerID, FolderID: folderID, ContentType: SealedContentType, ContentKey: contentKey(id),
 		ContentSize: int64(len(part.Content)), CreatedAt: now, UpdatedAt: now, Version: 1, VersionAt: now,
 		ContentSHA256: contentSHA256(part.Content), SealedKey: sealedKey, SealedMeta: part.Meta,
 	}
@@ -117,6 +121,9 @@ func (d *Store) CreateSealedResourceWithFallbackUpload(ctx context.Context, owne
 		if err != nil {
 			return err
 		}
+		if err := checkDestinationFolder(ctx, tx, ownerID, folderID); err != nil {
+			return err
+		}
 		if usage.Resources+1 > limit.Resources {
 			return resourceQuotaError(limit.Resources, usage.Resources)
 		}
@@ -125,10 +132,10 @@ func (d *Store) CreateSealedResourceWithFallbackUpload(ctx context.Context, owne
 		}
 		tag, err := tx.Exec(ctx, `
 INSERT INTO resources(id, owner_id, name, filename, content_key, content_size, content_type, content_encoding,
-                      created_at, updated_at, version, version_at, content_sha256, sealed_key, sealed_meta)
-VALUES($1, $2, '', '', $3, $4, $5, '', $6, $6, 1, $6, $7, $8, $9)
+                      created_at, updated_at, version, version_at, content_sha256, sealed_key, sealed_meta, folder_id)
+VALUES($1, $2, '', '', $3, $4, $5, '', $6, $6, 1, $6, $7, $8, $9, NULLIF($10, '')::uuid)
 ON CONFLICT (id) DO NOTHING
-`, id, ownerID, resource.ContentKey, resource.ContentSize, SealedContentType, now, resource.ContentSHA256, sealedKey, part.Meta)
+`, id, ownerID, resource.ContentKey, resource.ContentSize, SealedContentType, now, resource.ContentSHA256, sealedKey, part.Meta, folderID)
 		if err != nil {
 			return fmt.Errorf("create sealed resource: %w: %w", ErrInternal, err)
 		}

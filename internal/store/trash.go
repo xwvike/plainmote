@@ -18,18 +18,30 @@ const TrashRetention = 30 * 24 * time.Hour
 // revoked. Trashed resources remain counted toward the account's quota until
 // they are permanently deleted or age out.
 func (d *Store) TrashResource(ctx context.Context, ownerID, id string, now time.Time) (int, error) {
+	return d.trashResource(ctx, ownerID, id, now, false)
+}
+
+// TrashPlainResource applies the API and MCP restriction under the same lock as deletion.
+func (d *Store) TrashPlainResource(ctx context.Context, ownerID, id string, now time.Time) (int, error) {
+	return d.trashResource(ctx, ownerID, id, now, true)
+}
+
+func (d *Store) trashResource(ctx context.Context, ownerID, id string, now time.Time, plainOnly bool) (int, error) {
 	if !validUUIDs(ownerID, id) {
 		return 0, ErrNotFound
 	}
 	var revoked int
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
-		var locked string
+		var encrypted bool
 		if err := tx.QueryRow(ctx, `
-SELECT id FROM resources
+SELECT sealed_key IS NOT NULL OR content_type = $4 FROM resources
 WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > $3)
 FOR UPDATE
-`, id, ownerID, now).Scan(&locked); err != nil {
+`, id, ownerID, now, EncryptedContentType).Scan(&encrypted); err != nil {
 			return translateNotFound(err)
+		}
+		if plainOnly && encrypted {
+			return refusal("end-to-end encrypted resources can only be deleted in the browser")
 		}
 		// Count only currently live links as revoked, while marking every
 		// unrevoked link row revoked so none can revive if the resource is

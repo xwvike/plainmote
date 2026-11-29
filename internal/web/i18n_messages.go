@@ -776,6 +776,7 @@ var messageTable = map[string][6]string{
 	"md_preview":                  {"Preview", "预览", "預覽", "プレビュー", "Aperçu", "Vorschau"},
 	"md_edit":                     {"Edit", "编辑", "編輯", "編集", "Modifier", "Bearbeiten"},
 	"md_source":                   {"Source", "原文", "原文", "原文", "Source", "Quelltext"},
+	"md_load_image":                   {"Load image", "加载图片", "載入圖片", "画像を読み込む", "Charger l’image", "Bild laden"},
 	"md_empty":                    {"Nothing to preview yet.", "暂无可预览内容。", "暫無可預覽內容。", "プレビューする内容がありません。", "Rien à prévisualiser pour l’instant.", "Noch nichts für die Vorschau."},
 	"items_shown":                 {"Showing %d of %d items", "已显示 %d / %d 项", "已顯示 %d / %d 項", "%d / %d 件を表示中", "%d sur %d éléments affichés", "%d von %d Elementen angezeigt"},
 	"loading_more":                {"Loading more…", "正在加载更多…", "正在載入更多…", "さらに読み込み中…", "Chargement…", "Weitere werden geladen…"},

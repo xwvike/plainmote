@@ -5,6 +5,7 @@
   <title>v{{.Viewed.Number}} · {{template "resource-title-text" .}} · PlainMote</title>
 </head>
 <body{{if .ModalMode}} class="is-modal modal-{{.ModalMode}}" data-modal-mode="{{.ModalMode}}"{{end}}
+      data-msg-md-load-image="{{tr .Locale "md_load_image"}}"
       data-msg-md-empty="{{tr .Locale "md_empty"}}"
       data-msg-copy="{{tr .Locale "copy"}}"
       data-msg-copied="{{tr .Locale "copied"}}">

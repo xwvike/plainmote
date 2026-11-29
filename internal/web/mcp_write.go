@@ -589,7 +589,7 @@ func (a *App) mcpDeleteResource(x mcpExchange, args json.RawMessage) (mcpOutcome
 	if !a.limits.mcpDeletes.allow(x.access.GrantID, now) {
 		return mcpProblem("This app has moved too many resources to the trash in the last hour. Try again later, or delete resources on the web interface.")
 	}
-	revoked, err := a.db.TrashResource(x.r.Context(), x.user.ID, resource.ID, now)
+	revoked, err := a.db.TrashPlainResource(x.r.Context(), x.user.ID, resource.ID, now)
 	if errors.Is(err, store.ErrNotFound) {
 		return mcpProblem("%s no longer exists.", mcpLabel(resource))
 	}

@@ -231,12 +231,19 @@ function appendInline(parent, text, ctx) {
         flush();
         const src = safeImageSrc(parsed.dest);
         if (src) {
-          const img = document.createElement("img");
-          img.src = src;
-          img.alt = parsed.label;
-          img.loading = "lazy";
-          img.referrerPolicy = "no-referrer";
-          parent.append(img);
+          const load = document.createElement("button");
+          load.type = "button";
+          load.textContent = [ctx.loadImageLabel, new URL(src).host, parsed.label].filter(Boolean).join(" · ");
+          load.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const img = document.createElement("img");
+            img.alt = parsed.label;
+            img.referrerPolicy = "no-referrer";
+            img.src = src;
+            load.replaceWith(img);
+          }, { once: true });
+          parent.append(load);
         } else {
           parent.append(document.createTextNode(parsed.label || parsed.dest));
         }
@@ -655,6 +662,7 @@ export function renderMarkdown(source, container, options = {}) {
   prose.className = "md-prose";
   const ctx = {
     slugs: new Map(),
+    loadImageLabel: options.loadImageLabel || "Load image",
     copyLabel: options.copyLabel || "Copy",
     copiedLabel: options.copiedLabel || "Copied",
   };

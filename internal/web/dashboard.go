@@ -121,7 +121,7 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 		}
 		nextURL := ""
 		if batch.NextCursor != nil {
-			nextURL = dashboardURL(filter, encodeResourceCursor(batch.NextCursor))
+			nextURL = dashboardURL(filter, encodeResourceCursor(batch.NextCursor), viewMode)
 		}
 		a.renderTemplate(w, r, http.StatusOK, "dashboard.html#batch", pageData{
 			Resources: batch.Resources,
@@ -174,7 +174,7 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 	// If a stale no-JS cursor landed past the end of a non-empty list, bounce
 	// cleanly to the top of the current directory/filter.
 	if after != nil && len(batch.Resources) == 0 && batch.Total > 0 {
-		http.Redirect(w, r, dashboardURL(filter, ""), http.StatusSeeOther)
+		http.Redirect(w, r, dashboardURL(filter, "", ""), http.StatusSeeOther)
 		return
 	}
 
@@ -205,7 +205,7 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 
 	nextURL := ""
 	if batch.NextCursor != nil {
-		nextURL = dashboardURL(filter, encodeResourceCursor(batch.NextCursor))
+		nextURL = dashboardURL(filter, encodeResourceCursor(batch.NextCursor), viewMode)
 	}
 	clear := filter
 	clear.Tags = nil
@@ -214,19 +214,12 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 		Kind:           filter.Kind,
 		FolderID:       folderID,
 		Tags:           filter.Tags,
-		ClearTagsURL:   dashboardURL(clear, ""),
+		ClearTagsURL:   dashboardURL(clear, "", ""),
 		SealedIndexURL: "/resources/sealed?" + url.Values{"kind": {filter.Kind}, "tag": filter.Tags}.Encode(),
 		Total:          batch.Total,
 		NextURL:        nextURL,
 	}
 
-	viewURL := func(mode string) string {
-		u := dashboardURL(filter, "")
-		if strings.Contains(u, "?") {
-			return u + "&view=" + mode
-		}
-		return u + "?view=" + mode
-	}
 	newResourceURL := "/resources/new"
 	if folderID != "" {
 		newResourceURL += "?folder=" + url.QueryEscape(folderID)
@@ -247,8 +240,8 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 		CurrentFolderID: folderID,
 		BrowsingFolder:  browsingFolder,
 		ViewMode:        viewMode,
-		IconViewURL:     viewURL(viewIcon),
-		ListViewURL:     viewURL(viewList),
+		IconViewURL:     dashboardURL(filter, "", viewIcon),
+		ListViewURL:     dashboardURL(filter, "", viewList),
 		NewResourceURL:  newResourceURL,
 		Tags:            chips,
 		Quota:           quota,
@@ -304,8 +297,11 @@ func lastPage(total, size int) int {
 	return (total + size - 1) / size
 }
 
-func dashboardURL(filter store.ResourceFilter, cursor string) string {
+func dashboardURL(filter store.ResourceFilter, cursor, view string) string {
 	values := url.Values{}
+	if view != "" {
+		values.Set("view", view)
+	}
 	if filter.UseFolder && filter.FolderID != "" {
 		values.Set("folder", filter.FolderID)
 	}

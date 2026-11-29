@@ -699,11 +699,8 @@ func (d *Store) CreateResourceFromUploadInFolder(ctx context.Context, ownerID, f
 		if usage.StorageBytes+resource.ContentSize > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, resource.ContentSize)
 		}
-		if folderID != "" {
-			var ok string
-			if err := tx.QueryRow(ctx, `SELECT id FROM folders WHERE id = $1 AND owner_id = $2`, folderID, ownerID).Scan(&ok); err != nil {
-				return translateNotFound(err)
-			}
+		if err := checkDestinationFolder(ctx, tx, ownerID, folderID); err != nil {
+			return err
 		}
 		if eff := effectiveResourceFilename(resource.Name, resource.Filename); eff != "" {
 			next, err := uniqueSiblingFilenameTx(ctx, tx, ownerID, folderID, "", eff)
@@ -896,6 +893,10 @@ WHERE id = $12 AND owner_id = $13
 // CreateSealedResourceFromUpload commits a new encrypted resource whose
 // ciphertext was uploaded to stagingKey.
 func (d *Store) CreateSealedResourceFromUpload(ctx context.Context, ownerID string, ticket UploadTicket, meta, sealedKey []byte) (Resource, error) {
+	return d.CreateSealedResourceFromUploadInFolder(ctx, ownerID, "", ticket, meta, sealedKey)
+}
+
+func (d *Store) CreateSealedResourceFromUploadInFolder(ctx context.Context, ownerID, folderID string, ticket UploadTicket, meta, sealedKey []byte) (Resource, error) {
 	if !validUUIDs(ownerID) || ownerID == AnonymousUserID {
 		return Resource{}, ErrNotFound
 	}
@@ -923,7 +924,7 @@ func (d *Store) CreateSealedResourceFromUpload(ctx context.Context, ownerID stri
 		return Resource{}, errSealedShape
 	}
 	resource := Resource{
-		ID: ticket.ResourceID, OwnerID: ownerID, ContentType: SealedContentType, ContentKey: finalKey,
+		ID: ticket.ResourceID, OwnerID: ownerID, FolderID: folderID, ContentType: SealedContentType, ContentKey: finalKey,
 		ContentSize: st.Size, CreatedAt: now, UpdatedAt: now, Version: 1, VersionAt: now,
 		ContentSHA256: st.SHA256, SealedKey: sealedKey, SealedMeta: meta,
 	}
@@ -947,6 +948,9 @@ func (d *Store) CreateSealedResourceFromUpload(ctx context.Context, ownerID stri
 		if now.After(lockedStaged.ExpiresAt) {
 			return refusal("上传凭证已过期，请重试")
 		}
+		if err := checkDestinationFolder(ctx, tx, ownerID, folderID); err != nil {
+			return err
+		}
 		if usage.Resources+1 > limit.Resources {
 			return resourceQuotaError(limit.Resources, usage.Resources)
 		}
@@ -955,10 +959,10 @@ func (d *Store) CreateSealedResourceFromUpload(ctx context.Context, ownerID stri
 		}
 		tag, err := tx.Exec(ctx, `
 INSERT INTO resources(id, owner_id, name, filename, content_key, content_size, content_type, content_encoding,
-                      created_at, updated_at, version, version_at, content_sha256, sealed_key, sealed_meta)
-VALUES($1, $2, '', '', $3, $4, $5, '', $6, $6, 1, $6, $7, $8, $9)
+                      created_at, updated_at, version, version_at, content_sha256, sealed_key, sealed_meta, folder_id)
+VALUES($1, $2, '', '', $3, $4, $5, '', $6, $6, 1, $6, $7, $8, $9, NULLIF($10, '')::uuid)
 ON CONFLICT (id) DO NOTHING
-`, ticket.ResourceID, ownerID, resource.ContentKey, resource.ContentSize, SealedContentType, now, resource.ContentSHA256, sealedKey, meta)
+`, ticket.ResourceID, ownerID, resource.ContentKey, resource.ContentSize, SealedContentType, now, resource.ContentSHA256, sealedKey, meta, folderID)
 		if err != nil {
 			return fmt.Errorf("create sealed resource: %w: %w", ErrInternal, err)
 		}

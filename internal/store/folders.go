@@ -45,6 +45,17 @@ func validateFolderName(raw string) (string, error) {
 	return name, nil
 }
 
+func checkDestinationFolder(ctx context.Context, tx pgx.Tx, ownerID, folderID string) error {
+	if folderID == "" {
+		return nil
+	}
+	if !validUUIDs(folderID) {
+		return ErrNotFound
+	}
+	var id string
+	return translateNotFound(tx.QueryRow(ctx, `SELECT id FROM folders WHERE id = $1 AND owner_id = $2`, folderID, ownerID).Scan(&id))
+}
+
 // folderDepthTx returns the 1-based depth of folderID (1 = top-level folder),
 // or ErrNotFound if folderID does not exist under ownerID.
 func folderDepthTx(ctx context.Context, q storeQuerier, ownerID, folderID string) (int, error) {

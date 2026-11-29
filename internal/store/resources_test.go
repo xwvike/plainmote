@@ -2,11 +2,14 @@ package store
 
 import (
 	"context"
+	"io"
 	"os"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"plainmote/internal/blob"
 )
 
 // TestOneWayToReadAResource keeps resource rows read in one place: a query
@@ -116,5 +119,39 @@ func TestListResourcesMatchesAllSelectedTags(t *testing.T) {
 		if tc.want == 1 && rows[0].ID != both.ID {
 			t.Fatalf("tags %q: matched %s, want %s", tc.tags, rows[0].ID, both.ID)
 		}
+	}
+}
+
+type onOpenBlobs struct {
+	blob.Store
+	beforeOpen func()
+}
+
+func (b *onOpenBlobs) Open(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	if b.beforeOpen != nil {
+		run := b.beforeOpen
+		b.beforeOpen = nil
+		run()
+	}
+	return b.Store.Open(ctx, key)
+}
+
+func TestPatchMetadataRetainsConcurrentUpdate(t *testing.T) {
+	db, user, res := testDatabase(t)
+	ctx := context.Background()
+	name, filename := "New name", "new.txt"
+	// Interleave a name-only PATCH after the filename PATCH reads its snapshot,
+	// while it opens the body to determine the new filename's content type.
+	db.blobs = &onOpenBlobs{Store: db.blobs, beforeOpen: func() {
+		if err := db.PatchResourceMetadata(ctx, user.ID, res.ID, &name, nil); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if err := db.PatchResourceMetadata(ctx, user.ID, res.ID, nil, &filename); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.ResourceForOwner(ctx, user.ID, res.ID)
+	if err != nil || got.Name != name || got.Filename != filename || got.ContentKey != res.ContentKey || got.Version != res.Version {
+		t.Fatalf("merged metadata: %+v, %v", got, err)
 	}
 }

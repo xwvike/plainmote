@@ -176,6 +176,8 @@ async function submit(event) {
   if (busy) return;
   busy = true;
   // Read before the buttons are disabled: a disabled submitter is left out.
+  form.dispatchEvent(new Event("plainmote:submitting"));
+  const draftRevision = form.dataset.draftRevision;
   const body = new FormData(form, event.submitter || undefined);
   const buttons = [...form.querySelectorAll("button[type='submit'], button:not([type])")];
   for (const button of buttons) button.disabled = true;
@@ -196,7 +198,7 @@ async function submit(event) {
         closeTo = window.location.pathname;
       }
       apply(answer, null, closeTo, form);
-      form.dispatchEvent(new CustomEvent("plainmote:submitted", { detail: { saved: answer.redirected } }));
+      form.dispatchEvent(new CustomEvent("plainmote:submitted", { detail: { saved: answer.redirected, draftRevision } }));
     }
   } catch (error) {
     // The POST may already have taken effect, so it is never repeated.

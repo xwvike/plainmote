@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"errors"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -390,11 +391,12 @@ func TestDirectUploadEndToEnd(t *testing.T) {
 		t.Fatalf("direct PUT sealed: %d", putResp3.StatusCode)
 	}
 
-	commitSealed := func() *httptest.ResponseRecorder {
+	commitSealed := func(folderID string) *httptest.ResponseRecorder {
 		var mp bytes.Buffer
 		mw := newMultipartForm(&mp, map[string]string{
 			"csrf":         csrf,
 			"id":           sealedID,
+			"folder_id":    folderID,
 			"sealed_key":   base64.RawURLEncoding.EncodeToString(sealedKey),
 			"meta":         base64.RawURLEncoding.EncodeToString(sealedMeta),
 			"upload_token": p3.Token,
@@ -408,15 +410,26 @@ func TestDirectUploadEndToEnd(t *testing.T) {
 		h.ServeHTTP(sealedRec, sealedReq)
 		return sealedRec
 	}
-	if got := commitSealed(); got.Code != http.StatusCreated {
+	ctx := context.Background()
+	folder, err := db.CreateFolder(ctx, user.ID, "", "Private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := commitSealed(uuid.NewString()); got.Code == http.StatusCreated {
+		t.Fatal("direct upload committed to a missing folder")
+	}
+	if _, err := db.ResourceForOwner(ctx, user.ID, sealedID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("partial direct create: %v", err)
+	}
+	if got := commitSealed(folder.ID); got.Code != http.StatusCreated {
 		t.Fatalf("commit sealed_create: %d %s", got.Code, got.Body.String())
 	}
-	if got := commitSealed(); got.Code != http.StatusCreated {
+	if got := commitSealed(""); got.Code != http.StatusCreated {
 		t.Fatalf("retry commit sealed_create: %d %s", got.Code, got.Body.String())
 	}
 	sealedRes, err := db.ResourceForOwner(context.Background(), user.ID, sealedID)
-	if err != nil {
-		t.Fatalf("load sealed resource: %v", err)
+	if err != nil || sealedRes.FolderID != folder.ID {
+		t.Fatalf("sealed resource after retry: folder=%q, err=%v", sealedRes.FolderID, err)
 	}
 	gotSealed, err := db.ReadContent(context.Background(), sealedRes)
 	if err != nil || !bytes.Equal(gotSealed, sealedBlob) {
