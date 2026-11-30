@@ -5,12 +5,13 @@
 import { MIN_PASSWORD, createKeyring, openWithPassword, openWithRecovery, rewrapPassword, rewrapRecovery } from "./keys.js";
 import { put, get, lock, setLockMinutes } from "./vault.js";
 
-const section = document.querySelector("[data-keyring]");
-const body = document.body.dataset;
-const csrf = document.querySelector('meta[name="plainmote-csrf"]')?.content || document.querySelector('input[name="csrf"]')?.value || "";
+let section = null;
+let csrf = "";
+let user = "";
+let keyringAC = null;
 
 function message(name) {
-  return body[`msgKeyring${name}`] || "";
+  return document.body.dataset[`msgKeyring${name}`] || "";
 }
 
 async function readRing() {
@@ -97,9 +98,8 @@ function finish() {
   location.reload();
 }
 
-const user = section?.dataset.user || "";
-
 function setStatus(unlocked) {
+  if (!section || !section.isConnected) return;
   const status = section.querySelector("[data-keyring-status]");
   if (status) {
     status.classList.toggle("on", unlocked);
@@ -221,8 +221,18 @@ const flows = {
   },
 };
 
-async function start() {
+export async function initKeyring() {
+  keyringAC?.abort();
+  keyringAC = new AbortController();
+  const { signal } = keyringAC;
+
+  section = document.querySelector("[data-keyring]");
+  csrf = document.querySelector('meta[name="plainmote-csrf"]')?.content || document.querySelector('input[name="csrf"]')?.value || "";
+  user = section?.dataset.user || "";
   if (!section || !globalThis.crypto?.subtle) return;
+  if (section.dataset.keyringWired === "1") return;
+  section.dataset.keyringWired = "1";
+
   // The auto-lock time is saved as soon as it is chosen.
   const autolock = section.querySelector("[data-autolock]");
   autolock?.querySelector("select").addEventListener("change", () => autolock.submit());
@@ -250,7 +260,10 @@ async function start() {
   const lockMinutes = Number(section.dataset.lock) || 15;
   // The time chosen here applies to a key already unlocked in this browser.
   await setLockMinutes(user, lockMinutes);
-  setStatus(Boolean(await get(user)));
+  if (signal.aborted) return;
+  const unlocked = Boolean(await get(user));
+  if (signal.aborted) return;
+  setStatus(unlocked);
   unlock.addEventListener("submit", async (event) => {
     event.preventDefault();
     busy(unlock, true);
@@ -277,8 +290,8 @@ async function start() {
     document.dispatchEvent(new CustomEvent("plainmote:locked"));
   });
   // Unlocked or locked here, from the top bar, or by sitting idle.
-  document.addEventListener("plainmote:locked", () => setStatus(false));
-  document.addEventListener("plainmote:unlocked", () => setStatus(true));
+  document.addEventListener("plainmote:locked", () => setStatus(false), { signal });
+  document.addEventListener("plainmote:unlocked", () => setStatus(true), { signal });
 }
 
-start();
+initKeyring();

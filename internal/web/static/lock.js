@@ -17,16 +17,16 @@ function announce() {
 }
 
 // Signing out: the key goes first, then the form is sent as it was.
-for (const form of document.querySelectorAll('form[action="/logout"]')) {
-  form.addEventListener("submit", (event) => {
-    if (form.dataset.locked === "true") return;
-    event.preventDefault();
-    lock(user).finally(() => {
-      form.dataset.locked = "true";
-      form.submit();
-    });
+// Delegated on document so dynamically swapped settings tabs still clear it.
+document.addEventListener("submit", (event) => {
+  const form = event.target instanceof HTMLFormElement ? event.target.closest('form[action="/logout"]') : null;
+  if (!form || form.dataset.locked === "true") return;
+  event.preventDefault();
+  lock(user).finally(() => {
+    form.dataset.locked = "true";
+    form.submit();
   });
-}
+});
 
 let watching = false;
 
@@ -117,5 +117,11 @@ function startControl() {
   alive(user).then(showState).catch(() => showState(false));
 }
 
-if (control && user) startControl();
-watch();
+if (control && user) {
+  startControl();
+  watch();
+} else if (typeof window.requestIdleCallback === "function") {
+  window.requestIdleCallback(() => watch(), { timeout: 1500 });
+} else {
+  window.setTimeout(watch, 200);
+}

@@ -722,6 +722,9 @@ function enhance(textarea) {
 
   // Only now is the textarea taken out of view. Doing it here rather than in
   // the stylesheet means a thrown constructor leaves a working textarea behind.
+  const hadFocus = document.activeElement === textarea;
+  const selStart = hadFocus ? textarea.selectionStart : null;
+  const selEnd = hadFocus ? textarea.selectionEnd : null;
   textarea.classList.add("cm-source");
   configureLanguage();
   const isExisting = Boolean(textarea.dataset.rawUrl) || Boolean(form && form.hasAttribute("data-sealed-form"));
@@ -733,7 +736,15 @@ function enhance(textarea) {
     defaultMode: isExisting ? "preview" : "edit",
   });
   refreshMarkdown = md.refresh;
-  if (textarea.autofocus && !md.isPreview()) view.focus();
+  if (hadFocus && !md.isPreview()) {
+    if (typeof selStart === "number" && typeof selEnd === "number") {
+      const maxPos = view.state.doc.length;
+      view.dispatch({ selection: { anchor: Math.min(selStart, maxPos), head: Math.min(selEnd, maxPos) } });
+    }
+    view.focus();
+  } else if (textarea.autofocus && (!document.activeElement || document.activeElement === document.body) && !md.isPreview()) {
+    view.focus();
+  }
 
   if (form) {
     // The editor reports its own edits through markContentForSave; this covers

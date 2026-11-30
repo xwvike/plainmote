@@ -196,7 +196,7 @@
 
   </main>
   {{template "footer" .}}
-  {{if not .PasteURL}}<script type="module" src="{{asset "editor.js"}}"></script>{{end}}
+  {{if not .PasteURL}}<script type="module" src="{{asset "home-editor.js"}}"></script>{{end}}
   {{if or .HasKeyring .PasteEncrypted}}<script type="module" src="{{asset "e2ee-share.js"}}"></script>{{end}}
   {{template "copy-status" .}}
 </body>

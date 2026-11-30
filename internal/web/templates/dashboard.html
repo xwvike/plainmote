@@ -2,6 +2,7 @@
 <html lang="{{.Locale}}"{{if .Theme.Current}} data-theme="{{.Theme.Current}}"{{end}}>
 <head>
   {{template "htmlhead" .}}
+  <link rel="modulepreload" href="{{asset "direct-upload.js"}}">
   <title>{{tr .Locale "resources"}} · PlainMote</title>
 </head>
 <body{{if .DirectUpload}} data-direct-upload="1"{{end}}

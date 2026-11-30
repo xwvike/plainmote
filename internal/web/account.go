@@ -2,6 +2,7 @@ package web
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"plainmote/internal/store"
@@ -75,68 +77,201 @@ func (a *App) handleAccount(w http.ResponseWriter, r *http.Request) {
 	a.renderAccount(w, r, user, section, "", false, http.StatusOK)
 }
 
-// renderAccount is one settings page, reading only what that page shows.
+// renderAccount is one settings page, reading only what that page shows in parallel.
 func (a *App) renderAccount(w http.ResponseWriter, r *http.Request, user User, section, pageError string, deleteOpen bool, status int) {
-	ctx := r.Context()
+	qctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
 	now := time.Now().UTC()
-	account, err := a.db.Account(ctx, user.ID)
-	if err != nil {
-		a.renderError(w, http.StatusInternalServerError, err)
-		return
-	}
+
 	data := a.basePage(r, user)
 	data.Active = "account"
 	data.Section = section
-	data.Account = account
+	data.Account = store.Account{User: user}
 	data.Error = pageError
 	data.DeleteOpen = deleteOpen
+	data.keyringChecked = true
+
+	var (
+		errMu    sync.Mutex
+		firstErr error
+		wg       sync.WaitGroup
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
+		}
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = err
+			cancel()
+		}
+		errMu.Unlock()
+	}
+	run := func(fn func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			recordErr(fn())
+		}()
+	}
+
+	// Only overview and sign-in need full account + linked identities; other
+	// tabs already have user metadata from the session.
+	if section == "account" || section == "sign-in" {
+		run(func() error {
+			account, err := a.db.Account(qctx, user.ID)
+			if err != nil {
+				return err
+			}
+			data.Account = account
+			return nil
+		})
+	}
+
+	// Security fetches the keyring directly; all other tabs check existence in parallel.
+	if section != "security" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			has, err := a.hasKeyring(r.WithContext(qctx), user.ID)
+			if err != nil && qctx.Err() == nil {
+				fmt.Fprintf(os.Stderr, "read keyring: %v\n", err)
+			}
+			data.HasKeyring = has
+		}()
+	}
+
 	switch section {
 	case "account":
-		if data.Quota, err = a.db.QuotaForUser(ctx, user.ID, now); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
+		run(func() error {
+			quota, err := a.db.QuotaForUser(qctx, user.ID, now)
+			if err != nil {
+				return err
+			}
+			data.Quota = quota
+			return nil
+		})
+		run(func() error {
+			tokens, err := a.db.ListAPITokens(qctx, user.ID, now)
+			if err != nil {
+				return err
+			}
+			data.APITokens = tokens
+			return nil
+		})
+		run(func() error {
+			grants, err := a.db.ListOAuthGrants(qctx, user.ID, now)
+			if err != nil {
+				return err
+			}
+			data.OAuthGrants = grants
+			return nil
+		})
+		run(func() error {
+			export, err := a.db.ExportAllowance(qctx, user.ID, now)
+			if err != nil {
+				return err
+			}
+			data.Export = export
+			return nil
+		})
+		run(func() error {
+			count, err := a.db.TrashCount(qctx, user.ID)
+			if err != nil {
+				return err
+			}
+			data.TrashCount = count
+			return nil
+		})
+	case "security":
+		data.KeyringLockChoices = store.KeyringLockChoices
+		run(func() error {
+			keyring, err := a.db.Keyring(qctx, user.ID)
+			if err == nil {
+				data.Keyring = &keyring
+				data.HasKeyring = true
+				return nil
+			}
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			return err
+		})
+		run(func() error {
+			sealed, err := a.db.SealedIndex(qctx, user.ID)
+			if err != nil {
+				return err
+			}
+			data.SealedCount = len(sealed)
+			for _, entry := range sealed {
+				if entry.QuickShare {
+					data.SealedQuickShares++
+				}
+			}
+			return nil
+		})
+	case "devices":
+		run(func() error {
+			tokens, err := a.db.ListAPITokens(qctx, user.ID, now)
+			if err != nil {
+				return err
+			}
+			data.APITokens = tokens
+			return nil
+		})
+		run(func() error {
+			grants, err := a.db.ListOAuthGrants(qctx, user.ID, now)
+			if err != nil {
+				return err
+			}
+			data.OAuthGrants = grants
+			return nil
+		})
+	case "data":
+		data.ExportLimit = store.ExportLimit
+		data.ExportWindow = int(store.ExportWindow / time.Hour)
+		run(func() error {
+			export, err := a.db.ExportAllowance(qctx, user.ID, now)
+			if err != nil {
+				return err
+			}
+			data.Export = export
+			return nil
+		})
+		run(func() error {
+			sealed, err := a.db.SealedIndex(qctx, user.ID)
+			if err != nil {
+				return err
+			}
+			data.SealedCount = len(sealed)
+			for _, entry := range sealed {
+				if entry.QuickShare {
+					data.SealedQuickShares++
+				}
+			}
+			return nil
+		})
+	case "trash":
+		if !a.fillAccountTrash(w, r, user, &data) {
+			cancel()
+			wg.Wait()
 			return
 		}
-		if data.APITokens, err = a.db.ListAPITokens(ctx, user.ID, now); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if data.OAuthGrants, err = a.db.ListOAuthGrants(ctx, user.ID, now); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if data.Export, err = a.db.ExportAllowance(ctx, user.ID, now); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if data.TrashCount, err = a.db.TrashCount(ctx, user.ID); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
+	}
+
+	wg.Wait()
+	if firstErr != nil {
+		a.renderError(w, http.StatusInternalServerError, firstErr)
+		return
+	}
+
+	switch section {
 	case "sign-in":
-		data.SignIns = a.signIns(account.Identities)
+		data.SignIns = a.signIns(data.Account.Identities)
 		if pageError == "" {
 			data.Notice, data.Error = identityFlash(r)
 		}
-	case "security":
-		data.KeyringLockChoices = store.KeyringLockChoices
-		if keyring, err := a.db.Keyring(ctx, user.ID); err == nil {
-			data.Keyring = &keyring
-		} else if !errors.Is(err, store.ErrNotFound) {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if !a.countSealed(w, r, user, &data) {
-			return
-		}
 	case "devices":
-		if data.APITokens, err = a.db.ListAPITokens(ctx, user.ID, now); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if data.OAuthGrants, err = a.db.ListOAuthGrants(ctx, user.ID, now); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
 		if r.URL.Query().Get("new_token") == "1" {
 			data.NewTokenOpen = true
 			data.TokenScope = store.TokenScopeRead
@@ -158,39 +293,8 @@ func (a *App) renderAccount(w http.ResponseWriter, r *http.Request, user User, s
 				}
 			}
 		}
-	case "data":
-		if data.Export, err = a.db.ExportAllowance(ctx, user.ID, now); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		data.ExportLimit = store.ExportLimit
-		data.ExportWindow = int(store.ExportWindow / time.Hour)
-		if !a.countSealed(w, r, user, &data) {
-			return
-		}
-	case "trash":
-		if !a.fillAccountTrash(w, r, user, &data) {
-			return
-		}
 	}
 	a.renderTemplate(w, r, status, "account.html", data)
-}
-
-// countSealed is how many encrypted resources the account has, and how many
-// of them are quick shares.
-func (a *App) countSealed(w http.ResponseWriter, r *http.Request, user User, data *pageData) bool {
-	sealed, err := a.db.SealedIndex(r.Context(), user.ID)
-	if err != nil {
-		a.renderError(w, http.StatusInternalServerError, err)
-		return false
-	}
-	data.SealedCount = len(sealed)
-	for _, entry := range sealed {
-		if entry.QuickShare {
-			data.SealedQuickShares++
-		}
-	}
-	return true
 }
 
 // signInView is one row of the account's sign-in methods: a provider and the

@@ -3,14 +3,11 @@
   {{if not .Indexable}}<!-- X-Robots-Tag on the response says the same thing and is what
        covers the delivery path; this survives a proxy that strips unknown headers. -->
   <meta name="robots" content="noindex, nofollow, noarchive">{{end}}
-  <!-- Webfont is optional: delete the two lines below to run without any external request;
-       the stacks in style.css fall back to the system sans and SFMono / Menlo. -->
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@87.5,400..600&amp;family=Schibsted+Grotesk:wght@400..700&amp;display=swap">
   <link rel="stylesheet" href="{{asset "style.css"}}">
+  {{if not .ModalMode}}<link rel="preload" href="{{asset "dunes.js"}}" as="script">{{end}}
+  <link rel="modulepreload" href="{{asset "marquee.js"}}">
   <script defer src="{{asset "time.js"}}"></script>
   <script type="module" src="{{asset "ui.js"}}"></script>
-  <script type="module" src="{{asset "dunes.js"}}"></script>
   {{if .SignedIn}}<meta name="plainmote-user" content="{{.User.ID}}">{{if .CSRF}}<meta name="plainmote-csrf" content="{{.CSRF}}">{{end}}{{end}}
   <script type="module" src="{{asset "lock.js"}}"></script>
   <noscript><link rel="stylesheet" href="{{asset "noscript.css"}}"></noscript>
@@ -74,7 +71,7 @@
   <a class="lang-cell{{if eq .Locale "en"}} on{{end}}" href="{{.Language.EnglishURL}}" lang="en"{{if eq .Locale "en"}} aria-current="true"{{end}}>EN</a>
 </nav>{{end}}{{end}}
 
-{{define "dunes"}}<canvas class="dunes-bg" aria-hidden="true" data-dunes></canvas>{{end}}
+{{define "dunes"}}<canvas class="dunes-bg" aria-hidden="true" data-dunes></canvas><script src="{{asset "dunes.js"}}"></script>{{end}}
 
 {{define "topbar"}}{{template "dunes"}}<div class="top"><div class="topin">
     <button type="button" class="menu-btn" data-drawer-open aria-label="{{tr .Locale "menu"}}" aria-controls="app-drawer" aria-expanded="false"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.75 4.75h12.5M2.75 9h12.5M2.75 13.25h12.5"></path></svg></button>

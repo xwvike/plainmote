@@ -32,6 +32,7 @@
   {{template "account-dialog" .}}
   {{template "footer" .}}
   <script type="module" src="{{asset "parts.js"}}"></script>
+  <script type="module" src="{{asset "settings-nav.js"}}"></script>
   {{if eq .Section "security"}}<script type="module" src="{{asset "keyring.js"}}"></script>{{end}}
   {{if eq .Section "devices"}}{{template "copy-status" .}}{{end}}
   {{if and (eq .Section "data") .SealedCount}}<script type="module" src="{{asset "export.js"}}"></script>{{end}}

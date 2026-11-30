@@ -1,6 +1,8 @@
 package web
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"fmt"
 	"html/template"
@@ -9,7 +11,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"plainmote/internal/store"
@@ -464,6 +468,27 @@ func wantsParts(r *http.Request) bool {
 	return r.Header.Get(partsHeader) != ""
 }
 
+var htmlGzipPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return w
+	},
+}
+
+func gzipHTML(body []byte) []byte {
+	var buf bytes.Buffer
+	w := htmlGzipPool.Get().(*gzip.Writer)
+	w.Reset(&buf)
+	defer htmlGzipPool.Put(w)
+	if _, err := w.Write(body); err != nil {
+		return nil
+	}
+	if err := w.Close(); err != nil {
+		return nil
+	}
+	return buf.Bytes()
+}
+
 func (a *App) renderTemplate(w http.ResponseWriter, r *http.Request, status int, name string, data pageData) {
 	// A deployment-wide fact, set at the one place every page goes through
 	// rather than at each of the handlers that build a pageData. The top bar
@@ -473,7 +498,7 @@ func (a *App) renderTemplate(w http.ResponseWriter, r *http.Request, status int,
 	data.DirectUpload = a.directUploadEnabled()
 	// The top bar's lock is on every page of an account with a master
 	// password; a failure to tell only leaves it off.
-	if data.SignedIn && !data.HasKeyring && data.User.ID != "" {
+	if data.SignedIn && !data.HasKeyring && !data.keyringChecked && data.User.ID != "" {
 		has, err := a.hasKeyring(r, data.User.ID)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "read keyring: %v\n", err)
@@ -492,12 +517,16 @@ func (a *App) renderTemplate(w http.ResponseWriter, r *http.Request, status int,
 	}
 	data.Locale = data.Language.Locale
 	data.Error = localizePageError(data.Locale, data.Error)
+	w.Header().Add("Vary", "Accept-Encoding")
 	w.Header().Add("Vary", "Accept-Language")
 	w.Header().Add("Vary", "Cookie")
 	w.Header().Add("Vary", partsHeader)
 	w.Header().Add("Vary", batchHeader)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet && data.ModalMode == "" && !wantsParts(r) {
+		w.Header().Set("Speculation-Rules", `"`+assetPath("speculation.json")+`"`)
+	}
 	// Scripts come from this site's own files and nowhere else: no inline
 	// script, no handler attribute, no eval. The pages lean on script, and an
 	// encrypted share's key is read by script on the page, so a line of
@@ -532,18 +561,35 @@ func (a *App) renderTemplate(w http.ResponseWriter, r *http.Request, status int,
 	if w.Header().Get("Referrer-Policy") == "" {
 		w.Header().Set("Referrer-Policy", "same-origin")
 	}
-	if status != http.StatusOK {
-		w.WriteHeader(status)
-	}
 	if wantsParts(r) && a.templates.Lookup(name+"#parts") != nil {
 		name += "#parts"
 	}
-	if err := a.templates.ExecuteTemplate(w, name, data); err != nil {
+	var buf bytes.Buffer
+	if err := a.templates.ExecuteTemplate(&buf, name, data); err != nil {
 		// The marker stays on the page so a broken template is visible and the
 		// render tests can see it; the detail names template internals.
 		fmt.Fprintf(os.Stderr, "template %s: %v\n", name, err)
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+		}
 		_, _ = io.WriteString(w, "template error")
+		return
 	}
+	body := buf.Bytes()
+	if len(body) >= 1024 && acceptsEncoding(r.Header.Get("Accept-Encoding"), "gzip") {
+		if compressed := gzipHTML(body); compressed != nil && len(compressed) < len(body) {
+			w.Header().Set("Content-Encoding", "gzip")
+			body = compressed
+		}
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(body)
 }
 
 // renderError answers a page that could not be built. A 4xx carries a message

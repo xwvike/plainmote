@@ -55,25 +55,34 @@ function save(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
-async function start() {
+let exportAC = null;
+
+export async function initExport() {
+  exportAC?.abort();
+  exportAC = new AbortController();
+  const { signal } = exportAC;
+
   const form = document.querySelector('form[action="/account/export"][data-sealed]');
   if (!form || !globalThis.crypto?.subtle || typeof DecompressionStream !== "function") return;
+  if (form.dataset.exportWired === "1") return;
+  form.dataset.exportWired = "1";
   const note = form.parentElement.querySelector("[data-export-note]");
   // Follows the lock as it changes, here or from the top bar: locked, the
   // service's archive downloads as it is.
   let key = await accountKey();
+  if (signal.aborted) return;
   const say = () => {
-    if (note) note.textContent = key ? form.dataset.msgUnlocked : form.dataset.msgLocked;
+    if (note && note.isConnected) note.textContent = key ? form.dataset.msgUnlocked : form.dataset.msgLocked;
   };
   say();
   document.addEventListener("plainmote:unlocked", (event) => {
     key = event.detail.key;
     say();
-  });
+  }, { signal });
   document.addEventListener("plainmote:locked", () => {
     key = null;
     say();
-  });
+  }, { signal });
   form.addEventListener("submit", async (event) => {
     if (!key) return;
     event.preventDefault();
@@ -98,4 +107,4 @@ async function start() {
   });
 }
 
-if (typeof document !== "undefined") start();
+if (typeof document !== "undefined") initExport();

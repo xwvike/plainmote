@@ -38,8 +38,8 @@
   --shadow-pop: 0 12px 32px -6px rgb(24 22 18 / .14), 0 2px 6px rgb(24 22 18 / .06);
   --shadow: 0 24px 60px -12px rgb(24 22 18 / .22), 0 4px 16px rgb(24 22 18 / .08);
   --focus-ring: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent);
-  --sans: "Schibsted Grotesk", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, system-ui, sans-serif;
-  --mono: "Martian Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, system-ui, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   /* Circular fallback radii (Safari / Firefox): crisp and restrained. */
   --r-sm: 5px;
   --r: 7px;

@@ -2,6 +2,7 @@
 <html lang="{{.Locale}}"{{if .Theme.Current}} data-theme="{{.Theme.Current}}"{{end}}>
 <head>
   {{template "htmlhead" .}}
+  {{if and (ne .ModalMode "share") (or .Resource.Editable .IsNew)}}<link rel="modulepreload" href="{{asset "vendor/codemirror.js"}}">{{end}}
   {{template "resource-doc-title" .}}
 </head>
 <body{{if .ModalMode}} class="is-modal modal-{{.ModalMode}}" data-modal-mode="{{.ModalMode}}"{{end}}{{if .DirectUpload}} data-direct-upload="1"{{end}}

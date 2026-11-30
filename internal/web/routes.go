@@ -284,7 +284,8 @@ type pageData struct {
 	// encrypting a resource needs; HistoryJSON lists the resource's earlier
 	// versions for turning encryption on or off in the browser, which has to
 	// carry every one of them across.
-	HasKeyring bool
+	HasKeyring     bool
+	keyringChecked bool
 	// DirectUpload tells the browser scripts that /uploads/presign is active.
 	DirectUpload bool
 	// SealedCompare is a comparison of encrypted versions, made in the browser.

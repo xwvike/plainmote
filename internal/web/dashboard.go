@@ -1,14 +1,16 @@
 package web
 
 import (
+	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -134,43 +136,108 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 		return
 	}
 
+	// Run independent dashboard read queries concurrently so initial page TTFB
+	// pays one database round trip instead of six sequential queries.
+	qctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	var (
+		allFolders   []store.Folder
+		childFolders []store.Folder
+		batch        store.ResourceBatch
+		tags         []store.Tag
+		quota        store.UserQuota
+		hasKeyring   bool
+
+		errMu    sync.Mutex
+		firstErr error
+		wg       sync.WaitGroup
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
+		}
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = err
+			cancel()
+		}
+		errMu.Unlock()
+	}
+
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		res, err := a.db.ListAllFolders(qctx, user.ID)
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		allFolders = res
+	}()
+	go func() {
+		defer wg.Done()
+		res, err := a.db.ListResourcesCursor(qctx, user.ID, filter, batchLimit, after)
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		batch = res
+	}()
+	go func() {
+		defer wg.Done()
+		res, err := a.db.AccountTags(qctx, user.ID)
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		tags = res
+	}()
+	go func() {
+		defer wg.Done()
+		res, err := a.db.QuotaForUser(qctx, user.ID, time.Now().UTC())
+		if err != nil {
+			recordErr(err)
+			return
+		}
+		quota = res
+	}()
+	go func() {
+		defer wg.Done()
+		has, err := a.hasKeyring(r.WithContext(qctx), user.ID)
+		if err != nil && qctx.Err() == nil {
+			fmt.Fprintf(os.Stderr, "read keyring: %v\n", err)
+		}
+		hasKeyring = has
+	}()
+	if browsingFolder && after == nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := a.db.ListChildFolders(qctx, user.ID, folderID)
+			if err != nil {
+				recordErr(err)
+				return
+			}
+			childFolders = res
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		a.renderError(w, http.StatusInternalServerError, firstErr)
+		return
+	}
+
 	var crumbs []store.Folder
-	var childFolders []store.Folder
-	if browsingFolder {
-		var err error
-		if folderID != "" {
-			crumbs, err = a.db.FolderBreadcrumbs(r.Context(), user.ID, folderID)
-			if errors.Is(err, store.ErrNotFound) {
-				http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
-				return
-			}
-			if err != nil {
-				a.renderError(w, http.StatusInternalServerError, err)
-				return
-			}
-		}
-		// Only include folders on the initial view (not when a no-JS client
-		// follows a subsequent cursor link).
-		if after == nil {
-			childFolders, err = a.db.ListChildFolders(r.Context(), user.ID, folderID)
-			if err != nil {
-				a.renderError(w, http.StatusInternalServerError, err)
-				return
-			}
+	if browsingFolder && folderID != "" {
+		var found bool
+		crumbs, found = buildFolderBreadcrumbs(allFolders, folderID)
+		if !found {
+			http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
+			return
 		}
 	}
 
-	allFolders, err := a.db.ListAllFolders(r.Context(), user.ID)
-	if err != nil {
-		a.renderError(w, http.StatusInternalServerError, err)
-		return
-	}
-
-	batch, err := a.db.ListResourcesCursor(r.Context(), user.ID, filter, batchLimit, after)
-	if err != nil {
-		a.renderError(w, http.StatusInternalServerError, err)
-		return
-	}
 	// If a stale no-JS cursor landed past the end of a non-empty list, bounce
 	// cleanly to the top of the current directory/filter.
 	if after != nil && len(batch.Resources) == 0 && batch.Total > 0 {
@@ -178,11 +245,6 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 		return
 	}
 
-	tags, err := a.db.AccountTags(r.Context(), user.ID)
-	if err != nil {
-		a.renderError(w, http.StatusInternalServerError, err)
-		return
-	}
 	chips := make([]tagChip, 0, len(tags))
 	for _, tag := range tags {
 		chips = append(chips, tagChip{Name: tag.Name, Count: tag.Count, On: containsFold(filter.Tags, tag.Name)})
@@ -193,14 +255,6 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 		if !slices.ContainsFunc(tags, func(tag store.Tag) bool { return strings.EqualFold(tag.Name, selected) }) {
 			chips = append(chips, tagChip{Name: selected, On: true})
 		}
-	}
-
-	// What is left is part of the list, not a surprise at save time: the
-	// account should be able to see it coming.
-	quota, err := a.db.QuotaForUser(r.Context(), user.ID, time.Now().UTC())
-	if err != nil {
-		a.renderError(w, http.StatusInternalServerError, err)
-		return
 	}
 
 	nextURL := ""
@@ -232,6 +286,8 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 		BaseURL:         a.baseURL(r),
 		MaxContent:      a.cfg.MaxContent,
 		SignedIn:        true,
+		HasKeyring:      hasKeyring,
+		keyringChecked:  true,
 		Error:           strings.TrimSpace(query.Get("error")),
 		Resources:       batch.Resources,
 		Folders:         childFolders,
@@ -251,6 +307,41 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 		FolderDeleted:   query.Get("folder_deleted") == "1",
 		FolderTrashed:   folderTrashed,
 	})
+}
+
+// buildFolderBreadcrumbs derives the ancestor path from top-level down to
+// folderID using the already-loaded folder list, avoiding an extra DB CTE query.
+func buildFolderBreadcrumbs(all []store.Folder, folderID string) ([]store.Folder, bool) {
+	if folderID == "" {
+		return nil, true
+	}
+	byID := make(map[string]store.Folder, len(all))
+	for _, f := range all {
+		byID[f.ID] = f
+	}
+	cur, ok := byID[folderID]
+	if !ok {
+		return nil, false
+	}
+	var chain []store.Folder
+	seen := make(map[string]struct{}, store.FolderMaxDepth+2)
+	for len(chain) < store.FolderMaxDepth+2 {
+		if _, dup := seen[cur.ID]; dup {
+			break
+		}
+		seen[cur.ID] = struct{}{}
+		chain = append(chain, cur)
+		if cur.ParentID == "" {
+			break
+		}
+		parent, ok := byID[cur.ParentID]
+		if !ok {
+			break
+		}
+		cur = parent
+	}
+	slices.Reverse(chain)
+	return chain, true
 }
 
 func resourceTags(values []string) []string {

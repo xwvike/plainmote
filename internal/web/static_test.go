@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"plainmote/internal/store"
 )
 
 func TestStaticCompressionNegotiation(t *testing.T) {
@@ -269,5 +272,84 @@ func TestFaviconIsServedAndCrawlable(t *testing.T) {
 	}
 	if got := get("/static/icon-192.png"); got.Code != http.StatusOK || got.Header().Get("Content-Type") != "image/png" {
 		t.Fatalf("192px icon: %d", got.Code)
+	}
+}
+
+func TestHTMLPerformanceHeadersAndCompression(t *testing.T) {
+	app := &App{cfg: Config{PublicURL: "https://cfg.test", AnonymousEnabled: true}}
+	app.templates = app.templateSet()
+	app.handler = app.routes()
+
+	plain := httptest.NewRecorder()
+	app.handler.ServeHTTP(plain, httptest.NewRequest(http.MethodGet, "https://cfg.test/", nil))
+	if plain.Code != http.StatusOK {
+		t.Fatalf("home: status %d", plain.Code)
+	}
+	body := plain.Body.String()
+	for _, forbidden := range []string{"fonts.googleapis.com", "fonts.gstatic.com", `src="` + assetPath("editor.js") + `"`} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("home page unexpectedly contains %q", forbidden)
+		}
+	}
+	for _, want := range []string{
+		`rel="preload" href="` + assetPath("dunes.js") + `" as="script"`,
+		`<canvas class="dunes-bg" aria-hidden="true" data-dunes></canvas><script src="` + assetPath("dunes.js") + `"></script>`,
+		`src="` + assetPath("home-editor.js") + `"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("home page missing %q", want)
+		}
+	}
+	wantSpec := `"` + assetPath("speculation.json") + `"`
+	if got := plain.Header().Get("Speculation-Rules"); got != wantSpec {
+		t.Errorf("Speculation-Rules = %q, want %q", got, wantSpec)
+	}
+
+	specRes := httptest.NewRecorder()
+	app.handler.ServeHTTP(specRes, httptest.NewRequest(http.MethodGet, assetPath("speculation.json"), nil))
+	if specRes.Code != http.StatusOK || specRes.Header().Get("Content-Type") != "application/speculationrules+json" ||
+		specRes.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("speculation.json: %d %q %q", specRes.Code, specRes.Header().Get("Content-Type"), specRes.Header().Get("Cache-Control"))
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(specRes.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("speculation.json invalid JSON: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "https://cfg.test/", nil)
+	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
+	compressed := httptest.NewRecorder()
+	app.handler.ServeHTTP(compressed, req)
+	if compressed.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("home with gzip Accept-Encoding returned Content-Encoding %q, want gzip", compressed.Header().Get("Content-Encoding"))
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(compressed.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	decoded, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("gunzip: %v", err)
+	}
+	if string(decoded) != body {
+		t.Error("gzipped HTML does not match plain HTML")
+	}
+}
+
+func TestBuildFolderBreadcrumbs(t *testing.T) {
+	all := []store.Folder{
+		{ID: "f1", Name: "Root"},
+		{ID: "f2", ParentID: "f1", Name: "Child"},
+		{ID: "f3", ParentID: "f2", Name: "Leaf"},
+	}
+	crumbs, ok := buildFolderBreadcrumbs(all, "f3")
+	if !ok || len(crumbs) != 3 || crumbs[0].ID != "f1" || crumbs[1].ID != "f2" || crumbs[2].ID != "f3" {
+		t.Fatalf("got (%v, %v), want [f1 f2 f3], true", crumbs, ok)
+	}
+	if empty, ok := buildFolderBreadcrumbs(all, ""); !ok || len(empty) != 0 {
+		t.Fatalf("empty folder: got (%v, %v), want nil, true", empty, ok)
+	}
+	if _, ok := buildFolderBreadcrumbs(all, "missing"); ok {
+		t.Fatal("missing folder unexpectedly returned ok=true")
 	}
 }
