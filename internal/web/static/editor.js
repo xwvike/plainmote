@@ -6,14 +6,15 @@
 // load, throws, or is blocked, the page is exactly what it was before - a
 // textarea in a form - which is the behaviour every no-JS path depends on.
 import {
-  analyseEncoding, bracketMatching, closeBrackets, closeBracketsKeymap, Compartment,
-  crosshairCursor, defaultKeymap, diff, dockerFile, drawSelection, dropCursor, EditorState,
-  EditorView, highlightActiveLine, highlightActiveLineGutter,
-  highlightSelectionMatches, highlightSpecialChars, HighlightStyle, history,
-  historyKeymap, indentLess, indentMore, indentOnInput, indentUnit, json, keymap,
+  acceptCompletion, analyseEncoding, autocompletion, bracketMatching, closeBrackets,
+  closeBracketsKeymap, Compartment, completionKeymap, crosshairCursor, defaultKeymap, diff,
+  dockerFile, drawSelection, dropCursor, EditorState, EditorView, highlightActiveLine,
+  highlightActiveLineGutter, highlightSelectionMatches, highlightSpecialChars, HighlightStyle,
+  history, historyKeymap, indentLess, indentMore, indentOnInput, indentUnit, json, keymap,
   lineNumbers, nginx, placeholder, properties, rectangularSelection, search, searchKeymap, shell,
   standardSQL, StreamLanguage, syntaxHighlighting, tags, toml, xml, yaml,
 } from "./vendor/codemirror.js";
+import { createCompletionSource } from "./completions.js";
 import { uploadController } from "./upload.js";
 import { isMarkdownFile, renderMarkdown } from "./markdown.js";
 
@@ -404,6 +405,60 @@ const theme = EditorView.theme({
   ".cm-panels input, .cm-panels button": { font: "400 11.5px var(--sans)" },
   ".cm-searchMatch": { background: "color-mix(in oklab, var(--sand) 30%, var(--panel))" },
   ".cm-searchMatch.cm-searchMatch-selected": { background: "color-mix(in oklab, var(--sand) 55%, var(--panel))" },
+  ".cm-tooltip": {
+    zIndex: "400",
+    border: "1px solid var(--line2)",
+    borderRadius: "var(--r)",
+    background: "var(--panel)",
+    color: "var(--ink)",
+    boxShadow: "var(--shadow-pop)",
+    overflow: "hidden",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete": {
+    marginTop: "4px",
+    padding: "4px",
+    minWidth: "180px",
+    maxWidth: "min(360px, 82vw)",
+  },
+  ".cm-tooltip-autocomplete > ul": {
+    fontFamily: "var(--mono)",
+    fontSize: "12px",
+    lineHeight: "1.45",
+    maxHeight: "220px",
+  },
+  ".cm-tooltip-autocomplete > ul > li": {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: "12px",
+    padding: "4px 9px",
+    borderRadius: "var(--r-sm)",
+    color: "var(--ink2)",
+    cursor: "pointer",
+  },
+  ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    background: "var(--accent-s)",
+    color: "var(--ink)",
+  },
+  ".cm-completionLabel": {
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  ".cm-completionMatchedText": {
+    color: "var(--accent)",
+    fontWeight: "600",
+    textDecoration: "none",
+  },
+  ".cm-completionDetail": {
+    flex: "none",
+    marginLeft: "auto",
+    fontFamily: "var(--sans)",
+    fontSize: "10.5px",
+    fontStyle: "normal",
+    color: "var(--ink3)",
+    opacity: "0.9",
+  },
 });
 
 // The file's own indentation: tabs where its indented lines mostly start with
@@ -669,6 +724,14 @@ function enhance(textarea) {
     }
   };
 
+  const activeCompletionToken = () => {
+    if (languageToken) return languageToken;
+    const name = filenameInput ? filenameInput.value : textarea.dataset.filename;
+    if (isMarkdownFile(name, textarea.dataset.contentType)) return "markdown";
+    return "";
+  };
+  const completionSource = createCompletionSource(activeCompletionToken);
+
   try {
     view = new EditorView({
       parent: host,
@@ -686,6 +749,13 @@ function enhance(textarea) {
           lineEnding.of(EditorState.lineSeparator.of(EOL_SEQUENCES[currentEOL])),
           bracketMatching(),
           closeBrackets(),
+          EditorState.languageData.of(() => [{ autocomplete: completionSource }]),
+          autocompletion({
+            defaultKeymap: false,
+            activateOnTyping: true,
+            maxRenderedOptions: 40,
+            icons: false,
+          }),
           rectangularSelection(),
           crosshairCursor(),
           highlightActiveLine(),
@@ -709,6 +779,8 @@ function enhance(textarea) {
           }),
           language.of([]),
           keymap.of([
+            ...completionKeymap,
+            { key: "Tab", run: acceptCompletion },
             ...tabKeymap, ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap,
             ...historyKeymap,
           ]),

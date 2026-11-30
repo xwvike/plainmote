@@ -1,9 +1,8 @@
 // The editor surface PlainMote uses, bundled into one file.
 // Regenerate with tools/codemirror/build.sh.
 //
-// basicSetup is deliberately not used: it pulls in autocompletion and linting,
-// and this editor has no vocabulary to complete and no linter to run. Every
-// extension below is picked by hand and listed in editor.js.
+// basicSetup is deliberately not used: every extension below is picked by hand
+// and wired in editor.js (including lightweight format-aware autocompletion).
 export { EditorState, Compartment } from "@codemirror/state";
 export {
   EditorView, keymap, lineNumbers, highlightActiveLine,
@@ -17,7 +16,10 @@ export {
   syntaxHighlighting, HighlightStyle, indentUnit, bracketMatching,
   indentOnInput, StreamLanguage,
 } from "@codemirror/language";
-export { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+export {
+  autocompletion, completionKeymap, acceptCompletion, snippetCompletion,
+  startCompletion, closeBrackets, closeBracketsKeymap,
+} from "@codemirror/autocomplete";
 export { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 export { tags } from "@lezer/highlight";
 
