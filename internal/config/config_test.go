@@ -203,3 +203,32 @@ func TestAdminKeysAndOrigins(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadDevLoginRequiresLoopbackHTTP(t *testing.T) {
+	setRequiredEnvironment(t)
+	t.Setenv("PLAINMOTE_DEV_LOGIN", "true")
+	// Default PublicURL is https://config.example.com — must be rejected.
+	if _, err := Load(); err == nil {
+		t.Fatal("PLAINMOTE_DEV_LOGIN on https public domain must be refused")
+	}
+
+	t.Setenv("PLAINMOTE_PUBLIC_URL", "https://localhost:8964")
+	if _, err := Load(); err == nil {
+		t.Fatal("PLAINMOTE_DEV_LOGIN on https://localhost must be refused")
+	}
+
+	t.Setenv("PLAINMOTE_PUBLIC_URL", "http://example.com:8964")
+	if _, err := Load(); err == nil {
+		t.Fatal("PLAINMOTE_DEV_LOGIN on non-loopback http host must be refused")
+	}
+
+	for _, okURL := range []string{"http://localhost:8964", "http://127.0.0.1:8964"} {
+		t.Setenv("PLAINMOTE_PUBLIC_URL", okURL)
+		t.Setenv("GITHUB_CLIENT_ID", "")
+		t.Setenv("GITHUB_CLIENT_SECRET", "")
+		cfg, err := Load()
+		if err != nil || !cfg.DevLogin {
+			t.Fatalf("%s: got (%v, %v), want DevLogin=true", okURL, cfg.DevLogin, err)
+		}
+	}
+}

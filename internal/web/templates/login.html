@@ -21,6 +21,13 @@
         {{printf (tr $.Locale "login_with") .Label}}
       </a>
       {{end}}
+      {{if .DevLogin}}
+      <form method="post" action="/auth/dev" class="signin-dev">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{if .DevLoginNext}}<input type="hidden" name="next" value="{{.DevLoginNext}}">{{end}}
+        <button type="submit" class="signin-go">Local dev sign-in (localdev)</button>
+      </form>
+      {{end}}
       {{if eq .RegistrationMode "closed"}}<p class="hint signin-note">{{tr .Locale "login_closed"}}</p>{{end}}
     </div>
     {{template "footer" .}}

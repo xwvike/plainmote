@@ -61,6 +61,7 @@ type Config struct {
 	CloudflareLocation bool
 	RegistrationMode   auth.RegistrationMode
 	AnonymousEnabled   bool
+	DevLogin           bool
 	LogRetention       time.Duration
 	Operator           string
 	ContactEmail       string
@@ -177,7 +178,9 @@ type pageData struct {
 	Indexable bool
 	// Anonymous is whether this deployment takes pastes from anyone at all.
 	// With it off the home page is what the service is, and nothing more.
-	Anonymous bool
+	Anonymous    bool
+	DevLogin     bool
+	DevLoginNext string
 	// LegalLinks is whether the about, privacy, terms and contact pages exist.
 	LegalLinks bool
 	Legal      legalView
@@ -368,6 +371,9 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc(faviconPath, a.handleFavicon)
 	mux.HandleFunc("/healthz", a.handleHealth)
 	mux.HandleFunc("/login", a.handleLogin)
+	if a.cfg.DevLogin {
+		mux.HandleFunc(devLoginPath, a.handleDevLogin)
+	}
 	mux.HandleFunc(oauthPrefix, a.handleOAuth)
 	mux.HandleFunc("/logout", a.handleLogout)
 	mux.HandleFunc("/language", a.handleLanguage)

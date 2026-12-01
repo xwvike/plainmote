@@ -329,7 +329,7 @@
               </span>
               <span class="tm">{{bytesText .ContentSize}}</span>
               <span class="tm">{{if .DeletedAt}}{{formatMinute .DeletedAt}}{{else}}—{{end}}</span>
-              <span class="tm">{{remainText $.Locale (trashPurgeAt .)}}</span>
+              <span class="tm" data-marquee>{{remainText $.Locale (trashPurgeAt .)}}</span>
               <span class="act">
                 <span class="row-acts">
                   <form method="post" action="/account/trash" class="inline">

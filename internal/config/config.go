@@ -28,7 +28,10 @@ type Config struct {
 	BlobSecretKey    string
 	PublicURL        string
 	AnonymousEnabled bool
-	TrustedProxies   []netip.Prefix
+	// DevLogin enables a loopback-only local sign-in shortcut for development.
+	// Load refuses it unless PublicURL is an http:// loopback origin.
+	DevLogin       bool
+	TrustedProxies []netip.Prefix
 	// VisitorLocation names who tells the service where a caller is; empty
 	// means nobody does and access history has no location.
 	VisitorLocation string
@@ -96,7 +99,12 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("%s is required", required.name)
 		}
 	}
-	if !cfg.GitHubConfigured() && !cfg.GoogleConfigured() {
+	devLogin, err := parseBool("PLAINMOTE_DEV_LOGIN", false)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.DevLogin = devLogin
+	if !cfg.GitHubConfigured() && !cfg.GoogleConfigured() && !cfg.DevLogin {
 		return Config{}, errors.New("no sign-in method: set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET")
 	}
 
@@ -111,6 +119,9 @@ func Load() (Config, error) {
 		(parsedPublicURL.Scheme != "http" && parsedPublicURL.Scheme != "https") ||
 		parsedPublicURL.Path != "" || parsedPublicURL.RawQuery != "" || parsedPublicURL.Fragment != "" {
 		return Config{}, errors.New("PLAINMOTE_PUBLIC_URL must be an absolute HTTP(S) origin without a path")
+	}
+	if cfg.DevLogin && (parsedPublicURL.Scheme != "http" || !isLoopbackHost(parsedPublicURL.Hostname())) {
+		return Config{}, errors.New("PLAINMOTE_DEV_LOGIN is only allowed when PLAINMOTE_PUBLIC_URL is an http:// loopback origin")
 	}
 
 	// Off unless asked for, like every other switch here that widens what the
@@ -178,6 +189,14 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 // parseAdminKeys reads Base64 Ed25519 public keys, comma-separated. More than

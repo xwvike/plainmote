@@ -94,9 +94,9 @@
         </div>
         {{end}}
         {{else}}
-        <div class="diff">
+        <div class="diff"><div class="diff-lines">
           {{range .Diff.Lines}}{{if eq .Kind "fold"}}<span class="fold">{{if eq .Skipped 1}}{{tr $.Locale "compare_fold_one"}}{{else}}{{printf (tr $.Locale "compare_fold") .Skipped}}{{end}}</span>{{else}}<div class="row{{if eq .Kind "+"}} add{{else if eq .Kind "-"}} del{{end}}"><span>{{if .Old}}{{.Old}}{{end}}</span><span>{{if .New}}{{.New}}{{end}}</span><span>{{if eq .Kind "+"}}+{{else if eq .Kind "-"}}−{{end}}</span><span>{{.Text}}</span></div>{{end}}{{end}}
-        </div>
+        </div></div>
         {{end}}
       </div>
     </div>

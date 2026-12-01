@@ -165,12 +165,14 @@ async function showDiff(holder, before, after) {
   }
   status.hidden = true;
   const sheet = holder.querySelector("[data-sealed-diff]");
+  const lines = document.createElement("div");
+  lines.className = "diff-lines";
   for (const line of diff.lines) {
     if (line.kind === "fold") {
       const fold = document.createElement("span");
       fold.className = "fold";
       fold.textContent = line.skipped === 1 ? msg("msgFoldOne") : msg("msgFold").replace("%d", line.skipped);
-      sheet.append(fold);
+      lines.append(fold);
       continue;
     }
     const row = document.createElement("div");
@@ -180,8 +182,9 @@ async function showDiff(holder, before, after) {
       cell.textContent = String(text);
       row.append(cell);
     }
-    sheet.append(row);
+    lines.append(row);
   }
+  sheet.replaceChildren(lines);
   sheet.hidden = false;
   const stat = document.querySelector("[data-sealed-stat]");
   if (stat) {
