@@ -62,7 +62,7 @@ The private key should be generated and kept on the operator's own device. A lea
 
 ### Administration page
 
-[PlainMote Admin](https://github.com/xwvike/plainmote-admin) (MIT) is an administration page for this interface. It runs entirely in the browser, stores the private key as a non-extractable key and can manage several deployments. It can be run locally, deployed as a static site or used at its published address, [xwvike.github.io/plainmote-admin](https://xwvike.github.io/plainmote-admin/). The origin it is served from must be listed in `PLAINMOTE_ADMIN_ORIGINS`. Browsers store the key per origin, so any script served from the same origin can use it; the page should therefore be served from an origin that hosts no other content.
+Any browser-based administration console built against this API can run locally or be hosted as a separate static site. The origin it is served from must be listed in `PLAINMOTE_ADMIN_ORIGINS`. Browsers store non-extractable WebCrypto keys per origin, so any script served from the same origin can use them; an admin page should therefore be served over HTTPS (or `http://localhost`) from an origin that hosts no other content.
 
 ### Command line requests
 

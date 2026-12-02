@@ -66,7 +66,7 @@ docker compose up -d
 
 环境变量、外部服务、公网入口、升级与备份见 [部署文档](docs/deployment.zh-CN.md)。
 
-- **管理**：服务不含管理页面，而是提供以 Ed25519 签名保护的管理接口；[PlainMote Admin](https://github.com/xwvike/plainmote-admin) 是基于它的管理页面。见 [管理文档](docs/admin.zh-CN.md)。
+- **管理**：服务不含管理页面，而是提供以 Ed25519 签名保护的管理接口和 `cmd/plainmote-admin` 命令行工具。见 [管理文档](docs/admin.zh-CN.md)。
 - **法律文本**：设置 `PLAINMOTE_CONTACT_EMAIL` 后，服务提供关于、隐私政策、服务条款和联系页面。这些文本按参考部署的实际情况编写，**自部署时请按所在地区的法律和自己的运营情况修改**（`internal/web/templates/legal_*.html`）。
 
 ## 文档

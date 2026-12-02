@@ -62,7 +62,7 @@ go run ./cmd/plainmote-admin keygen
 
 ### 管理页面
 
-[PlainMote Admin](https://github.com/xwvike/plainmote-admin)（MIT）是基于本接口的管理页面，完全在浏览器中运行，私钥以不可导出的形式保存，可同时管理多个部署。该页面可在本机运行、部署为静态站点，或使用已发布的地址 [xwvike.github.io/plainmote-admin](https://xwvike.github.io/plainmote-admin/)。页面所在的来源要列入 `PLAINMOTE_ADMIN_ORIGINS`。浏览器按来源保存私钥，同一来源下的任何脚本都可以使用它，因此该页面应部署在不承载其他内容的来源上。
+基于本接口构建的浏览器端管理页面可在本地运行或作为独立静态站点部署。页面所在的来源要列入 `PLAINMOTE_ADMIN_ORIGINS`。浏览器按来源保存不可导出的 WebCrypto 私钥，同一来源下的任何脚本都可以使用它，因此管理页面应通过 HTTPS（或 `http://localhost`）部署在不承载其他内容的独立来源上。
 
 ### 命令行调用
 

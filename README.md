@@ -66,7 +66,7 @@ docker compose up -d
 
 Environment variables, external services, the public entry point, upgrades and backups are in the [deployment guide](docs/deployment.md).
 
-- **Administration**: there are no admin pages in the service, only an admin API protected by Ed25519 signatures; [PlainMote Admin](https://github.com/xwvike/plainmote-admin) is an admin page built on it. See the [administration guide](docs/admin.md).
+- **Administration**: there are no admin pages in the service, only an admin API protected by Ed25519 signatures and the `cmd/plainmote-admin` CLI. See the [administration guide](docs/admin.md).
 - **Legal pages**: with `PLAINMOTE_CONTACT_EMAIL` set, the service serves an about page, a privacy policy, terms of service and a contact page. They describe the reference deployment: **review and adapt them to your law and your own operation** (`internal/web/templates/legal_*.html`).
 
 ## Documentation
