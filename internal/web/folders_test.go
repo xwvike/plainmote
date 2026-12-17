@@ -505,6 +505,18 @@ func TestMarkdownPreviewSupport(t *testing.T) {
 		t.Fatalf("unexpected markdown.js content-type: %q", ct)
 	}
 
+	checkPreview := func(body string) {
+		t.Helper()
+		for _, name := range []string{"preview.js", "markdown.js", "text.js"} {
+			if !strings.Contains(body, assetPath(name)) {
+				t.Errorf("missing preview dependency %s", name)
+			}
+		}
+		if strings.Contains(body, assetPath("vendor/codemirror.js")) || strings.Contains(body, assetPath("editor.js")) {
+			t.Error("Markdown preview eagerly loads the editor")
+		}
+	}
+
 	// 2. Create a .md resource and verify both modal and standalone pages carry the preview switcher.
 	res, err := db.CreateResource(ctx, user.ID, "guide.md", "guide.md", []byte("# Hello\n\n- [x] ready\n"), "")
 	if err != nil {
@@ -513,18 +525,23 @@ func TestMarkdownPreviewSupport(t *testing.T) {
 	for _, path := range []string{
 		"/resources/" + res.ID + "?modal=edit",
 		"/resources/" + res.ID,
-		"/resources/new?modal=edit",
 	} {
 		rec := client.do(http.MethodGet, path, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s: got %d", path, rec.Code)
 		}
 		body := rec.Body.String()
+		checkPreview(body)
 		for _, want := range []string{`data-md-mode`, `data-md-view="preview"`, `data-md-view="edit"`, `data-msg-md-empty`} {
 			if !strings.Contains(body, want) {
 				t.Fatalf("GET %s missing %q", path, want)
 			}
 		}
+	}
+
+	newPage := client.do(http.MethodGet, "/resources/new?modal=edit&type=md", nil).Body.String()
+	if !strings.Contains(newPage, assetPath("editor.js")) || !strings.Contains(newPage, "data-md-mode") {
+		t.Error("new Markdown file must start in edit mode")
 	}
 
 	// 3. Save a second version and verify version preview carries the read-only switcher.
@@ -536,6 +553,7 @@ func TestMarkdownPreviewSupport(t *testing.T) {
 		t.Fatalf("GET version 1: got %d", verRec.Code)
 	}
 	verBody := verRec.Body.String()
+	checkPreview(verBody)
 	for _, want := range []string{`data-md-mode`, `data-md-view="preview"`, `data-md-view="edit"`, `data-msg-md-empty`} {
 		if !strings.Contains(verBody, want) {
 			t.Fatalf("GET version 1 missing %q", want)

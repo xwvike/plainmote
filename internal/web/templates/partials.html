@@ -229,3 +229,9 @@
     {{template "developers-section" .}}
   {{end}}
 </body></html>{{end}}
+
+{{define "markdown-start"}}
+  <link rel="modulepreload" href="{{asset "markdown.js"}}">
+  <link rel="modulepreload" href="{{asset "text.js"}}">
+  <script type="module" data-md-first src="{{asset "preview.js"}}"></script>
+{{end}}

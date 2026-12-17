@@ -505,7 +505,8 @@ function parseList(lines, startIndex, baseIndent, ctx) {
   return { node: list, next: i };
 }
 
-function renderBlocks(parent, lines, ctx) {
+function renderBlocks(root, lines, ctx, chunked = false) {
+  let parent = root;
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
@@ -514,13 +515,21 @@ function renderBlocks(parent, lines, ctx) {
       continue;
     }
 
+    // Keep complete blocks together so the browser can skip offscreen layout
+    // without breaking tables, nested lists, selection or find-in-page.
+    if (chunked && (parent === root || parent.childElementCount >= 32)) {
+      parent = document.createElement("div");
+      parent.className = "md-chunk";
+      root.append(parent);
+    }
+
     // 1. ATX Heading
     const heading = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+[ \t]*)?$/.exec(line);
     if (heading) {
       const level = heading[1].length;
       const content = (heading[2] || "").trim();
       const h = document.createElement(`h${level}`);
-      h.id = slugify(content, ctx.slugs);
+      h.dataset.mdHeading = slugify(content, ctx.slugs);
       appendInline(h, content, ctx);
       parent.append(h);
       i += 1;
@@ -654,17 +663,17 @@ export function renderMarkdown(source, container, options = {}) {
     copyLabel: options.copyLabel || "Copy",
     copiedLabel: options.copiedLabel || "Copied",
   };
-  renderBlocks(prose, text.split("\n"), ctx);
+  renderBlocks(prose, text.split("\n"), ctx, text.length >= 32768);
 
   // Smooth in-pane anchor scrolling for #heading links.
   prose.addEventListener("click", (event) => {
     const anchor = event.target.closest("a[data-md-anchor]");
     if (!anchor) return;
     const id = anchor.dataset.mdAnchor;
+    event.preventDefault();
     if (!id) return;
-    const target = prose.querySelector(`#${CSS.escape(id)}`);
+    const target = prose.querySelector(`[data-md-heading="${CSS.escape(id)}"]`);
     if (target) {
-      event.preventDefault();
       target.scrollIntoView({ behavior: "smooth", block: "start" });
     }
   });

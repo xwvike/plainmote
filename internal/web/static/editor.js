@@ -16,6 +16,7 @@ import {
 } from "./vendor/codemirror.js";
 import { createCompletionSource } from "./completions.js";
 import { uploadController } from "./upload.js";
+import { setupMarkdownPreview } from "./preview.js";
 import { decodeText, isMarkdownFile } from "./text.js";
 
 function message(name, values = {}) {
@@ -457,84 +458,6 @@ const tabKeymap = [{
   shift: indentLess,
 }];
 
-function setupMarkdownPreview({ textarea, host, view, filenameInput, defaultMode }) {
-  const panel = textarea.closest(".panel-ed");
-  const modeBar = (panel && panel.querySelector("[data-md-mode]")) || document.querySelector("[data-md-mode]");
-  if (!modeBar) {
-    return {
-      isPreview: () => false,
-      refresh: () => {},
-      setSuppressed: () => {},
-    };
-  }
-  const previewBtn = modeBar.querySelector('[data-md-view="preview"]');
-  const editBtn = modeBar.querySelector('[data-md-view="edit"]');
-  const previewEl = document.createElement("div");
-  previewEl.className = "md-preview";
-  previewEl.dataset.mdPreview = "";
-  previewEl.hidden = true;
-  host.parentNode.insertBefore(previewEl, host.nextSibling);
-
-  let mode = defaultMode === "preview" ? "preview" : "edit";
-  let suppressed = false;
-
-  const isMD = () => isMarkdownFile(
-    filenameInput ? filenameInput.value : textarea.dataset.filename,
-    textarea.dataset.contentType,
-  );
-
-  const render = async () => {
-    try {
-      const { renderMarkdown } = await import("./markdown.js");
-      if (previewEl.hidden || !previewEl.isConnected) return;
-      renderMarkdown(view.state.sliceDoc(), previewEl, {
-        emptyText: message("msgMdEmpty"),
-        loadImageLabel: message("msgMdLoadImage"),
-        copyLabel: message("msgCopy"),
-        copiedLabel: message("msgCopied"),
-      });
-    } catch {
-      mode = "edit";
-      apply();
-    }
-  };
-
-  const apply = ({ focusEditor = false } = {}) => {
-    const active = !suppressed && isMD();
-    modeBar.hidden = !active;
-    const showPreview = active && mode === "preview";
-    for (const [button, on] of [[previewBtn, showPreview], [editBtn, active && !showPreview]]) {
-      button?.classList.toggle("on", on);
-      button?.setAttribute("aria-pressed", String(on));
-    }
-    previewEl.hidden = !showPreview;
-    if (!suppressed) host.hidden = showPreview;
-    if (showPreview) render();
-    else if (active) {
-      view.requestMeasure();
-      if (focusEditor) view.focus();
-    }
-  };
-
-  for (const [button, next] of [[previewBtn, "preview"], [editBtn, "edit"]]) {
-    button?.addEventListener("click", () => {
-      if (mode === next) return;
-      mode = next;
-      apply({ focusEditor: next === "edit" });
-    });
-  }
-
-  apply();
-  return {
-    isPreview: () => !suppressed && isMD() && mode === "preview",
-    refresh: () => apply(),
-    setSuppressed: (flag) => {
-      suppressed = Boolean(flag);
-      apply();
-    },
-  };
-}
-
 function enhance(textarea) {
   const form = textarea.form;
   const language = new Compartment();
@@ -561,7 +484,7 @@ function enhance(textarea) {
   let documentBeforeUpload = null;
   let dirtyBeforeUpload = false;
   let editedBeforeUpload = false;
-  let editorDirty = false;
+  let editorDirty = textarea.value !== textarea.defaultValue && Boolean(textarea.dataset.rawUrl);
   let documentEdited = false;
 
   // The filename decides the format; failing that, the stored type; failing

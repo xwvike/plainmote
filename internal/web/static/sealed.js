@@ -96,8 +96,9 @@ function showOpened(meta, content) {
   const textarea = form.querySelector("[data-sealed-text]");
   const media = form.querySelector("[data-sealed-media]");
   if (textLike(meta.type)) {
-    opened.text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(content);
-    textarea.value = opened.text;
+    textarea.value = new TextDecoder("utf-8", { ignoreBOM: true }).decode(content);
+    // Compare against normalized textarea line endings on metadata-only saves.
+    opened.text = textarea.value;
     textarea.dataset.filename = meta.filename;
     textarea.dataset.contentType = meta.type;
     textarea.dataset.encoding = "utf-8";
@@ -111,7 +112,7 @@ function showOpened(meta, content) {
       form.querySelector("[data-sealed-text-tags]").hidden = false;
     }
     textarea.hidden = false;
-    import("./editor.js");
+    import("./preview.js").then(({ openText }) => openText(textarea));
   } else {
     const url = URL.createObjectURL(new Blob([content], { type: meta.type }));
     media.replaceChildren();

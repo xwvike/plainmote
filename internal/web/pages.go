@@ -144,6 +144,7 @@ func (a *App) templateSet() *template.Template {
 		"grantSource":        grantSource,
 		"trashPurgeAt":       trashPurgeAt,
 		"fileKind":           fileKindForResource,
+		"markdownPreview":    markdownPreview,
 		"fileDisplayName":    fileDisplayName,
 		"folderURL": func(id string) string {
 			return folderDashboardURL(id, nil)

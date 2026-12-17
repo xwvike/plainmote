@@ -43,7 +43,7 @@ function showVersion(holder, side) {
     textarea.dataset.contentType = meta.type;
     textarea.setAttribute("data-preview", "");
     textarea.hidden = false;
-    import("./editor.js");
+    import("./preview.js").then(({ openText }) => openText(textarea));
     return;
   }
   const media = holder.querySelector("[data-sealed-media]");

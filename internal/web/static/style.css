@@ -929,7 +929,8 @@ body.modal-share .acts { gap: 10px; }
 /* Finder-style file browser inside the resource list panel (fixed viewport-bounded window with internal scroll). */
 .fb-panel {
   display: flex; flex-direction: column;
-  height: clamp(420px, calc(100dvh - 208px), 820px);
+  /* Long lists scroll inside the panel without increasing the page height. */
+  flex: 1; min-height: 240px; contain: size;
   overflow: hidden;
 }
 .fb-panel > .fb-bar { flex: none; border-radius: var(--r-lg) var(--r-lg) 0 0; }
@@ -1219,6 +1220,10 @@ tr.fb-row:hover .fb-row-more, tr.fb-row:focus-within .fb-row-more, .fb-row-more:
   overflow: hidden;
   padding: 0;
 }
+.fb-sheet-dlg.is-editor {
+  height: calc(100dvh - 32px);
+  max-height: none;
+}
 .fb-sheet-dlg.is-panel {
   width: min(760px, calc(100vw - 40px));
   height: min(76dvh, 660px);
@@ -1392,6 +1397,11 @@ body.modal-edit { height: 100dvh; overflow: hidden; background: var(--panel); }
   border: 0; border-top: 1px solid var(--line); border-radius: 0;
   background: var(--head);
 }
+/* Keep save actions available for new files and unsaved previews. */
+.modal-editor-main .rform:is([data-parts], [data-sealed-form]):not([data-draft-revision]):has(.md-preview:not([hidden]))
+  .savebar:not(:has(.err:not(:empty), [data-unsaved].show)) {
+  display: none;
+}
 .modal-editor-main .savebar-meta {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
   min-width: 0;
@@ -1400,6 +1410,7 @@ body.modal-edit { height: 100dvh; overflow: hidden; background: var(--panel); }
 
 @media (max-width: 680px) {
   .fb-sheet-dlg,
+  .fb-sheet-dlg.is-editor,
   .fb-sheet-dlg.is-panel,
   .fb-sheet-dlg.is-wide {
     top: 0; transform: none;
@@ -1445,8 +1456,13 @@ body.fb-dragging * { cursor: grabbing !important; }
   box-shadow: var(--shadow-xs);
 }
 
-/* Finder workspace page spacing (no redundant top admin heading). */
-.page.fb-page { padding-top: 20px; gap: 16px; }
+/* Let the header and wrapping footer take their natural height. */
+body:has(> .fb-page) { display: flex; flex-direction: column; min-height: 100dvh; }
+.page.fb-page, .resource-browser, .resource-results {
+  display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 16px;
+}
+.page.fb-page { padding-block: 20px; }
+.fb-page ~ .foot { padding-block: 16px; }
 .fb-new-res { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px 0 10px; font-size: 12.5px; }
 .fb-new-res svg { width: 13px; height: 13px; flex: none; }
 .fb-new-res .fb-caret { width: 11px; height: 11px; opacity: .82; margin-left: -1px; }
@@ -1492,16 +1508,15 @@ body.fb-dragging * { cursor: grabbing !important; }
 .fb-usage .meter-bar.mini { width: 84px; height: 5px; }
 
 @media (max-width: 680px) {
-  .fb-panel { height: clamp(340px, calc(100dvh - 230px), 640px); }
   .fb-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); padding: 10px 8px 12px; gap: 4px 2px; }
   .fb-tile-link { padding: 7px 4px 6px; }
   table.fb-list .col-kind { display: none; }
   table.fb-list .col-size { width: 72px; }
   table.fb-list .col-date { width: 82px; }
 }
-.resource-browser.with-tags { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 18px; align-items: start; }
-.resource-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.resource-browser.with-tags { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 18px; }
 .tag-sidebar {
+  align-self: start;
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
   padding: 12px; border: 1px solid var(--line); border-radius: var(--r-lg);
   background: color-mix(in oklab, var(--panel) 80%, transparent);
@@ -1518,7 +1533,8 @@ body.fb-dragging * { cursor: grabbing !important; }
 .tag-option small { color: var(--ink3); font: 400 11px var(--mono); font-variant-numeric: tabular-nums; }
 .tag-clear { justify-self: start; }
 @media (max-width: 760px) {
-  .resource-browser.with-tags { grid-template-columns: minmax(0, 1fr); }
+  .resource-browser.with-tags { display: flex; }
+  .tag-sidebar { align-self: stretch; }
   .tag-options { max-height: 160px; }
 }
 .row-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 14px; white-space: nowrap; }
@@ -1658,8 +1674,9 @@ body.fb-dragging * { cursor: grabbing !important; }
   color: var(--ink); font: 400 14.5px/1.78 var(--sans);
   overflow-wrap: break-word;
 }
-.md-prose > :first-child { margin-top: 0; }
-.md-prose > :last-child { margin-bottom: 0; }
+.md-chunk { content-visibility: auto; contain-intrinsic-block-size: auto 1600px; }
+.md-prose > :first-child, .md-chunk:first-child > :first-child { margin-top: 0; }
+.md-prose > :last-child, .md-chunk:last-child > :last-child { margin-bottom: 0; }
 .md-prose h1, .md-prose h2, .md-prose h3, .md-prose h4, .md-prose h5, .md-prose h6 {
   margin: 1.45em 0 .55em; font-weight: 700; line-height: 1.32;
   letter-spacing: -0.02em; color: var(--ink); scroll-margin-top: 16px;

@@ -17,6 +17,24 @@ type fileKindView struct {
 	Label    string
 }
 
+// Match text.js when deciding which module to preload for an existing file.
+func markdownPreview(filename, contentType string) bool {
+	name := strings.ToLower(strings.TrimSpace(filename))
+	if dot := strings.LastIndexByte(name, '.'); dot > 0 && dot < len(name)-1 {
+		switch name[dot+1:] {
+		case "md", "markdown", "mdx":
+			return true
+		}
+		return false
+	}
+	mime, _, _ := strings.Cut(contentType, ";")
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "text/markdown", "text/x-markdown":
+		return true
+	}
+	return false
+}
+
 func fileKindForResource(locale string, r store.Resource) fileKindView {
 	if r.Sealed() || r.Encrypted() {
 		return fileKindView{

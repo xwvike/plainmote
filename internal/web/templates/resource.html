@@ -2,7 +2,10 @@
 <html lang="{{.Locale}}"{{if .Theme.Current}} data-theme="{{.Theme.Current}}"{{end}}>
 <head>
   {{template "htmlhead" .}}
-  {{if and (ne .ModalMode "share") (or .Resource.Editable .IsNew)}}<link rel="modulepreload" href="{{asset "vendor/codemirror.js"}}">{{end}}
+  {{$text := and (ne .ModalMode "share") (or .Resource.Editable .IsNew)}}
+  {{$preview := and $text (not .IsNew) (not .Conflict) (not .Error) (markdownPreview .Resource.Filename .Resource.ContentType)}}
+  {{if $preview}}{{template "markdown-start" .}}
+  {{else if $text}}<link rel="modulepreload" href="{{asset "vendor/codemirror.js"}}">{{end}}
   {{template "resource-doc-title" .}}
 </head>
 <body{{if .ModalMode}} class="is-modal modal-{{.ModalMode}}" data-modal-mode="{{.ModalMode}}"{{end}}{{if .DirectUpload}} data-direct-upload="1"{{end}}
@@ -156,7 +159,7 @@
   {{if ne .ModalMode "share"}}<script type="module" src="{{asset "upload.js"}}"></script>
   <script type="module" src="{{asset "resource.js"}}"></script>{{end}}
   {{if not .IsNew}}<script type="module" src="{{asset "parts.js"}}"></script>{{end}}
-  {{if and (ne .ModalMode "share") (or .Resource.Editable .IsNew)}}
+  {{if and $text (not $preview)}}
   <script type="module" src="{{asset "editor.js"}}"></script>
   {{end}}
   {{if or .Resource.Sealed $canSeal}}<script type="module" src="{{asset "sealed.js"}}"></script>{{end}}
