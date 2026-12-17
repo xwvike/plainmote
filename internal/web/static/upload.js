@@ -1,3 +1,4 @@
+import { sizeText } from "./text.js";
 // File selection is independent from the text editor. This module stays small
 // enough to load on every local-resource page: it owns filename suggestion,
 // size feedback and previews that do not need to read the file into JavaScript.
@@ -65,17 +66,6 @@ export function classifyUpload(file) {
   if (TEXT_TYPES.has(type) || type.startsWith("text/")) return "text";
   if (type && type !== "application/octet-stream") return "file";
   return "unknown";
-}
-
-export function sizeText(size) {
-  if (size >= 1024 * 1024) return `${(size / (1024 * 1024)).toFixed(2)} MiB`;
-  if (size >= 1024) return `${(size / 1024).toFixed(2)} KiB`;
-  return `${size} B`;
-}
-
-// What a resource's bytes are, from its type: text goes in the editor.
-export function textLike(type) {
-  return /^text\//.test(type) || /(json|xml|yaml|toml|javascript|x-sh|sql|x-ndjson)/.test(type);
 }
 
 // A type for content encrypted here, from its filename - the service cannot

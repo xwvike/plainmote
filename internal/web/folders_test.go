@@ -14,6 +14,59 @@ import (
 	"plainmote/internal/store"
 )
 
+func TestPrivateSSRSections(t *testing.T) {
+	db, user, res := testDatabase(t)
+	c := newVersionClient(t, db, user)
+	cookies := []*http.Cookie{{Name: sessionCookie, Value: c.session}, {Name: csrfCookie, Value: c.csrf}}
+	for _, path := range []string{accountSecurityPath, accountDevicesPath, "/developers/api"} {
+		rec := httptestRequest(c.app, http.MethodGet, path, nil, cookies, partsHeader, "settings")
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(body, `class="settings-body"`) ||
+			!strings.Contains(body, `name="plainmote-user" content="`+user.ID+`"`) ||
+			!strings.Contains(body, `name="plainmote-csrf" content="`+c.csrf+`"`) ||
+			strings.Contains(body, "data-dunes") || strings.Contains(body, "settings-nav.js") {
+			t.Errorf("%s returned an incomplete section or repeated the layout", path)
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Speculation-Rules") != "" ||
+			!strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") ||
+			!strings.Contains(strings.Join(rec.Header().Values("Vary"), ","), partsHeader) {
+			t.Errorf("%s missing private section protections", path)
+		}
+	}
+	if rec := httptestRequest(c.app, http.MethodGet, accountSecurityPath, nil, nil, partsHeader, "settings"); rec.Code == http.StatusOK {
+		t.Fatal("settings fragment bypassed login")
+	}
+	path := "/resources/" + res.ID
+	link, err := db.CreateShare(context.Background(), user.ID, res.ID, "", time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := c.page(path + "?modal=edit")
+	if strings.Contains(edit, assetPath("sealed.js")) || !strings.Contains(edit, "answer=42") {
+		t.Fatal("ordinary editor loaded unused encryption code or lost the content")
+	}
+	if rec := c.do(http.MethodPost, accountKeyringPath, keyringForm("create")); rec.Code != http.StatusOK {
+		t.Fatal("create keyring", rec.Code)
+	}
+	edit = c.page(path + "?modal=edit")
+	if !strings.Contains(edit, assetPath("sealed.js")) || !strings.Contains(edit, fmt.Sprintf(translate("en", "seal_on_links"), 1)) || strings.Contains(edit, link.Token) {
+		t.Fatal("seal warning must count live links without exposing their credentials")
+	}
+	saved := c.partsPage(path + "?modal=edit&saved=1")
+	for _, part := range []string{"notices", "base", "submit"} {
+		if !strings.Contains(saved, `data-part="`+part+`"`) {
+			t.Errorf("missing edit part %s", part)
+		}
+	}
+	if strings.Contains(saved, link.Token) || strings.Contains(saved, "answer=42") || strings.Contains(saved, `data-part="tags"`) {
+		t.Fatal("edit fragment contains unrelated private data")
+	}
+	share := c.partsPage(path + "?modal=share")
+	if !strings.Contains(share, link.Token) || strings.Contains(share, `data-part="base"`) {
+		t.Fatal("share fragment missing link or overwriting editor state")
+	}
+}
+
 func TestResourceBrowserLinkOpensEditorInCurrentFolder(t *testing.T) {
 	db, user, resource := testDatabase(t)
 	client := signedIn(t, db, user)

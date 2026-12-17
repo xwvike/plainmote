@@ -6,6 +6,7 @@
 // - Smooth GPU-accelerated pointer-events drag-and-drop with a crisp floating
 //   drag pill, live folder/breadcrumb drop targets, and destination feedback.
 // - Keyset-cursor streaming when a directory holds more than one batch.
+import { fetchHTML } from "./html.js";
 import { presignAndUpload, xhrSend, UPLOAD_JSON_HEADER } from "./direct-upload.js";
 
 const menu = document.getElementById("fb-menu");
@@ -64,7 +65,7 @@ function itemInfo(el) {
     id: el.dataset.itemId,
     name: sealedLabel || el.dataset.itemName || "",
     parent: el.dataset.itemParent || "",
-    href: el.dataset.itemHref || el.querySelector("a")?.href || "",
+    href: el.querySelector("a")?.href || "",
     sealed: el.dataset.itemSealed === "1",
     quick: el.dataset.itemQuick === "1",
     shares: Number(el.dataset.itemShares || "0"),
@@ -181,18 +182,11 @@ export async function navigateFolder(href, push = true, selectId = "", onError =
   setSelected(null);
   results.setAttribute("aria-busy", "true");
   try {
-    const response = await fetch(href, {
-      headers: { "X-PlainMote-Fragment": "1" },
-      credentials: "same-origin",
-      signal: request.signal,
-    });
-    if (request.signal.aborted) return;
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    const { response, doc } = await fetchHTML(href, { fragment: "1", signal: request.signal });
     if (request.signal.aborted) return;
     const nextResults = doc.getElementById("resource-results");
     const nextFilters = doc.getElementById("resource-filters");
-    if (!nextResults || !nextFilters) {
+    if (!nextResults || !nextFilters || nextResults.dataset.csrf !== results.dataset.csrf) {
       location.assign(response.url);
       return;
     }
@@ -917,16 +911,14 @@ async function loadNextBatch(wrap) {
   wrap.setAttribute("aria-busy", "true");
   renderBatchLoading(wrap);
   try {
-    const response = await fetch(nextURL, {
-      headers: { "X-PlainMote-Batch": "1" },
-      credentials: "same-origin",
-      signal,
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    const { doc } = await fetchHTML(nextURL, { batch: true, signal });
     if (signal.aborted || !wrap.isConnected) return;
 
     const meta = doc.querySelector("[data-batch-meta]");
+    if (meta && meta.dataset.csrf !== resultsRoot()?.dataset.csrf) {
+      location.reload();
+      return;
+    }
     const tpl = meta?.querySelector("template[data-batch-items]");
     const container = document.querySelector("[data-fb-items]");
     if (!meta || !tpl || !container) throw new Error("malformed batch response");
@@ -944,6 +936,7 @@ async function loadNextBatch(wrap) {
       fragment.append(document.importNode(el, true));
       appended++;
     }
+    const sealed = Boolean(fragment.querySelector("[data-sealed-name]"));
     if (appended > 0) container.append(fragment);
 
     const stat = document.querySelector("[data-fb-stat]");
@@ -979,7 +972,7 @@ async function loadNextBatch(wrap) {
       wrap.remove();
     }
     if (appended > 0) {
-      document.dispatchEvent(new Event("plainmote:batch-appended"));
+      document.dispatchEvent(new CustomEvent("plainmote:batch-appended", { detail: { sealed } }));
       return true;
     }
   } catch (err) {
@@ -1059,13 +1052,8 @@ document.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
     const itemEl = moreBtn.closest("[data-fb-item]");
-    const info = itemInfo(itemEl) || {
-      kind: moreBtn.dataset.itemMenu,
-      id: moreBtn.dataset.itemId,
-      name: moreBtn.dataset.itemName || "",
-      parent: moreBtn.dataset.itemParent || "",
-      href: moreBtn.dataset.itemHref || "",
-    };
+    const info = itemInfo(itemEl);
+    if (!info) return;
     setSelected(itemEl);
     if (!menu.hidden && activeMenuItem?.id === info.id) {
       closeMenu();

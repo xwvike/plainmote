@@ -3,18 +3,6 @@
 // making raw HTML injection and XSS impossible by construction while working
 // offline for both plaintext and end-to-end encrypted (.md) documents.
 
-const MD_EXTENSIONS = new Set(["md", "markdown", "mdx"]);
-
-export function isMarkdownFile(filename, contentType) {
-  const clean = String(filename || "").trim().toLowerCase();
-  const dot = clean.lastIndexOf(".");
-  if (dot > 0 && dot < clean.length - 1) {
-    return MD_EXTENSIONS.has(clean.slice(dot + 1));
-  }
-  const mime = String(contentType || "").split(";", 1)[0].trim().toLowerCase();
-  return mime === "text/markdown" || mime === "text/x-markdown";
-}
-
 function safeHref(raw) {
   const url = String(raw || "").trim();
   if (!url) return "";

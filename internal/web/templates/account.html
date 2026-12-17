@@ -4,28 +4,11 @@
   {{template "htmlhead" .}}
   <title>{{template "account-title" .}} · PlainMote</title>
 </head>
-<body data-msg-keyring-failed="{{tr .Locale "keyring_failed"}}"
-      data-msg-keyring-too-short="{{printf (tr .Locale "keyring_too_short") 8}}"
-      data-msg-keyring-mismatch="{{tr .Locale "keyring_mismatch"}}"
-      data-msg-keyring-short="{{tr .Locale "keyring_length_short"}}"
-      data-msg-keyring-long="{{tr .Locale "keyring_length_ok"}}"
-      data-msg-keyring-wrong="{{tr .Locale "keyring_wrong"}}"
-      data-msg-keyring-wrong-recovery="{{tr .Locale "keyring_wrong_recovery"}}"
-      data-msg-keyring-locked="{{tr .Locale "keyring_locked"}}"
-      data-msg-keyring-no-storage="{{tr .Locale "keyring_no_storage"}}">
+{{template "account-body" .}}
   {{template "topbar" .}}
   <main class="page settings">
     {{template "side-nav" .}}
-    <div class="settings-body">
-      <div class="lede"><h1>{{template "account-title" .}}</h1><p>{{template "account-lede" .}}</p></div>
-      {{template "account-flash" .}}
-      {{if eq .Section "sign-in"}}{{template "account-sign-in" .}}
-      {{else if eq .Section "security"}}{{template "account-security" .}}
-      {{else if eq .Section "devices"}}{{template "account-devices" .}}
-      {{else if eq .Section "data"}}{{template "account-data" .}}
-      {{else if eq .Section "trash"}}{{template "account-trash" .}}
-      {{else}}{{template "account-overview" .}}{{end}}
-    </div>
+    {{template "account-section" .}}
   </main>
 
   {{if or .DeleteOpen .NewTokenOpen .CreatedToken .RevokeToken.ID .RevokeGrant.ID .PurgeTarget .EmptyOpen}}<div class="scrim"></div>{{end}}
@@ -620,4 +603,17 @@
     </div>
     <footer><button type="button" class="txt" data-keyring-back>{{tr .Locale "keyring_back"}}</button><button type="submit" class="pri">{{if .Keyring}}{{tr .Locale "keyring_finish_regenerate"}}{{else}}{{tr .Locale "keyring_finish_setup"}}{{end}}</button></footer>
   </form>
+{{end}}
+
+{{define "account-section"}}
+    <div class="settings-body">
+      <div class="lede"><h1>{{template "account-title" .}}</h1><p>{{template "account-lede" .}}</p></div>
+      {{template "account-flash" .}}
+      {{if eq .Section "sign-in"}}{{template "account-sign-in" .}}
+      {{else if eq .Section "security"}}{{template "account-security" .}}
+      {{else if eq .Section "devices"}}{{template "account-devices" .}}
+      {{else if eq .Section "data"}}{{template "account-data" .}}
+      {{else if eq .Section "trash"}}{{template "account-trash" .}}
+      {{else}}{{template "account-overview" .}}{{end}}
+    </div>
 {{end}}

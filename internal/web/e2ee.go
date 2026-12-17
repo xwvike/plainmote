@@ -50,7 +50,7 @@ func (a *App) e2eeEnabled(r *http.Request, userID string) bool {
 	if !enabled {
 		return false
 	}
-	keyring, err := a.hasKeyring(r, userID)
+	keyring, err := a.db.HasKeyring(r.Context(), userID)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "read keyring: %v\n", err)
 	}
@@ -94,7 +94,7 @@ func (a *App) handleSealedPaste(w http.ResponseWriter, r *http.Request) {
 		writePlainError(w, http.StatusForbidden, translate(locale, "e2ee_page_stale"))
 		return
 	}
-	if has, err := a.hasKeyring(r, user.ID); err != nil || !has {
+	if has, err := a.db.HasKeyring(r.Context(), user.ID); err != nil || !has {
 		writePlainError(w, http.StatusForbidden, translate(locale, "e2ee_turned_off"))
 		return
 	}

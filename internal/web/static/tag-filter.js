@@ -20,11 +20,11 @@ function filterTags() {
 }
 
 function selectedTags(root) {
-  return new Set([...root.querySelectorAll('input[name="tag"]:checked')].map((input) => input.value));
+  return new Set([...root.querySelectorAll('input[name="tag"]:checked')].map((input) => input.value.toLowerCase()));
 }
 
 function showSelection(tags) {
-  for (const { input } of options) input.checked = tags.has(input.value);
+  for (const { input, name } of options) input.checked = tags.has(name);
 }
 
 let applied = selectedTags(sidebar);

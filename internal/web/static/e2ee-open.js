@@ -4,7 +4,7 @@
 // four-character code the recipient types.
 import { inspect, open, fromBase64URL } from "./e2ee.js";
 import { isBundle, bundleWantsCode, openBundle } from "./seal.js";
-import { sizeText } from "./upload.js";
+import { sizeText } from "./text.js";
 
 const page = document.querySelector("[data-decrypt]");
 const msg = (name) => page.dataset[name] || "";

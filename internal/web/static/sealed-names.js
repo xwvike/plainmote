@@ -6,11 +6,12 @@ import { openContentKey, decryptMeta } from "./seal.js";
 import { fromBase64URL } from "./e2ee.js";
 import { accountKey, unlock, WrongPassword, NoStorage } from "./unlock.js";
 
+let namesVisible = false;
+
 function showSealedNames(signal) {
   const search = document.querySelector("[data-sealed-search]");
   const query = (search?.dataset.query || "").trim().toLowerCase();
   const msg = (name) => search?.dataset[name] || "";
-  const named = document.querySelectorAll("[data-sealed-name], [data-sealed-file]");
 
   const trashMode = document.querySelector("[data-sealed-trash]") !== null;
 
@@ -93,6 +94,7 @@ function showSealedNames(signal) {
       meta.name.toLowerCase().includes(query) || meta.filename.toLowerCase().includes(query));
     if (matches.length === 0) return;
     const body = search.querySelector("[data-sealed-matches-body]");
+    body.replaceChildren();
     for (const [id, meta] of matches) {
       const row = document.createElement("tr");
       const nameCell = document.createElement("td");
@@ -124,6 +126,7 @@ function showSealedNames(signal) {
 
   async function show(key, entries) {
     shown = true;
+    namesVisible = true;
     const names = await openNames(key, entries);
     if (signal.aborted) return;
     fill(names);
@@ -131,14 +134,9 @@ function showSealedNames(signal) {
   }
 
   async function start() {
-    if (named.length === 0 && !query) return;
+    if (!document.querySelector("[data-sealed-name], [data-sealed-file]") && !query) return;
     const entries = await readIndex();
     if (signal.aborted || entries.length === 0) return;
-    // Locked from the top bar: the names go with the page. Unlocked there:
-    // they are filled in where they are.
-    document.addEventListener("plainmote:locked", () => {
-      if (shown) location.reload();
-    }, { signal });
     const key = await accountKey();
     if (signal.aborted) return;
     if (key) return show(key, entries);
@@ -177,7 +175,18 @@ if (globalThis.crypto?.subtle) {
     view = new AbortController();
     showSealedNames(view.signal);
   }
-  document.addEventListener("plainmote:resource-results", refresh);
-  document.addEventListener("plainmote:batch-appended", refresh);
+  document.addEventListener("plainmote:locked", () => {
+    if (namesVisible) {
+      view.abort();
+      location.reload();
+    }
+  });
+  document.addEventListener("plainmote:resource-results", () => {
+    namesVisible = false;
+    refresh();
+  });
+  document.addEventListener("plainmote:batch-appended", (event) => {
+    if (event.detail?.sealed) refresh();
+  });
   refresh();
 }

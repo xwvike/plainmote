@@ -8,7 +8,7 @@
   <link rel="modulepreload" href="{{asset "marquee.js"}}">
   <script defer src="{{asset "time.js"}}"></script>
   <script type="module" src="{{asset "ui.js"}}"></script>
-  {{if .SignedIn}}<meta name="plainmote-user" content="{{.User.ID}}">{{if .CSRF}}<meta name="plainmote-csrf" content="{{.CSRF}}">{{end}}{{end}}
+  {{template "session-meta" .}}
   <script type="module" src="{{asset "lock.js"}}"></script>
   <noscript><link rel="stylesheet" href="{{asset "noscript.css"}}"></noscript>
   {{/* Sizes in multiples of 48, which is what a search result will take as
@@ -194,3 +194,38 @@
   <a class="txt" href="/account/security">{{tr .Locale "keyring_forgot"}}</a>
   <span class="err" data-sealed-error role="alert"></span>
 </form>{{end}}
+
+{{define "history-scripts"}}
+  <script type="module" src="{{asset "parts.js"}}"></script>
+  {{if .Resource.Sealed}}<script type="module" src="{{asset "sealed-view.js"}}"></script>{{end}}
+  {{if .ModalMode}}<script type="module" src="{{asset "modal-bridge.js"}}"></script>{{end}}
+{{end}}
+
+{{define "session-meta"}}{{if .SignedIn}}<meta name="plainmote-user" content="{{.User.ID}}">{{if .CSRF}}<meta name="plainmote-csrf" content="{{.CSRF}}">{{end}}{{end}}{{end}}
+
+{{define "account-body"}}<body data-msg-keyring-failed="{{tr .Locale "keyring_failed"}}"
+      data-msg-keyring-too-short="{{printf (tr .Locale "keyring_too_short") 8}}"
+      data-msg-keyring-mismatch="{{tr .Locale "keyring_mismatch"}}"
+      data-msg-keyring-short="{{tr .Locale "keyring_length_short"}}"
+      data-msg-keyring-long="{{tr .Locale "keyring_length_ok"}}"
+      data-msg-keyring-wrong="{{tr .Locale "keyring_wrong"}}"
+      data-msg-keyring-wrong-recovery="{{tr .Locale "keyring_wrong_recovery"}}"
+      data-msg-keyring-locked="{{tr .Locale "keyring_locked"}}"
+      data-msg-keyring-no-storage="{{tr .Locale "keyring_no_storage"}}">{{end}}
+
+{{/* Sidebar navigation needs the selected section and updated return links. */}}
+{{define "settings-section"}}<!doctype html>
+<html lang="{{.Locale}}"><head>
+  {{template "session-meta" .}}
+  <title>{{if eq .Active "account"}}{{template "account-title" .}}{{else}}{{template "dev-search-title" .}}{{end}} · PlainMote</title>
+</head>
+{{if eq .Active "account"}}{{template "account-body" .}}{{else}}<body>{{end}}
+  {{template "theme-switch" .}}
+  {{template "language-switch" .}}
+  {{if eq .Active "account"}}
+    {{template "account-section" .}}
+    {{if eq .Section "devices"}}{{template "copy-status" .}}{{end}}
+  {{else}}
+    {{template "developers-section" .}}
+  {{end}}
+</body></html>{{end}}

@@ -1,3 +1,4 @@
+import { textLike } from "./text.js";
 // An encrypted resource's history pages: its name in the titles, an earlier
 // version opened, two versions compared, and a version copied into a new
 // resource - encrypted again under that resource's own key. All of it in
@@ -11,10 +12,6 @@ const page = document.querySelector("[data-sealed-page]");
 const msg = (name) => page?.dataset[name] || "";
 const csrf = document.querySelector('meta[name="plainmote-csrf"]')?.content || document.querySelector('input[name="csrf"]')?.value || "";
 const id = page?.dataset.resource || "";
-
-function textLike(type) {
-  return /^text\//.test(type) || /(json|xml|yaml|toml|javascript|x-sh|sql|x-ndjson)/.test(type);
-}
 
 async function bytesOf(url) {
   const response = await fetch(url, { credentials: "same-origin" });

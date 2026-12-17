@@ -150,7 +150,8 @@
 
   {{if or .ShareOpen .DeleteOpen}}<div class="scrim"></div>{{end}}
   {{template "resource-dialogs" .}}
-  {{if and (not .IsNew) (ne .ModalMode "share")}}{{template "seal-dialogs" .}}{{end}}
+  {{$canSeal := and .HasKeyring (ne .ModalMode "share") (not (or .Resource.QuickShare .Resource.TakenDown))}}
+  {{if and $canSeal (not .IsNew)}}{{template "seal-dialogs" .}}{{end}}
 
   {{if ne .ModalMode "share"}}<script type="module" src="{{asset "upload.js"}}"></script>
   <script type="module" src="{{asset "resource.js"}}"></script>{{end}}
@@ -158,7 +159,7 @@
   {{if and (ne .ModalMode "share") (or .Resource.Editable .IsNew)}}
   <script type="module" src="{{asset "editor.js"}}"></script>
   {{end}}
-  {{if or .Resource.Sealed (and (ne .ModalMode "share") (not .Resource.QuickShare))}}<script type="module" src="{{asset "sealed.js"}}"></script>{{end}}
+  {{if or .Resource.Sealed $canSeal}}<script type="module" src="{{asset "sealed.js"}}"></script>{{end}}
   {{if .ModalMode}}<script type="module" src="{{asset "modal-bridge.js"}}"></script>{{end}}
   {{template "copy-status" .}}
 </body>
@@ -441,16 +442,22 @@
 
 {{/* What parts.js asks for: the pieces of this page an action can change. */}}
 {{define "resource.html#parts"}}{{template "resource-doc-title" .}}
-{{template "resource-crumb" .}}
-{{if .ModalMode}}<span data-part="title"{{if .Resource.Sealed}} data-sealed-title{{end}}>{{fileDisplayName .Locale .Resource}}</span>{{else}}<h1 data-part="title"{{if .Resource.Sealed}} data-sealed-title{{end}}>{{resourceLabel .Locale .Resource}}</h1>{{end}}
-{{template "resource-tags" .}}
-{{template "resource-hist" .}}
+{{if not .ModalMode}}
+  {{template "resource-crumb" .}}
+  <h1 data-part="title"{{if .Resource.Sealed}} data-sealed-title{{end}}>{{resourceLabel .Locale .Resource}}</h1>
+  {{template "resource-tags" .}}
+  {{template "resource-hist" .}}
+  {{template "resource-meta" .}}
+{{else if eq .ModalMode "share"}}<span data-part="title"{{if .Resource.Sealed}} data-sealed-title{{end}}>{{fileDisplayName .Locale .Resource}}</span>{{end}}
 {{template "resource-notices" .}}
-{{template "resource-base" .}}
-{{template "resource-submit" .}}
-{{template "resource-meta" .}}
-{{template "share-panel" .}}
-{{template "resource-dialogs" .}}{{end}}
+{{if ne .ModalMode "share"}}
+  {{template "resource-base" .}}
+  {{template "resource-submit" .}}
+{{end}}
+{{if ne .ModalMode "edit"}}
+  {{template "share-panel" .}}
+  {{template "resource-dialogs" .}}
+{{end}}{{end}}
 
 {{/* A quick share not yet kept: what was handed out, how long it lasts and
      what it holds, read only. Keeping it as a resource is the way to
@@ -666,7 +673,7 @@
       <p class="hint">{{tr .Locale "seal_on_intro"}}</p>
       <ul class="impact">
         <li>{{printf (tr .Locale "seal_on_history") .HistoryCount}}</li>
-        <li>{{printf (tr .Locale "seal_on_links") (len .Shares)}}</li>
+        <li>{{printf (tr .Locale "seal_on_links") .Resource.LiveShares}}</li>
         <li>{{tr .Locale "seal_on_programs"}}</li>
       </ul>
       <label class="check"><input type="checkbox" name="ack" required> <span>{{tr .Locale "seal_ack"}}</span></label>

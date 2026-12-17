@@ -14,6 +14,20 @@
   {{template "topbar" .}}
   <main class="page settings">
     {{template "side-nav" .}}
+    {{template "developers-section" .}}
+  </main>
+  {{template "footer" .}}
+  <script type="module" src="{{asset "settings-nav.js"}}"></script>
+</body>
+</html>{{end}}
+
+{{define "dev-title"}}{{if eq .Section "dev-api"}}{{tr .Locale "dev_api_title"}}{{else if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_title"}}{{else}}{{tr .Locale "dev_mcp_title"}}{{end}}{{end}}
+{{/* The curl page is found by what people search for; its heading and the
+     navigation keep the short name. */}}
+{{define "dev-search-title"}}{{if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_search_title"}}{{else}}{{template "dev-title" .}} · {{tr .Locale "dev_title"}}{{end}}{{end}}
+{{define "dev-lede"}}{{if eq .Section "dev-api"}}{{tr .Locale "dev_api_lede"}}{{else if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_lede"}}{{else}}{{tr .Locale "dev_mcp_lede"}}{{end}}{{end}}
+
+{{define "developers-section"}}
     <div class="settings-body">
     <div class="lede"><h1>{{template "dev-title" .}}</h1><p>{{template "dev-lede" .}}</p></div>
     {{if eq .Section "dev-api"}}
@@ -121,7 +135,6 @@
         </div>
       </section>
 
-      {{template "copy-status" .}}
     {{else if eq .Section "dev-curl"}}
       <section class="panel ruled">
         <div class="pt"><span class="sec">{{tr .Locale "dev_curl_examples"}}</span></div>
@@ -155,7 +168,6 @@
         </div>
       </section>
 
-      {{template "copy-status" .}}
     {{else}}
       {{/* One app at a time, folded: each takes the address its own way, and
            every one of them then opens this site to be authorized. */}}
@@ -201,17 +213,7 @@
         </div>
       </section>
 
-      {{template "copy-status" .}}
     {{end}}
+    {{template "copy-status" .}}
     </div>
-  </main>
-  {{template "footer" .}}
-  <script type="module" src="{{asset "settings-nav.js"}}"></script>
-</body>
-</html>{{end}}
-
-{{define "dev-title"}}{{if eq .Section "dev-api"}}{{tr .Locale "dev_api_title"}}{{else if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_title"}}{{else}}{{tr .Locale "dev_mcp_title"}}{{end}}{{end}}
-{{/* The curl page is found by what people search for; its heading and the
-     navigation keep the short name. */}}
-{{define "dev-search-title"}}{{if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_search_title"}}{{else}}{{template "dev-title" .}} · {{tr .Locale "dev_title"}}{{end}}{{end}}
-{{define "dev-lede"}}{{if eq .Section "dev-api"}}{{tr .Locale "dev_api_lede"}}{{else if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_lede"}}{{else}}{{tr .Locale "dev_mcp_lede"}}{{end}}{{end}}
+{{end}}

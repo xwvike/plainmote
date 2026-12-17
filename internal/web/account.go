@@ -2,7 +2,6 @@ package web
 
 import (
 	"archive/zip"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,8 +13,9 @@ import (
 	"os"
 	"path"
 	"strings"
-	"sync"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"plainmote/internal/store"
 )
@@ -79,8 +79,7 @@ func (a *App) handleAccount(w http.ResponseWriter, r *http.Request) {
 
 // renderAccount is one settings page, reading only what that page shows in parallel.
 func (a *App) renderAccount(w http.ResponseWriter, r *http.Request, user User, section, pageError string, deleteOpen bool, status int) {
-	qctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+	group, ctx := errgroup.WithContext(r.Context())
 	now := time.Now().UTC()
 
 	data := a.basePage(r, user)
@@ -91,177 +90,82 @@ func (a *App) renderAccount(w http.ResponseWriter, r *http.Request, user User, s
 	data.DeleteOpen = deleteOpen
 	data.keyringChecked = true
 
-	var (
-		errMu    sync.Mutex
-		firstErr error
-		wg       sync.WaitGroup
-	)
-	recordErr := func(err error) {
-		if err == nil {
-			return
-		}
-		errMu.Lock()
-		if firstErr == nil {
-			firstErr = err
-			cancel()
-		}
-		errMu.Unlock()
+	// Start independent reads once per section. The trash handler can write a
+	// redirect itself, so finish it before launching any background work.
+	if section == "trash" && !a.fillAccountTrash(w, r, user, &data) {
+		return
 	}
-	run := func(fn func() error) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			recordErr(fn())
-		}()
-	}
-
-	// Only overview and sign-in need full account + linked identities; other
-	// tabs already have user metadata from the session.
 	if section == "account" || section == "sign-in" {
-		run(func() error {
-			account, err := a.db.Account(qctx, user.ID)
-			if err != nil {
-				return err
-			}
-			data.Account = account
-			return nil
-		})
-	}
-
-	// Security fetches the keyring directly; all other tabs check existence in parallel.
-	if section != "security" {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			has, err := a.hasKeyring(r.WithContext(qctx), user.ID)
-			if err != nil && qctx.Err() == nil {
-				fmt.Fprintf(os.Stderr, "read keyring: %v\n", err)
-			}
-			data.HasKeyring = has
-		}()
-	}
-
-	switch section {
-	case "account":
-		run(func() error {
-			quota, err := a.db.QuotaForUser(qctx, user.ID, now)
-			if err != nil {
-				return err
-			}
-			data.Quota = quota
-			return nil
-		})
-		run(func() error {
-			tokens, err := a.db.ListAPITokens(qctx, user.ID, now)
-			if err != nil {
-				return err
-			}
-			data.APITokens = tokens
-			return nil
-		})
-		run(func() error {
-			grants, err := a.db.ListOAuthGrants(qctx, user.ID, now)
-			if err != nil {
-				return err
-			}
-			data.OAuthGrants = grants
-			return nil
-		})
-		run(func() error {
-			export, err := a.db.ExportAllowance(qctx, user.ID, now)
-			if err != nil {
-				return err
-			}
-			data.Export = export
-			return nil
-		})
-		run(func() error {
-			count, err := a.db.TrashCount(qctx, user.ID)
-			if err != nil {
-				return err
-			}
-			data.TrashCount = count
-			return nil
-		})
-	case "security":
-		data.KeyringLockChoices = store.KeyringLockChoices
-		run(func() error {
-			keyring, err := a.db.Keyring(qctx, user.ID)
-			if err == nil {
-				data.Keyring = &keyring
-				data.HasKeyring = true
-				return nil
-			}
-			if errors.Is(err, store.ErrNotFound) {
-				return nil
-			}
+		group.Go(func() (err error) {
+			data.Account, err = a.db.Account(ctx, user.ID)
 			return err
 		})
-		run(func() error {
-			sealed, err := a.db.SealedIndex(qctx, user.ID)
-			if err != nil {
-				return err
-			}
+	}
+	if section == "account" || section == "devices" {
+		group.Go(func() (err error) {
+			data.APITokens, err = a.db.ListAPITokens(ctx, user.ID, now)
+			return err
+		})
+		group.Go(func() (err error) {
+			data.OAuthGrants, err = a.db.ListOAuthGrants(ctx, user.ID, now)
+			return err
+		})
+	}
+	if section == "account" || section == "data" {
+		group.Go(func() (err error) {
+			data.Export, err = a.db.ExportAllowance(ctx, user.ID, now)
+			return err
+		})
+	}
+	if section == "security" || section == "data" {
+		group.Go(func() error {
+			sealed, err := a.db.SealedIndex(ctx, user.ID)
 			data.SealedCount = len(sealed)
 			for _, entry := range sealed {
 				if entry.QuickShare {
 					data.SealedQuickShares++
 				}
 			}
+			return err
+		})
+	}
+	if section != "security" && (section == "account" || !wantsParts(r)) {
+		group.Go(func() error {
+			data.HasKeyring = a.navigationKeyring(ctx, user.ID)
 			return nil
 		})
-	case "devices":
-		run(func() error {
-			tokens, err := a.db.ListAPITokens(qctx, user.ID, now)
-			if err != nil {
-				return err
-			}
-			data.APITokens = tokens
-			return nil
+	}
+	switch section {
+	case "account":
+		group.Go(func() (err error) {
+			data.Quota, err = a.db.QuotaForUser(ctx, user.ID, now)
+			return err
 		})
-		run(func() error {
-			grants, err := a.db.ListOAuthGrants(qctx, user.ID, now)
-			if err != nil {
-				return err
+		group.Go(func() (err error) {
+			data.TrashCount, err = a.db.TrashCount(ctx, user.ID)
+			return err
+		})
+	case "security":
+		data.KeyringLockChoices = store.KeyringLockChoices
+		group.Go(func() error {
+			keyring, err := a.db.Keyring(ctx, user.ID)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
 			}
-			data.OAuthGrants = grants
-			return nil
+			if err == nil {
+				data.Keyring = &keyring
+				data.HasKeyring = true
+			}
+			return err
 		})
 	case "data":
 		data.ExportLimit = store.ExportLimit
 		data.ExportWindow = int(store.ExportWindow / time.Hour)
-		run(func() error {
-			export, err := a.db.ExportAllowance(qctx, user.ID, now)
-			if err != nil {
-				return err
-			}
-			data.Export = export
-			return nil
-		})
-		run(func() error {
-			sealed, err := a.db.SealedIndex(qctx, user.ID)
-			if err != nil {
-				return err
-			}
-			data.SealedCount = len(sealed)
-			for _, entry := range sealed {
-				if entry.QuickShare {
-					data.SealedQuickShares++
-				}
-			}
-			return nil
-		})
-	case "trash":
-		if !a.fillAccountTrash(w, r, user, &data) {
-			cancel()
-			wg.Wait()
-			return
-		}
 	}
-
-	wg.Wait()
-	if firstErr != nil {
-		a.renderError(w, http.StatusInternalServerError, firstErr)
+	if err := group.Wait(); err != nil {
+		if r.Context().Err() == nil {
+			a.renderError(w, http.StatusInternalServerError, err)
+		}
 		return
 	}
 

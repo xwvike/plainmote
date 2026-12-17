@@ -1,10 +1,6 @@
-// Instant in-place navigation across the settings and developer sidebar pages.
-// Keeps the topbar, live dunes canvas, keylock state, and sidebar mounted while
-// swapping only .settings-body, with hover/pointerdown prefetch for zero-beat
-// transitions. Falls back cleanly to standard navigation on any error.
+import { fetchHTML } from "./html.js";
 
-const CACHE_TTL_MS = 15000;
-const MAX_CACHE = 12;
+// Keep the shared layout mounted. Fetch fresh HTML only on navigation.
 const ACCOUNT_PATHS = new Set([
   "/account",
   "/account/sign-in",
@@ -37,51 +33,7 @@ function linkTarget(node) {
     return null;
   }
   if (!isSettingsURL(url)) return null;
-  return { link, url };
-}
-
-const cache = new Map();
-function clearCache() {
-  cache.clear();
-}
-
-function pruneCache() {
-  const now = Date.now();
-  for (const [k, entry] of cache) {
-    if (now - entry.at > CACHE_TTL_MS) cache.delete(k);
-  }
-  while (cache.size > MAX_CACHE) {
-    const oldest = cache.keys().next().value;
-    cache.delete(oldest);
-  }
-}
-
-function fetchPage(href) {
-  const now = Date.now();
-  const hit = cache.get(href);
-  if (hit && now - hit.at <= CACHE_TTL_MS) return hit.promise;
-
-  pruneCache();
-  const promise = fetch(href, {
-    method: "GET",
-    credentials: "same-origin",
-    headers: { Accept: "text/html" },
-  })
-    .then(async (response) => {
-      if (!response.ok) throw new Error(`status ${response.status}`);
-      const type = response.headers.get("Content-Type") || "";
-      if (!type.startsWith("text/html")) throw new Error(`unexpected type ${type}`);
-      const finalURL = new URL(response.url, window.location.href);
-      const html = await response.text();
-      return { html, finalURL };
-    })
-    .catch((err) => {
-      if (cache.get(href)?.promise === promise) cache.delete(href);
-      throw err;
-    });
-
-  cache.set(href, { promise, at: now });
-  return promise;
+  return url;
 }
 
 function setActiveLinks(pathname) {
@@ -107,17 +59,12 @@ function setActiveLinks(pathname) {
 
 function syncChrome(parsed) {
   // Keep theme/language switch links pointing back to the active section.
-  const syncPair = (selector) => {
-    const cur = document.querySelectorAll(selector);
-    const next = parsed.querySelectorAll(selector);
-    if (cur.length === next.length) {
-      for (let i = 0; i < cur.length; i++) {
-        cur[i].replaceWith(document.adoptNode(next[i]));
-      }
+  for (const selector of [".theme-switch", ".lang-switch"]) {
+    const next = parsed.querySelector(selector);
+    if (next) {
+      for (const current of document.querySelectorAll(selector)) current.replaceWith(next.cloneNode(true));
     }
-  };
-  syncPair(".theme-switch");
-  syncPair(".lang-switch");
+  }
 
   // Copy localized message data attributes (e.g. data-msg-keyring-*) onto body.
   for (const attr of parsed.body.attributes) {
@@ -156,15 +103,17 @@ async function activateSection(nextBody, parsed, pathname) {
     }
   }
 
-  await Promise.allSettled(tasks);
+  await Promise.all(tasks);
 }
 
 const settingsMain = document.querySelector("main.page.settings");
 if (settingsMain) {
-  let navSeq = 0;
+  let pending;
 
   async function navigate(url, pushHistory) {
-    const seq = ++navSeq;
+    pending?.abort();
+    pending = new AbortController();
+    const { signal } = pending;
     const href = url.href;
 
     // Immediate tactile feedback on the clicked sidebar tab.
@@ -178,15 +127,18 @@ if (settingsMain) {
     }
 
     try {
-      const { html, finalURL } = await fetchPage(href);
-      if (seq !== navSeq) return;
-      if (!isSettingsURL(finalURL)) {
+      const { doc: parsed, response } = await fetchHTML(href, { signal, fragment: "settings" });
+      if (signal.aborted) return;
+      const finalURL = new URL(response.url);
+      const sameSession = ["plainmote-user", "plainmote-csrf"].every((name) => {
+        const selector = `meta[name="${name}"]`;
+        return parsed.querySelector(selector)?.content === document.querySelector(selector)?.content;
+      });
+      if (!isSettingsURL(finalURL) || !sameSession || parsed.documentElement.lang !== document.documentElement.lang) {
         window.location.assign(finalURL.href);
         return;
       }
-
-      const parsed = new DOMParser().parseFromString(html, "text/html");
-      const nextBody = parsed.querySelector("main.page.settings .settings-body");
+      const nextBody = parsed.querySelector(".settings-body");
       if (!nextBody) {
         window.location.assign(finalURL.href);
         return;
@@ -211,39 +163,25 @@ if (settingsMain) {
 
       await activateSection(adopted, parsed, finalURL.pathname);
     } catch (error) {
-      if (seq !== navSeq) return;
+      if (signal.aborted) return;
       console.error("settings-nav: falling back to full navigation", error);
       window.location.assign(href);
     }
   }
 
-  // Warm the cache on hover or pointerdown so clicks land on ready HTML.
-  document.addEventListener("pointerover", (event) => {
-    if (event.pointerType !== "mouse") return;
-    const hit = linkTarget(event.target);
-    if (!hit || hit.url.href === window.location.href) return;
-    if (event.relatedTarget instanceof Node && hit.link.contains(event.relatedTarget)) return;
-    fetchPage(hit.url.href).catch(() => {});
-  });
-
-  document.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
-    const hit = linkTarget(event.target);
-    if (!hit || hit.url.href === window.location.href) return;
-    fetchPage(hit.url.href).catch(() => {});
-  }, { passive: true });
-
   document.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const hit = linkTarget(event.target);
-    if (!hit) return;
+    const url = linkTarget(event.target);
+    if (!url) return;
     event.preventDefault();
-    if (hit.url.href === window.location.href) {
+    if (url.href === window.location.href) {
+      pending?.abort();
+      setActiveLinks(url.pathname);
       document.documentElement.classList.remove("drawer-open");
       return;
     }
-    navigate(hit.url, true);
+    navigate(url, true);
   });
 
   window.addEventListener("popstate", () => {
@@ -251,11 +189,4 @@ if (settingsMain) {
     if (isSettingsURL(url)) navigate(url, false);
     else window.location.reload();
   });
-
-  // Never serve stale cached tabs after any mutation or lock state change.
-  document.addEventListener("submit", clearCache, true);
-  document.addEventListener("plainmote:submitted", clearCache);
-  document.addEventListener("plainmote:parts", clearCache);
-  document.addEventListener("plainmote:unlocked", clearCache);
-  document.addEventListener("plainmote:locked", clearCache);
 }

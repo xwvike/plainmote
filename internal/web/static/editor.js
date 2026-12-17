@@ -16,7 +16,7 @@ import {
 } from "./vendor/codemirror.js";
 import { createCompletionSource } from "./completions.js";
 import { uploadController } from "./upload.js";
-import { isMarkdownFile, renderMarkdown } from "./markdown.js";
+import { decodeText, isMarkdownFile } from "./text.js";
 
 function message(name, values = {}) {
   let text = document.body.dataset[name] || "";
@@ -245,43 +245,10 @@ function unicodeEncodingWithoutBOM(bytes) {
   return "";
 }
 
-function encodingBOM(encoding) {
-  return {
-    "utf-8bom": [0xef, 0xbb, 0xbf],
-    "utf-16le-bom": [0xff, 0xfe], "utf-16be-bom": [0xfe, 0xff],
-    "utf-32le-bom": [0xff, 0xfe, 0x00, 0x00], "utf-32be-bom": [0x00, 0x00, 0xfe, 0xff],
-  }[encoding] || [];
-}
-
-function decodeUTF32(bytes, bigEndian) {
-  if (bytes.length % 4 !== 0) throw new TypeError("invalid UTF-32 byte length");
-  const codePoints = [];
-  for (let index = 0; index < bytes.length; index += 4) {
-    const value = bigEndian
-      ? ((bytes[index] * 0x1000000) + (bytes[index + 1] << 16) + (bytes[index + 2] << 8) + bytes[index + 3])
-      : (bytes[index] + (bytes[index + 1] << 8) + (bytes[index + 2] << 16) + (bytes[index + 3] * 0x1000000));
-    if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) throw new TypeError("invalid UTF-32 code point");
-    codePoints.push(value);
-  }
-  let decoded = "";
-  for (let index = 0; index < codePoints.length; index += 4096) {
-    decoded += String.fromCodePoint(...codePoints.slice(index, index + 4096));
-  }
-  return decoded;
-}
-
 function decodeBytes(bytes, encoding) {
   const canonical = normalizeEncoding(encoding);
   if (!canonical) throw new TypeError(`unsupported encoding: ${encoding}`);
-  const bom = encodingBOM(canonical);
-  const content = bom.length > 0 && startsWithBytes(bytes, bom) ? bytes.subarray(bom.length) : bytes;
-  if (canonical.startsWith("utf-32")) return decodeUTF32(content, canonical.includes("be"));
-  const decoderName = {
-    "utf-8bom": "utf-8",
-    "utf-16le-bom": "utf-16le", "utf-16be-bom": "utf-16be",
-    "mac-cyrillic": "x-mac-cyrillic",
-  }[canonical] || canonical;
-  return new TextDecoder(decoderName, { fatal: true }).decode(content);
+  return decodeText(bytes, canonical, { fatal: true });
 }
 
 // Whether an encoding was guessed rather than known: a byte order mark and
@@ -516,65 +483,44 @@ function setupMarkdownPreview({ textarea, host, view, filenameInput, defaultMode
     textarea.dataset.contentType,
   );
 
-  const render = () => {
-    renderMarkdown(view.state.sliceDoc(), previewEl, {
-      emptyText: message("msgMdEmpty"),
-      loadImageLabel: message("msgMdLoadImage"),
-      copyLabel: message("msgCopy"),
-      copiedLabel: message("msgCopied"),
-    });
+  const render = async () => {
+    try {
+      const { renderMarkdown } = await import("./markdown.js");
+      if (previewEl.hidden || !previewEl.isConnected) return;
+      renderMarkdown(view.state.sliceDoc(), previewEl, {
+        emptyText: message("msgMdEmpty"),
+        loadImageLabel: message("msgMdLoadImage"),
+        copyLabel: message("msgCopy"),
+        copiedLabel: message("msgCopied"),
+      });
+    } catch {
+      mode = "edit";
+      apply();
+    }
   };
 
   const apply = ({ focusEditor = false } = {}) => {
     const active = !suppressed && isMD();
     modeBar.hidden = !active;
-    if (!active) {
-      previewEl.hidden = true;
-      if (!suppressed) host.hidden = false;
-      if (previewBtn) {
-        previewBtn.classList.remove("on");
-        previewBtn.setAttribute("aria-pressed", "false");
-      }
-      if (editBtn) {
-        editBtn.classList.remove("on");
-        editBtn.setAttribute("aria-pressed", "false");
-      }
-      return;
+    const showPreview = active && mode === "preview";
+    for (const [button, on] of [[previewBtn, showPreview], [editBtn, active && !showPreview]]) {
+      button?.classList.toggle("on", on);
+      button?.setAttribute("aria-pressed", String(on));
     }
-
-    const showPreview = mode === "preview";
-    if (previewBtn) {
-      previewBtn.classList.toggle("on", showPreview);
-      previewBtn.setAttribute("aria-pressed", showPreview ? "true" : "false");
-    }
-    if (editBtn) {
-      editBtn.classList.toggle("on", !showPreview);
-      editBtn.setAttribute("aria-pressed", !showPreview ? "true" : "false");
-    }
-    if (showPreview) {
-      render();
-      host.hidden = true;
-      previewEl.hidden = false;
-    } else {
-      previewEl.hidden = true;
-      host.hidden = false;
+    previewEl.hidden = !showPreview;
+    if (!suppressed) host.hidden = showPreview;
+    if (showPreview) render();
+    else if (active) {
       view.requestMeasure();
       if (focusEditor) view.focus();
     }
   };
 
-  if (previewBtn) {
-    previewBtn.addEventListener("click", () => {
-      if (mode === "preview") return;
-      mode = "preview";
-      apply();
-    });
-  }
-  if (editBtn) {
-    editBtn.addEventListener("click", () => {
-      if (mode === "edit") return;
-      mode = "edit";
-      apply({ focusEditor: true });
+  for (const [button, next] of [[previewBtn, "preview"], [editBtn, "edit"]]) {
+    button?.addEventListener("click", () => {
+      if (mode === next) return;
+      mode = next;
+      apply({ focusEditor: next === "edit" });
     });
   }
 

@@ -9,7 +9,8 @@
 import { newContentKey, wrapContentKey, encryptContent, encryptMeta, newLinkKeys, newCodeLinkKeys, newCode } from "./seal.js";
 import { toBase64URL } from "./e2ee.js";
 import { accountKey, unlock, WrongPassword, NoStorage } from "./unlock.js";
-import { sizeText, textType, fileType } from "./upload.js";
+import { sizeText } from "./text.js";
+import { textType, fileType } from "./upload.js";
 import { presignAndUpload, xhrSend, createUploadProgress } from "./direct-upload.js";
 
 // Adding a code makes one; the code can be swapped for another or dropped.

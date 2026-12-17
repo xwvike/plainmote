@@ -167,6 +167,20 @@ func TestTemplatesReferenceServedAssets(t *testing.T) {
 	}
 }
 
+func TestModuleImportsAreServed(t *testing.T) {
+	imports := regexp.MustCompile(`(?:from |import ?\(?)"\./([^"]+\.js)"`)
+	for name, asset := range staticAssets {
+		if !strings.HasSuffix(name, ".js") || strings.HasPrefix(name, "vendor/") {
+			continue
+		}
+		for _, match := range imports.FindAllSubmatch(asset.body, -1) {
+			if _, ok := staticAssets[string(match[1])]; !ok {
+				t.Errorf("%s imports unserved module %s", name, match[1])
+			}
+		}
+	}
+}
+
 // TestTemplatesRunNoInlineScript keeps the pages within their policy, which
 // runs only the site's own script files: an inline script or a handler
 // attribute would be refused by the browser and quietly do nothing.

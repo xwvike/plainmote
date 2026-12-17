@@ -1,20 +1,19 @@
 package web
 
 import (
-	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 
 	"plainmote/internal/store"
 )
@@ -123,7 +122,9 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 	if r.Header.Get(batchHeader) != "" {
 		batch, err := a.db.ListResourcesCursor(r.Context(), user.ID, filter, batchLimit, after)
 		if err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
+			if r.Context().Err() == nil {
+				a.renderError(w, http.StatusInternalServerError, err)
+			}
 			return
 		}
 		nextURL := ""
@@ -131,6 +132,7 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 			nextURL = dashboardURL(filter, encodeResourceCursor(batch.NextCursor), viewMode)
 		}
 		a.renderTemplate(w, r, http.StatusOK, "dashboard.html#batch", pageData{
+			CSRF:      csrfValue(r),
 			Resources: batch.Resources,
 			ViewMode:  viewMode,
 			Pager: pager{
@@ -141,103 +143,64 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 		return
 	}
 
-	// Run independent dashboard read queries concurrently so initial page TTFB
-	// pays one database round trip instead of six sequential queries.
-	qctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-
+	// The sidebar, move dialog and top bar stay mounted during navigation.
+	// Only full documents need their tags, folder tree and keyring state.
+	parts := wantsParts(r)
+	group, ctx := errgroup.WithContext(r.Context())
 	var (
-		allFolders   []store.Folder
-		childFolders []store.Folder
-		batch        store.ResourceBatch
-		tags         []store.Tag
-		quota        store.UserQuota
-		hasKeyring   bool
-
-		errMu    sync.Mutex
-		firstErr error
-		wg       sync.WaitGroup
+		allFolders, childFolders, crumbs []store.Folder
+		batch                            store.ResourceBatch
+		tags                             []store.Tag
+		quota                            store.UserQuota
+		hasKeyring                       bool
 	)
-	recordErr := func(err error) {
-		if err == nil {
-			return
-		}
-		errMu.Lock()
-		if firstErr == nil {
-			firstErr = err
-			cancel()
-		}
-		errMu.Unlock()
-	}
-
-	wg.Add(5)
-	go func() {
-		defer wg.Done()
-		res, err := a.db.ListAllFolders(qctx, user.ID)
-		if err != nil {
-			recordErr(err)
-			return
-		}
-		allFolders = res
-	}()
-	go func() {
-		defer wg.Done()
-		res, err := a.db.ListResourcesCursor(qctx, user.ID, filter, batchLimit, after)
-		if err != nil {
-			recordErr(err)
-			return
-		}
-		batch = res
-	}()
-	go func() {
-		defer wg.Done()
-		res, err := a.db.AccountTags(qctx, user.ID)
-		if err != nil {
-			recordErr(err)
-			return
-		}
-		tags = res
-	}()
-	go func() {
-		defer wg.Done()
-		res, err := a.db.QuotaForUser(qctx, user.ID, time.Now().UTC())
-		if err != nil {
-			recordErr(err)
-			return
-		}
-		quota = res
-	}()
-	go func() {
-		defer wg.Done()
-		has, err := a.hasKeyring(r.WithContext(qctx), user.ID)
-		if err != nil && qctx.Err() == nil {
-			fmt.Fprintf(os.Stderr, "read keyring: %v\n", err)
-		}
-		hasKeyring = has
-	}()
+	group.Go(func() (err error) {
+		batch, err = a.db.ListResourcesCursor(ctx, user.ID, filter, batchLimit, after)
+		return err
+	})
+	group.Go(func() (err error) {
+		quota, err = a.db.QuotaForUser(ctx, user.ID, time.Now().UTC())
+		return err
+	})
 	if browsingFolder && after == nil {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			res, err := a.db.ListChildFolders(qctx, user.ID, folderID)
-			if err != nil {
-				recordErr(err)
-				return
-			}
-			childFolders = res
-		}()
+		group.Go(func() (err error) {
+			childFolders, err = a.db.ListChildFolders(ctx, user.ID, folderID)
+			return err
+		})
 	}
-	wg.Wait()
-	if firstErr != nil {
-		a.renderError(w, http.StatusInternalServerError, firstErr)
+	if !parts {
+		group.Go(func() (err error) {
+			allFolders, err = a.db.ListAllFolders(ctx, user.ID)
+			return err
+		})
+		group.Go(func() (err error) {
+			tags, err = a.db.AccountTags(ctx, user.ID)
+			return err
+		})
+		group.Go(func() error {
+			hasKeyring = a.navigationKeyring(ctx, user.ID)
+			return nil
+		})
+	} else if folderID != "" {
+		group.Go(func() (err error) {
+			crumbs, err = a.db.FolderBreadcrumbs(ctx, user.ID, folderID)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		if r.Context().Err() == nil {
+			a.renderError(w, http.StatusInternalServerError, err)
+		}
 		return
 	}
-
-	var crumbs []store.Folder
-	if browsingFolder && folderID != "" {
-		var found bool
-		crumbs, found = buildFolderBreadcrumbs(allFolders, folderID)
-		if !found {
+	if folderID != "" {
+		if !parts {
+			crumbs, _ = buildFolderBreadcrumbs(allFolders, folderID)
+		}
+		if len(crumbs) == 0 {
 			http.Redirect(w, r, dashboardPath, http.StatusSeeOther)
 			return
 		}
@@ -248,18 +211,6 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 	if after != nil && len(batch.Resources) == 0 && batch.Total > 0 {
 		http.Redirect(w, r, dashboardURL(filter, "", ""), http.StatusSeeOther)
 		return
-	}
-
-	chips := make([]tagChip, 0, len(tags))
-	for _, tag := range tags {
-		chips = append(chips, tagChip{Name: tag.Name, Count: tag.Count, On: containsFold(filter.Tags, tag.Name)})
-	}
-	// A tag may have been removed since this URL was saved. Keep it selectable
-	// so it can be cleared individually, even if it currently matches nothing.
-	for _, selected := range filter.Tags {
-		if !slices.ContainsFunc(tags, func(tag store.Tag) bool { return strings.EqualFold(tag.Name, selected) }) {
-			chips = append(chips, tagChip{Name: selected, On: true})
-		}
 	}
 
 	nextURL := ""
@@ -282,6 +233,10 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 	newResourceURL := "/resources/new"
 	if folderID != "" {
 		newResourceURL += "?folder=" + url.QueryEscape(folderID)
+	}
+	var chips []tagChip
+	if !parts {
+		chips = dashboardTags(tags, filter.Tags)
 	}
 	folderTrashed, _ := strconv.Atoi(query.Get("folder_trashed"))
 	a.renderTemplate(w, r, http.StatusOK, "dashboard.html", pageData{
@@ -348,6 +303,22 @@ func buildFolderBreadcrumbs(all []store.Folder, folderID string) ([]store.Folder
 	}
 	slices.Reverse(chain)
 	return chain, true
+}
+
+func dashboardTags(tags []store.Tag, selectedTags []string) []tagChip {
+	chips := make([]tagChip, 0, len(tags))
+	for _, tag := range tags {
+		chips = append(chips, tagChip{Name: tag.Name, Count: tag.Count, On: containsFold(selectedTags, tag.Name)})
+	}
+	// A tag may have been removed since this URL was saved. Keep it selectable
+	// so it can be cleared individually, even if it currently matches nothing.
+	for _, selected := range selectedTags {
+		if !slices.ContainsFunc(tags, func(tag store.Tag) bool { return strings.EqualFold(tag.Name, selected) }) {
+			chips = append(chips, tagChip{Name: selected, On: true})
+		}
+	}
+
+	return chips
 }
 
 func resourceTags(values []string) []string {

@@ -65,6 +65,16 @@ func validLockMinutes(minutes int) bool {
 	return false
 }
 
+// HasKeyring avoids fetching wrapped keys when rendering navigation.
+func (d *Store) HasKeyring(ctx context.Context, userID string) (bool, error) {
+	if !validUUIDs(userID) {
+		return false, nil
+	}
+	var has bool
+	err := d.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM keyrings WHERE user_id = $1)", userID).Scan(&has)
+	return has, err
+}
+
 func (d *Store) Keyring(ctx context.Context, userID string) (Keyring, error) {
 	if !validUUIDs(userID) {
 		return Keyring{}, ErrNotFound

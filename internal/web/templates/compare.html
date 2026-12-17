@@ -102,8 +102,6 @@
     </div>
   </main>
   {{if not .ModalMode}}{{template "footer" .}}{{end}}
-  <script type="module" src="{{asset "parts.js"}}"></script>
-  {{if .Resource.Sealed}}<script type="module" src="{{asset "sealed-view.js"}}"></script>{{end}}
-  {{if .ModalMode}}<script type="module" src="{{asset "modal-bridge.js"}}"></script>{{end}}
+  {{template "history-scripts" .}}
 </body>
 </html>{{end}}

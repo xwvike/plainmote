@@ -1,42 +1,11 @@
 {
-  "prefetch": [
-    {
-      "where": {
-        "and": [
-          { "href_matches": "/*" },
-          {
-            "not": {
-              "href_matches": [
-                "/logout*",
-                "/theme*",
-                "/language*",
-                "/login*",
-                "/oauth/*",
-                "/d/*",
-                "/_admin/*",
-                "/api/*",
-                "/mcp*",
-                "/account/export*",
-                "/paste*",
-                "*modal=*",
-                "*delete=*",
-                "*revoke=*",
-                "*remove=*",
-                "*empty=*",
-                "*purge=*",
-                "*restore=*",
-                "*raw=*"
-              ]
-            }
-          },
-          {
-            "not": {
-              "selector_matches": "[download], [target='_blank'], [rel~='nofollow']"
-            }
-          }
-        ]
-      },
-      "eagerness": "moderate"
-    }
-  ]
+  "prefetch": [{
+    "where": {
+      "href_matches": [
+        "/about", "/privacy", "/terms", "/contact",
+        "/zh-cn/about", "/zh-cn/privacy", "/zh-cn/terms", "/zh-cn/contact"
+      ]
+    },
+    "eagerness": "moderate"
+  }]
 }

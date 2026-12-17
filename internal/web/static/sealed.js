@@ -9,7 +9,8 @@ import {
 } from "./seal.js";
 import { toBase64URL, fromBase64URL } from "./e2ee.js";
 import { accountKey, unlock, WrongPassword, NoStorage } from "./unlock.js";
-import { textLike, textType, readsAsText, fileType } from "./upload.js";
+import { textLike, decodeText } from "./text.js";
+import { textType, readsAsText, fileType } from "./upload.js";
 import { presignAndUpload, xhrSend, createUploadProgress } from "./direct-upload.js";
 
 const csrf = document.querySelector('meta[name="plainmote-csrf"]')?.content || document.querySelector('input[name="csrf"]')?.value || "";
@@ -21,52 +22,12 @@ function say(element, text) {
   if (element) element.textContent = text || "";
 }
 
-function decodeUTF32(bytes, bigEndian) {
-  if (bytes.length % 4 !== 0) throw new TypeError("invalid UTF-32 byte length");
-  const codePoints = [];
-  for (let index = 0; index < bytes.length; index += 4) {
-    const value = bigEndian
-      ? ((bytes[index] * 0x1000000) + (bytes[index + 1] << 16) + (bytes[index + 2] << 8) + bytes[index + 3])
-      : (bytes[index] + (bytes[index + 1] << 8) + (bytes[index + 2] << 16) + (bytes[index + 3] * 0x1000000));
-    if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) throw new TypeError("invalid UTF-32 code point");
-    codePoints.push(value);
-  }
-  let decoded = "";
-  for (let index = 0; index < codePoints.length; index += 4096) {
-    decoded += String.fromCodePoint(...codePoints.slice(index, index + 4096));
-  }
-  return decoded;
-}
-
 // Plaintext in another encoding is carried across as UTF-8.
 function utf8Bytes(bytes, type, encoding) {
   if (!textLike(type) || !encoding) return { bytes, type };
   const canonical = String(encoding).trim().toLowerCase().replaceAll("_", "-");
   if (canonical === "utf-8" || canonical === "utf8") return { bytes, type };
-  const boms = {
-    "utf-8bom": [0xef, 0xbb, 0xbf],
-    "utf-16le-bom": [0xff, 0xfe],
-    "utf-16be-bom": [0xfe, 0xff],
-    "utf-32le-bom": [0xff, 0xfe, 0x00, 0x00],
-    "utf-32be-bom": [0x00, 0x00, 0xfe, 0xff],
-  };
-  const bom = boms[canonical] || [];
-  const content = bom.length > 0 && bom.every((value, index) => bytes[index] === value)
-    ? bytes.subarray(bom.length)
-    : bytes;
-  let text;
-  if (canonical.startsWith("utf-32")) {
-    text = decodeUTF32(content, canonical.includes("be"));
-  } else {
-    const decoderName = {
-      "utf-8bom": "utf-8",
-      "utf-16le-bom": "utf-16le",
-      "utf-16be-bom": "utf-16be",
-      "mac-cyrillic": "x-mac-cyrillic",
-      "shift-jis": "shift_jis",
-    }[canonical] || canonical;
-    text = new TextDecoder(decoderName, { ignoreBOM: true }).decode(content);
-  }
+  const text = decodeText(bytes, canonical, { ignoreBOM: true });
   return { bytes: encoder.encode(text), type: type.replace(/;\s*charset=[^;]+/i, "") + "; charset=utf-8" };
 }
 

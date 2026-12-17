@@ -123,10 +123,11 @@ func (a *App) handleNewResource(w http.ResponseWriter, r *http.Request, user Use
 			}
 		}
 		var err error
-		if data.HasKeyring, err = a.hasKeyring(r, user.ID); err != nil {
+		if data.HasKeyring, err = a.db.HasKeyring(r.Context(), user.ID); err != nil {
 			a.renderError(w, http.StatusInternalServerError, err)
 			return
 		}
+		data.keyringChecked = true
 		a.renderTemplate(w, r, http.StatusOK, "resource.html", data)
 		return
 	}
@@ -560,32 +561,57 @@ const serviceFailure = "服务暂时无法完成该操作，请稍后重试。"
 // adjust, when given, sets whatever else the page is to say before it renders.
 func (a *App) renderResourcePage(w http.ResponseWriter, r *http.Request, user User, resource Resource, pageError string, status int, pendingBody []byte, adjust func(*pageData)) {
 	now := time.Now().UTC()
-	shares, ended, err := a.listShares(r.Context(), user.ID, resource.ID, now)
+	data := a.basePage(r, user)
+	data.Error = pageError
+	data.ModalMode = modalModeFromRequest(r)
+	parts := wantsParts(r)
+	edit := data.ModalMode == "edit"
+	share := data.ModalMode == "share"
+	detail := !edit && !share
+	var err error
+	if !parts && !share {
+		if data.HasKeyring, err = a.db.HasKeyring(r.Context(), user.ID); err != nil {
+			a.renderError(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+	data.keyringChecked = true
+	// Only a visible seal switch needs the version metadata and link warning.
+	canSeal := !parts && data.HasKeyring && !resource.QuickShare() && !resource.TakenDown
+	if canSeal {
+		data.HistoryJSON, data.HistoryCount, err = a.historyJSON(r, user.ID, resource.ID)
+	} else if detail && !resource.QuickShare() {
+		data.HistoryCount, err = a.db.HistoryCount(r.Context(), user.ID, resource.ID)
+	}
 	if err != nil {
 		a.renderError(w, http.StatusInternalServerError, err)
 		return
 	}
-	data := a.basePage(r, user)
-	data.Error = pageError
-	data.ModalMode = modalModeFromRequest(r)
-	if resource.FolderID != "" {
-		if crumbs, crumbErr := a.db.FolderBreadcrumbs(r.Context(), user.ID, resource.FolderID); crumbErr == nil {
-			data.CurrentFolderID = resource.FolderID
-			data.FolderCrumbs = crumbs
-		}
+	var shares, ended []Link
+	if !edit {
+		shares, ended, err = a.listShares(r.Context(), user.ID, resource.ID, now)
+		resource.LiveShares = len(shares)
+	} else if canSeal {
+		resource.LiveShares, err = a.db.LiveShareCount(r.Context(), user.ID, resource.ID, now)
 	}
-	// A request from parts.js renders everything but the editor, so it does
-	// not read the body - except for a resource with no filename, whose body
-	// is what names it in the addresses of its links.
-	parts := wantsParts(r)
-	if data.HistoryCount, err = a.db.HistoryCount(r.Context(), user.ID, resource.ID); err != nil {
+	if err != nil {
 		a.renderError(w, http.StatusInternalServerError, err)
 		return
 	}
-	if data.ModalMode == "share" || !parts {
-		if count, countErr := a.db.CountAccessByResource(r.Context(), user.ID, resource.ID); countErr == nil {
-			data.AccessLogCount = count
+	if share && !parts {
+		data.AccessLogCount, _ = a.db.CountAccessByResource(r.Context(), user.ID, resource.ID)
+	}
+	if detail {
+		if resource.FolderID != "" {
+			data.CurrentFolderID = resource.FolderID
+			data.FolderCrumbs, _ = a.db.FolderBreadcrumbs(r.Context(), user.ID, resource.FolderID)
 		}
+		tags, err := a.db.AccountTags(r.Context(), user.ID)
+		if err != nil {
+			a.renderError(w, http.StatusInternalServerError, err)
+			return
+		}
+		data.Tags = tagSuggestions(tags, resource.Tags)
 	}
 	query := r.URL.Query()
 	// The confirmations are read from the address the action redirected to,
@@ -611,22 +637,12 @@ func (a *App) renderResourcePage(w http.ResponseWriter, r *http.Request, user Us
 	data.Kept = query.Get("kept") == "1" && !resource.QuickShare()
 	data.Sealed = query.Get("sealed") == "1" && resource.Sealed()
 	data.Unsealed = query.Get("unsealed") == "1" && !resource.Sealed()
-	if !parts {
-		if data.HasKeyring, err = a.hasKeyring(r, user.ID); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if !resource.QuickShare() {
-			if data.HistoryJSON, err = a.historyJSON(r, user.ID, resource.ID); err != nil {
-				a.renderError(w, http.StatusInternalServerError, err)
-				return
-			}
-		}
-	}
 	// Reconsider only old opaque rows with an explicitly textual name. A known
 	// image whose filename happens to end in .txt must keep its handling.
 	recoverOpaqueText := resource.ContentType == "application/octet-stream" && store.TextFilename(resource.Filename)
-	if (resource.Editable() || recoverOpaqueText) && (!parts || resource.Filename == "") {
+	needsText := !parts && !share
+	// A legacy resource without a filename may need its detected type for link addresses.
+	if (resource.Editable() || recoverOpaqueText) && (needsText || (!edit && resource.Filename == "")) {
 		text := pendingBody
 		if text == nil {
 			var err error
@@ -652,19 +668,12 @@ func (a *App) renderResourcePage(w http.ResponseWriter, r *http.Request, user Us
 	}
 	data.Resource = resource
 	data.ContentEncoding = resource.ContentEncoding
-	tags, err := a.db.AccountTags(r.Context(), user.ID)
-	if err != nil {
-		a.renderError(w, http.StatusInternalServerError, err)
-		return
-	}
-	data.Tags = tagSuggestions(tags, resource.Tags)
-
 	data.Shares = buildShareViews(data.BaseURL, resource, shares, now)
 	data.EndedShares = buildShareViews(data.BaseURL, resource, ended, now)
 
 	// The list is on the page, so the only thing left to open is one share's
 	// terms. A stale id opens nothing rather than an empty dialog.
-	if focusID := strings.TrimSpace(r.URL.Query().Get("share")); focusID != "" {
+	if focusID := strings.TrimSpace(query.Get("share")); focusID != "" {
 		for _, view := range data.Shares {
 			if view.Link.ID == focusID && !view.Link.Unreadable {
 				data.FocusShare = view
@@ -672,7 +681,7 @@ func (a *App) renderResourcePage(w http.ResponseWriter, r *http.Request, user Us
 				break
 			}
 		}
-	} else if r.URL.Query().Get("delete") != "" {
+	} else if detail && query.Get("delete") != "" {
 		data.DeleteOpen = true
 	}
 	if adjust != nil {

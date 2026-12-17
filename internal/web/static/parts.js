@@ -16,7 +16,7 @@
 // moves the address to where the redirect pointed, as the plain request
 // would have, and the form hears "plainmote:submitted" with the outcome.
 
-const partsHeader = "X-PlainMote-Fragment";
+import { fetchHTML } from "./html.js";
 
 export function formActionURL(form, baseURL) {
   // The form also has an input named "action". Named form controls can
@@ -33,20 +33,13 @@ export function sameOrigin(url, baseURL) {
 let busy = false;
 
 async function fetchParts(url, init) {
-  const response = await fetch(url, {
-    ...init,
-    credentials: "same-origin",
-    headers: { [partsHeader]: "1" },
-  });
+  const { response, doc: parsed } = await fetchHTML(url, { ...init, fragment: "1" });
   // A redirect to another page - the sign-in page once a session has ended,
   // or wherever a finished action leads - is followed for real.
   if (response.redirected && new URL(response.url).pathname !== window.location.pathname) {
     window.location.assign(response.url);
     return null;
   }
-  const type = response.headers.get("Content-Type") || "";
-  if (!type.startsWith("text/html")) throw new Error(`unexpected answer: ${response.status}`);
-  const parsed = new DOMParser().parseFromString(await response.text(), "text/html");
   const parts = [...parsed.body.querySelectorAll("[data-part]")];
   if (parts.length === 0) throw new Error(`answer has no parts: ${response.status}`);
   const title = parsed.querySelector("title");

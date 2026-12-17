@@ -343,21 +343,13 @@ func (a *App) createSealedShare(r *http.Request, user User, resourceID string) e
 	return err
 }
 
-func (a *App) hasKeyring(r *http.Request, userID string) (bool, error) {
-	_, err := a.db.Keyring(r.Context(), userID)
-	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 // historyJSON describes a resource's earlier versions for sealed.js: their
 // numbers, and what each needs to be read - its filename and encoding while
 // in plaintext, its encrypted metadata once encrypted.
-func (a *App) historyJSON(r *http.Request, userID, resourceID string) (string, error) {
+func (a *App) historyJSON(r *http.Request, userID, resourceID string) (string, int, error) {
 	versions, err := a.db.ListVersions(r.Context(), userID, resourceID)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	type entry struct {
 		Number   int    `json:"n"`
@@ -375,5 +367,5 @@ func (a *App) historyJSON(r *http.Request, userID, resourceID string) (string, e
 		out = append(out, e)
 	}
 	encoded, err := json.Marshal(out)
-	return string(encoded), err
+	return string(encoded), len(versions), err
 }

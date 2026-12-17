@@ -126,7 +126,7 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "csrf", "message": translate(locale, "e2ee_page_stale")})
 			return
 		}
-		if has, err := a.hasKeyring(r, user.ID); err != nil || !has {
+		if has, err := a.db.HasKeyring(r.Context(), user.ID); err != nil || !has {
 			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "no_keyring", "message": translate(locale, "e2ee_turned_off")})
 			return
 		}
@@ -183,7 +183,7 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
-		if has, err := a.hasKeyring(r, user.ID); err != nil || !has {
+		if has, err := a.db.HasKeyring(r.Context(), user.ID); err != nil || !has {
 			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "no_keyring", "message": translate(locale, "e2ee_turned_off")})
 			return
 		}

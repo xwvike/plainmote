@@ -290,6 +290,24 @@ const resourceFilterSQL = `r.owner_id = $1 AND ($2 = '' OR r.name ILIKE $3 ESCAP
     WHERE NOT EXISTS (SELECT 1 FROM unnest(r.tags) t WHERE lower(t) = lower(wanted))
   )`
 
+const liveShareCountSQL = `(SELECT COUNT(*) FROM links l WHERE l.resource_id = r.id AND l.revoked_at IS NULL
+          AND (l.expires_at IS NULL OR l.expires_at > $%d)
+          AND (l.max_uses = 0 OR l.used_count < l.max_uses))`
+
+// LiveShareCount provides the seal warning without loading any link credentials.
+func (d *Store) LiveShareCount(ctx context.Context, ownerID, resourceID string, now time.Time) (int, error) {
+	if !validUUIDs(ownerID, resourceID) {
+		return 0, ErrNotFound
+	}
+	var count int
+	err := d.db.QueryRow(ctx, fmt.Sprintf(`SELECT `+liveShareCountSQL+` FROM resources r
+WHERE r.owner_id = $1 AND r.id = $2 AND `+liveResource, 3), ownerID, resourceID, now).Scan(&count)
+	if err != nil {
+		return 0, translateNotFound(err)
+	}
+	return count, nil
+}
+
 func (d *Store) ListResourcesBy(ctx context.Context, ownerID string, filter ResourceFilter, limit, offset int) ([]Resource, int, error) {
 	query := strings.TrimSpace(filter.Query)
 	pattern := "%" + escapeLikePattern(query) + "%"
@@ -336,9 +354,7 @@ func (d *Store) ListResourcesBy(ctx context.Context, ownerID string, filter Reso
 	listArgs = append(listArgs, time.Now().UTC(), limit, offset)
 	rows, err := d.db.Query(ctx, fmt.Sprintf(`
 SELECT `+resourceColumns+`,
-       (SELECT COUNT(*) FROM links l WHERE l.resource_id = r.id AND l.revoked_at IS NULL
-          AND (l.expires_at IS NULL OR l.expires_at > $%d)
-          AND (l.max_uses = 0 OR l.used_count < l.max_uses))
+       `+liveShareCountSQL+`
 FROM resources r
 WHERE `+resourceFilterSQL+folderClause+`
 ORDER BY r.created_at DESC, r.id
@@ -432,9 +448,7 @@ func (d *Store) ListResourcesCursor(ctx context.Context, ownerID string, filter 
 
 	rows, err := d.db.Query(ctx, fmt.Sprintf(`
 SELECT `+resourceColumns+`,
-       (SELECT COUNT(*) FROM links l WHERE l.resource_id = r.id AND l.revoked_at IS NULL
-          AND (l.expires_at IS NULL OR l.expires_at > $%d)
-          AND (l.max_uses = 0 OR l.used_count < l.max_uses))
+       `+liveShareCountSQL+`
 FROM resources r
 WHERE `+resourceFilterSQL+folderClause+cursorClause+`
 ORDER BY r.created_at DESC, r.id DESC

@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"html/template"
@@ -489,6 +490,16 @@ func gzipHTML(body []byte) []byte {
 	return buf.Bytes()
 }
 
+// Navigation can omit its lock on a failed lookup. Editors and writes
+// check HasKeyring directly so they can fail closed instead.
+func (a *App) navigationKeyring(ctx context.Context, userID string) bool {
+	has, err := a.db.HasKeyring(ctx, userID)
+	if err != nil && ctx.Err() == nil {
+		fmt.Fprintf(os.Stderr, "read keyring: %v\n", err)
+	}
+	return has
+}
+
 func (a *App) renderTemplate(w http.ResponseWriter, r *http.Request, status int, name string, data pageData) {
 	// A deployment-wide fact, set at the one place every page goes through
 	// rather than at each of the handlers that build a pageData. The top bar
@@ -496,14 +507,17 @@ func (a *App) renderTemplate(w http.ResponseWriter, r *http.Request, status int,
 	// would leave the navigation disagreeing with itself.
 	data.Anonymous = a.cfg.AnonymousEnabled
 	data.DirectUpload = a.directUploadEnabled()
+	if r.Method == http.MethodGet && r.Header.Get(partsHeader) == "settings" && (name == "account.html" || name == "developers.html") {
+		name = "settings-section"
+		data.keyringChecked = true
+	} else if wantsParts(r) && a.templates.Lookup(name+"#parts") != nil {
+		name += "#parts"
+		data.keyringChecked = true
+	}
 	// The top bar's lock is on every page of an account with a master
 	// password; a failure to tell only leaves it off.
-	if data.SignedIn && !data.HasKeyring && !data.keyringChecked && data.User.ID != "" {
-		has, err := a.hasKeyring(r, data.User.ID)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "read keyring: %v\n", err)
-		}
-		data.HasKeyring = has
+	if data.SignedIn && data.ModalMode == "" && !data.HasKeyring && !data.keyringChecked && data.User.ID != "" {
+		data.HasKeyring = a.navigationKeyring(r.Context(), data.User.ID)
 	}
 	data.LegalLinks = a.cfg.ContactEmail != ""
 	data.SourceURL = a.cfg.SourceURL
@@ -524,7 +538,7 @@ func (a *App) renderTemplate(w http.ResponseWriter, r *http.Request, status int,
 	w.Header().Add("Vary", batchHeader)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method == http.MethodGet && data.ModalMode == "" && !wantsParts(r) {
+	if r.Method == http.MethodGet && status == http.StatusOK && data.Indexable && data.ModalMode == "" && !data.SignedIn && !wantsParts(r) {
 		w.Header().Set("Speculation-Rules", `"`+assetPath("speculation.json")+`"`)
 	}
 	// Scripts come from this site's own files and nowhere else: no inline
@@ -560,9 +574,6 @@ func (a *App) renderTemplate(w http.ResponseWriter, r *http.Request, status int,
 	// delivery path send none at all - keeps it.
 	if w.Header().Get("Referrer-Policy") == "" {
 		w.Header().Set("Referrer-Policy", "same-origin")
-	}
-	if wantsParts(r) && a.templates.Lookup(name+"#parts") != nil {
-		name += "#parts"
 	}
 	var buf bytes.Buffer
 	if err := a.templates.ExecuteTemplate(&buf, name, data); err != nil {
