@@ -83,7 +83,7 @@ func decodeResourceCursor(token string) *store.ResourceCursor {
 // handleDashboard lists the account's own resources. It sits under /resources/
 // rather than at the root, because the root is the one page in this service
 // that anyone is meant to be able to open.
-func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User) {
+func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User, openResource *Resource) {
 	if r.Method != http.MethodGet {
 		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -92,6 +92,11 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 	search := strings.TrimSpace(query.Get("q"))
 	search = truncateBytes(search, maxQueryLength)
 	folderID := strings.TrimSpace(query.Get("folder"))
+	var openResourceID string
+	if openResource != nil {
+		folderID = openResource.FolderID
+		openResourceID = openResource.ID
+	}
 	viewMode := a.resolveViewMode(w, r)
 	after := decodeResourceCursor(query.Get("cursor"))
 
@@ -294,6 +299,7 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User)
 		FolderCrumbs:    crumbs,
 		FolderOptions:   buildFolderOptions(allFolders),
 		CurrentFolderID: folderID,
+		OpenResourceID:  openResourceID,
 		BrowsingFolder:  browsingFolder,
 		ViewMode:        viewMode,
 		IconViewURL:     dashboardURL(filter, "", viewIcon),

@@ -119,13 +119,19 @@ function openSheet(url, variant, resourceId = "") {
   if (!dlgSheet.open) dlgSheet.showModal();
 }
 
+function openEditor(id) {
+  openSheet(`/resources/${encodeURIComponent(id)}?modal=edit`, "is-editor", id);
+}
+
 function selectById(id) {
   if (!id) return;
   const target = document.querySelector(`[data-fb-item][data-item-id="${CSS.escape(id)}"]`);
   if (target) {
     setSelected(target);
     target.scrollIntoView({ block: "nearest" });
+    return true;
   }
+  return false;
 }
 
 function tryCloseSheet(afterSave = false) {
@@ -140,6 +146,11 @@ function tryCloseSheet(afterSave = false) {
   sheetResourceId = "";
   dlgSheet.close();
   sheetFrame.src = "about:blank";
+  if (dlgSheet.dataset.folderUrl) {
+    history.replaceState(history.state, "", dlgSheet.dataset.folderUrl);
+    delete dlgSheet.dataset.folderUrl;
+    delete dlgSheet.dataset.openResource;
+  }
   if (shouldRefresh) {
     navigateFolder(location.href, false, reselectId);
   } else if (reselectId) {
@@ -152,7 +163,7 @@ function openItem(info) {
   if (info.kind === "folder") {
     navigateFolder(info.href);
   } else {
-    openSheet(`/resources/${encodeURIComponent(info.id)}?modal=edit`, "is-editor", info.id);
+    openEditor(info.id);
   }
 }
 
@@ -969,6 +980,7 @@ async function loadNextBatch(wrap) {
     }
     if (appended > 0) {
       document.dispatchEvent(new Event("plainmote:batch-appended"));
+      return true;
     }
   } catch (err) {
     if (signal.aborted || !wrap.isConnected) return;
@@ -1305,4 +1317,13 @@ document.addEventListener("plainmote:resource-results", () => {
   observeLoadMore();
 });
 
+async function openLinkedResource(id) {
+  openEditor(id);
+  // The editor can load immediately, even when the file is in a later batch.
+  while (dlgSheet.open && dlgSheet.dataset.openResource === id && !selectById(id)) {
+    if (!await loadNextBatch(resultsRoot()?.querySelector("[data-load-more]"))) break;
+  }
+}
+
 observeLoadMore();
+if (dlgSheet?.dataset.openResource) openLinkedResource(dlgSheet.dataset.openResource);

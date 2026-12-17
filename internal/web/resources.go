@@ -59,7 +59,7 @@ func (a *App) handleResources(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) == 0 || parts[0] == "" {
-		a.handleDashboard(w, r, user)
+		a.handleDashboard(w, r, user, nil)
 		return
 	}
 	resourceID := parts[0]
@@ -524,6 +524,12 @@ func (a *App) handleResource(w http.ResponseWriter, r *http.Request, user User, 
 	}
 	if r.Method != http.MethodGet {
 		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	// A direct browser visit opens Finder. Modal requests and action redirects
+	// carry their own query parameters and still need the resource template.
+	if r.URL.RawQuery == "" && !wantsParts(r) && (wantsHTML(r) || r.Header.Get("Sec-Fetch-Dest") == "document") {
+		a.handleDashboard(w, r, user, &resource)
 		return
 	}
 	a.renderResourcePage(w, r, user, resource, r.URL.Query().Get("error"), http.StatusOK, nil, nil)

@@ -155,6 +155,7 @@ type pageData struct {
 	FolderCrumbs    []store.Folder
 	FolderOptions   []folderOption
 	CurrentFolderID string
+	OpenResourceID  string
 	BrowsingFolder  bool
 	ViewMode        string
 	IconViewURL     string

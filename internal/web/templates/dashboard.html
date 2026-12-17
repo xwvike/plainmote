@@ -106,7 +106,8 @@
   </div>
 
   {{/* Full-height modal sheet host for pure Create/Edit, Share, and History views. */}}
-  <dialog class="dlg fb-sheet-dlg" id="dlg-sheet" data-msg-unsaved="{{tr .Locale "unsaved_close_confirm"}}">
+  <dialog class="dlg fb-sheet-dlg" id="dlg-sheet" data-msg-unsaved="{{tr .Locale "unsaved_close_confirm"}}"
+    {{if .OpenResourceID}}data-open-resource="{{.OpenResourceID}}" data-folder-url="{{folderURL .CurrentFolderID}}"{{end}}>
     <iframe class="fb-sheet-frame" id="fb-sheet-frame" title="PlainMote"></iframe>
   </dialog>
 

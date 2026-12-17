@@ -14,6 +14,50 @@ import (
 	"plainmote/internal/store"
 )
 
+func TestResourceBrowserLinkOpensEditorInCurrentFolder(t *testing.T) {
+	db, user, resource := testDatabase(t)
+	client := signedIn(t, db, user)
+	visit := func(query string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "https://cfg.test/resources/"+resource.ID+query, nil)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: client.session})
+		rec := httptest.NewRecorder()
+		client.app.handler.ServeHTTP(rec, req)
+		return rec
+	}
+	checkFolder := func(folderID, folderURL string) {
+		t.Helper()
+		rec := visit("")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("direct visit: %d", rec.Code)
+		}
+		for _, want := range []string{
+			`data-current-folder="` + folderID + `"`,
+			`data-open-resource="` + resource.ID + `"`,
+			`data-folder-url="` + folderURL + `"`,
+			`data-item-id="` + resource.ID + `"`,
+		} {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("direct visit missing %s", want)
+			}
+		}
+	}
+	checkFolder("", "/resources/")
+	ctx := context.Background()
+	folder, err := db.CreateFolder(ctx, user.ID, "", "Configs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MoveResource(ctx, user.ID, resource.ID, folder.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkFolder(folder.ID, "/resources/?folder="+folder.ID)
+	if modal := visit("?modal=edit"); !strings.Contains(modal.Body.String(), `class="is-modal modal-edit"`) {
+		t.Fatal("editor iframe did not render the standalone modal")
+	}
+}
+
 func TestDashboardFinderViewsAndFolders(t *testing.T) {
 	db, user, _ := testDatabase(t)
 	ctx := context.Background()
