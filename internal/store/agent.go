@@ -39,9 +39,9 @@ func (a Agent) check(ctx context.Context, tx pgx.Tx, owner, scope string) error 
 	var ok bool
 	err := tx.QueryRow(ctx, `SELECT true FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id=g.id
  WHERE g.user_id=$1 AND g.id=$2 AND g.resource=$3 AND t.token_hash=$4 AND t.kind='access'
- AND g.expires_at>clock_timestamp() AND t.expires_at>clock_timestamp()
+ AND g.folder_id IS NOT DISTINCT FROM NULLIF($6,'')::uuid AND g.expires_at>clock_timestamp() AND t.expires_at>clock_timestamp()
  AND $5=ANY(string_to_array(t.scope,' ')) AND $5=ANY(string_to_array(g.scope,' '))
- FOR SHARE OF g,t`, owner, a.access.GrantID, a.access.Resource, a.access.tokenHash, scope).Scan(&ok)
+ FOR SHARE OF g,t`, owner, a.access.GrantID, a.access.Resource, a.access.tokenHash, scope, a.access.FolderID).Scan(&ok)
 	return translateNotFound(err)
 }
 
@@ -81,16 +81,19 @@ func (d *Store) ReadAgentPage(ctx context.Context, owner, id string, a Agent, li
 		return Delivery{}, refusal("limit must be 4..65536 bytes")
 	}
 	var head Resource
+	ctx = a.access.ProjectContext(ctx)
 	cp := checkpoint{Grant: a.access.GrantID, Instance: a.Instance}
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
 		if err := a.check(ctx, tx, owner, OAuthScopeRead); err != nil {
 			return err
 		}
 		var err error
+		params := []any{owner, id, cp.Grant, cp.Instance}
+		clause := projectClause(ctx, &params)
 		head, err = scanResource(tx.QueryRow(ctx, `SELECT `+resourceColumns+`,r.read_generation::text,coalesce(o.generation::text,''),coalesce(o.position,0)
  FROM resources r JOIN users u ON r.owner_id=u.id
  LEFT JOIN agent_offsets o ON o.resource_id=r.id AND o.grant_id=$3 AND o.instance_id=$4
- WHERE r.owner_id=$1 AND r.id=$2 AND r.deleted_at IS NULL AND r.taken_down_at IS NULL AND u.suspended_at IS NULL`, owner, id, cp.Grant, cp.Instance), &cp.Generation, &cp.Previous, &cp.Position)
+ WHERE r.owner_id=$1 AND r.id=$2 AND r.deleted_at IS NULL AND r.taken_down_at IS NULL AND u.suspended_at IS NULL`+clause, params...), &cp.Generation, &cp.Previous, &cp.Position)
 		return translateNotFound(err)
 	})
 	if err != nil {
@@ -160,6 +163,9 @@ func (d *Store) AckAgentPage(ctx context.Context, owner, id string, a Agent, tok
 		return 0, ErrResync
 	}
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := checkProjectTx(a.access.ProjectContext(ctx), tx, owner, id, OAuthScopeRead); err != nil {
+			return err
+		}
 		var generation string
 		err := tx.QueryRow(ctx, `SELECT r.read_generation::text FROM users u JOIN resources r ON r.owner_id=u.id
  WHERE u.id=$1 AND r.id=$2 AND u.suspended_at IS NULL AND r.deleted_at IS NULL AND r.taken_down_at IS NULL

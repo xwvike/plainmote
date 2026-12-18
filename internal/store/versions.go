@@ -310,12 +310,14 @@ func (d *Store) ListVersions(ctx context.Context, ownerID, resourceID string) ([
 	if !validUUIDs(ownerID, resourceID) {
 		return nil, ErrNotFound
 	}
+	params := []any{resourceID, ownerID}
+	clause := projectClause(ctx, &params)
 	rows, err := d.db.Query(ctx, `
 SELECT `+versionColumns+`
 FROM resource_versions v JOIN resources r ON r.id = v.resource_id
-WHERE v.resource_id = $1 AND r.owner_id = $2 AND r.deleted_at IS NULL
+WHERE v.resource_id = $1 AND r.owner_id = $2 AND r.deleted_at IS NULL`+clause+`
 ORDER BY v.version DESC
-`, resourceID, ownerID)
+`, params...)
 	if err != nil {
 		return nil, fmt.Errorf("list versions: %w: %w", ErrInternal, err)
 	}
@@ -347,11 +349,12 @@ func (d *Store) VersionForOwner(ctx context.Context, ownerID, resourceID string,
 	if !validUUIDs(ownerID, resourceID) || number <= 0 {
 		return Version{}, ErrNotFound
 	}
+	params := []any{resourceID, ownerID, number}
+	clause := projectClause(ctx, &params)
 	v, err := scanVersion(d.db.QueryRow(ctx, `
 SELECT `+versionColumns+`
 FROM resource_versions v JOIN resources r ON r.id = v.resource_id
-WHERE v.resource_id = $1 AND r.owner_id = $2 AND r.deleted_at IS NULL AND v.version = $3
-`, resourceID, ownerID, number))
+WHERE v.resource_id = $1 AND r.owner_id = $2 AND r.deleted_at IS NULL AND v.version = $3`+clause, params...))
 	if err != nil {
 		return Version{}, translateNotFound(err)
 	}

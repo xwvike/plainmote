@@ -116,12 +116,14 @@ func (d *Store) AccountTags(ctx context.Context, ownerID string) ([]Tag, error) 
 	if !validUUIDs(ownerID) {
 		return nil, ErrNotFound
 	}
+	params := []any{ownerID}
+	clause := projectClause(ctx, &params)
 	rows, err := d.db.Query(ctx, `
 SELECT min(t), COUNT(*)
 FROM resources r, unnest(r.tags) t
-WHERE r.owner_id = $1 AND `+liveResource+`
+WHERE r.owner_id = $1 AND `+liveResource+clause+`
 GROUP BY lower(t)
-`, ownerID)
+`, params...)
 	if err != nil {
 		return nil, fmt.Errorf("list tags: %w: %w", ErrInternal, err)
 	}

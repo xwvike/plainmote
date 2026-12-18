@@ -245,11 +245,12 @@ func (d *Store) resourceForOwner(ctx context.Context, q storeQuerier, ownerID, i
 	if !validUUIDs(ownerID, id) {
 		return Resource{}, ErrNotFound
 	}
+	params := []any{id, ownerID}
+	clause := projectClause(ctx, &params)
 	resource, err := scanResource(q.QueryRow(ctx, `
 SELECT `+resourceColumns+`
 FROM resources r
-WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource+`
-`, id, ownerID))
+WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource+clause, params...))
 	if err != nil {
 		return Resource{}, translateNotFound(err)
 	}
@@ -329,6 +330,7 @@ func (d *Store) ListResourcesBy(ctx context.Context, ownerID string, filter Reso
 	if folderID != "" {
 		countArgs = append(countArgs, folderID)
 	}
+	folderClause += projectClause(ctx, &countArgs)
 	var total int
 	if err := d.db.QueryRow(ctx, `SELECT COUNT(*) FROM resources r WHERE `+resourceFilterSQL+folderClause,
 		countArgs...).Scan(&total); err != nil {
@@ -340,13 +342,9 @@ func (d *Store) ListResourcesBy(ctx context.Context, ownerID string, filter Reso
 	if offset < 0 {
 		offset = 0
 	}
-	nowIdx, limitIdx, offsetIdx := 6, 7, 8
-	listArgs := []any{ownerID, query, pattern, kind, filter.Tags}
-	if folderID != "" {
-		listArgs = append(listArgs, folderID)
-		nowIdx, limitIdx, offsetIdx = 7, 8, 9
-	}
-	listArgs = append(listArgs, time.Now().UTC(), limit, offset)
+	n := len(countArgs)
+	nowIdx, limitIdx, offsetIdx := n+1, n+2, n+3
+	listArgs := append(countArgs, time.Now().UTC(), limit, offset)
 	rows, err := d.db.Query(ctx, fmt.Sprintf(`
 SELECT `+resourceColumns+`,
        `+liveShareCountSQL+`

@@ -44,11 +44,13 @@ func (d *Store) ResolveResources(ctx context.Context, ownerID, ref string) ([]Re
 	if len(ref) >= 6 && isIDPrefix(ref) {
 		prefix = escapeLikePattern(strings.ToLower(ref)) + "%"
 	}
+	params := []any{ownerID, ref, prefix}
+	clause := projectClause(ctx, &params)
 	return d.apiResources(ctx, `
 WHERE r.owner_id = $1 AND (r.id::text = lower($2) OR ($3 <> '' AND r.id::text LIKE $3 ESCAPE '\') OR r.name = $2 OR r.filename = $2)
-  AND `+liveResource+`
+  AND `+liveResource+clause+`
 ORDER BY r.updated_at DESC, r.id
-LIMIT 20`, ownerID, ref, prefix)
+LIMIT 20`, params...)
 }
 
 func isIDPrefix(value string) bool {
@@ -90,11 +92,12 @@ func (d *Store) ShareLinkResource(ctx context.Context, ownerID, token string) (R
 	if !validUUIDs(ownerID) || token == "" || len(token) > 256 {
 		return Resource{}, ErrNotFound
 	}
+	params := []any{hashToken(token), ownerID}
+	clause := projectClause(ctx, &params)
 	resource, err := scanResource(d.db.QueryRow(ctx, `
 SELECT `+resourceColumns+`
 FROM links l JOIN resources r ON r.id = l.resource_id
-WHERE l.token_hash = $1 AND r.owner_id = $2 AND `+liveResource+`
-`, hashToken(token), ownerID))
+WHERE l.token_hash = $1 AND r.owner_id = $2 AND `+liveResource+clause, params...))
 	if err != nil {
 		return Resource{}, translateNotFound(err)
 	}

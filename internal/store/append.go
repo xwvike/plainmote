@@ -84,7 +84,11 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 			return ErrNotAppendable
 		}
 		if agent != nil {
-			if err := agent.check(ctx, tx, owner, OAuthScopeAppend); err != nil {
+			if agent.access.FolderID != "" {
+				if err := checkProjectTx(agent.access.ProjectContext(ctx), tx, owner, id, OAuthScopeAppend); err != nil {
+					return err
+				}
+			} else if err := agent.check(ctx, tx, owner, OAuthScopeAppend); err != nil {
 				return err
 			}
 		}
@@ -117,7 +121,7 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		}
 
 		// An append-only grant must never evict another resource's history.
-		if agent != nil && !agent.access.Has(OAuthScopeWrite) && usage.HistoryBytes > limit.StorageBytes-usage.StorageBytes-size {
+		if agent != nil && (agent.access.FolderID != "" || !agent.access.Has(OAuthScopeWrite)) && usage.HistoryBytes > limit.StorageBytes-usage.StorageBytes-size {
 			return ErrAppendLimit
 		}
 		sealed, err := d.cipher.seal(digest)
