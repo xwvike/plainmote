@@ -113,7 +113,7 @@ Links default to read-only. Changing access in share settings keeps the address 
 
 Browsers and curl always get the original text. Writable responses include `X-PlainMote-Permission` and `X-PlainMote-Revision`. Use a non-browser client such as curl to write. Reads and successful writes each spend one use. Append receipt replays spend none. Each IP and link allows 60 write attempts per minute.
 
-- Append permits `curl --data-binary @entry.txt "$URL"`. POST adds 1–65536 bytes without adding a newline. Each unkeyed request appends again. Retry within 24 hours with the same URL, UUID and bytes. Different bytes under the same key return 409.
+- Append permits `curl --data-binary @entry.txt "$URL"`. POST accepts 1–65536 bytes. Each entry starts on a new line with a separator, server UTC time, a short link reference and a recognized client name when available. The submitted body follows unchanged. A link reference and a client name inferred from request headers do not authenticate a person. The header becomes part of the file, counts toward storage and may invalidate structured formats such as JSON. Each unkeyed request appends again. Retry within 24 hours with the same URL, UUID and bytes. Different bytes under the same key return 409.
 - Edit also permits `curl -T note.md "$URL"`. PUT replaces the entire body with nonempty text. Unconditional uploads can overwrite intervening changes. Use the original ETag as shown below for shared editing. On 412 keep your draft, fetch a separate copy and merge. The document limit is the smaller of the configured limit and 10 MiB.
 
 ```sh

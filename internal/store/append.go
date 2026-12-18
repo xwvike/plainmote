@@ -100,6 +100,15 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		now := time.Now().UTC()
+		if !now.After(head.VersionAt) {
+			now = head.VersionAt.Add(time.Microsecond)
+		}
+		// Frame only new writes. The receipt hashes the original request, so
+		// a changed timestamp or client on retry cannot invalidate it.
+		if share != nil {
+			data = share.entry(data, now)
+		}
 		size := head.Size + int64(len(data))
 		if size > maxContent || size > maxAppendDocument {
 			return ErrAppendLimit
@@ -121,15 +130,18 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 			return err
 		}
 		result = AppendResult{Version: head.Version + 1, End: size}
-		if _, err = tx.Exec(ctx, "INSERT INTO content_appends(content_key,start_byte,revision,body,owner_id) VALUES($1,$2,$3,$4,$5)", head.Key, head.Size, result.Version, data, owner); err != nil {
-			return err
+		// A full 64 KiB request plus its header can span two storage rows.
+		// Publish both under one revision and one receipt.
+		rows := 0
+		for offset := 0; offset < len(data); offset += MaxAppendBytes {
+			chunk := data[offset:min(offset+MaxAppendBytes, len(data))]
+			if _, err = tx.Exec(ctx, "INSERT INTO content_appends(content_key,start_byte,revision,body,owner_id) VALUES($1,$2,$3,$4,$5)", head.Key, head.Size+int64(offset), result.Version, chunk, owner); err != nil {
+				return err
+			}
+			rows++
 		}
 		if _, err = tx.Exec(ctx, "INSERT INTO append_receipts(resource_id,request_id,digest,revision,end_byte) VALUES($1,$2,$3,$4,$5)", id, request, base64.RawURLEncoding.EncodeToString(sealed), result.Version, size); err != nil {
 			return err
-		}
-		now := time.Now().UTC()
-		if !now.After(head.VersionAt) {
-			now = head.VersionAt.Add(time.Microsecond)
 		}
 		if _, err = tx.Exec(ctx, `
  UPDATE resources SET content_size=$2,append_bytes=append_bytes+$3,version=$4,
@@ -149,9 +161,9 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		}{
 			{"", 200000, 128 << 20}, {uuid.MustParse(owner).String(), 50000, 32 << 20},
 		} {
-			tag, err := tx.Exec(ctx, `INSERT INTO append_usage(scope,entries,bytes) VALUES ($1,1,$2)
-            ON CONFLICT(scope) DO UPDATE SET entries=append_usage.entries+1,bytes=append_usage.bytes+$2
-            WHERE append_usage.entries<$3 AND append_usage.bytes+$2<=$4`, q.scope, len(data), q.entries, q.bytes)
+			tag, err := tx.Exec(ctx, `INSERT INTO append_usage(scope,entries,bytes) VALUES ($1,$5,$2)
+            ON CONFLICT(scope) DO UPDATE SET entries=append_usage.entries+$5,bytes=append_usage.bytes+$2
+            WHERE append_usage.entries+$5<=$3 AND append_usage.bytes+$2<=$4`, q.scope, len(data), q.entries, q.bytes, rows)
 			if err != nil {
 				return err
 			}

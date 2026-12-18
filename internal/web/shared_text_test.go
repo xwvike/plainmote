@@ -55,7 +55,7 @@ func TestPublicTextWrites(t *testing.T) {
 	call("POST", "abc", "", "", 200)
 	call("POST", "xyz", "", "", 409)
 	w := call("GET", "", "", "", 200)
-	if w.Body.String() != "answer=42\nabc" || w.Header().Get("X-PlainMote-Revision") != "2" {
+	if !strings.HasPrefix(w.Body.String(), "answer=42\n\n\n---\n") || !strings.HasSuffix(w.Body.String(), "\n\nabc") || strings.Count(w.Body.String(), " UTC · link #") != 1 || w.Header().Get("X-PlainMote-Revision") != "2" {
 		t.Fatal(w.Body.String(), w.Header())
 	}
 	set("edit")
@@ -78,7 +78,7 @@ func TestPublicTextWrites(t *testing.T) {
 	call("PUT", "updated", "", "", 200)
 	key = ""
 	call("POST", "&+%0A", "", "", 200)
-	if got := call("GET", "", "", "", 200).Body.String(); got != "updated&+%0A" {
+	if got := call("GET", "", "", "", 200).Body.String(); !strings.HasPrefix(got, "updated\n\n---\n") || !strings.HasSuffix(got, "\n\n&+%0A") {
 		t.Fatal(got)
 	}
 	set("read")

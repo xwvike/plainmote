@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -84,6 +85,21 @@ func (s *shareWrite) spend(ctx context.Context, tx pgx.Tx, version int) error {
 	}
 	r := s.resource
 	return insertAccessTx(ctx, tx, AccessEvent{ID: uuid.NewString(), OwnerID: r.OwnerID, ResourceID: r.ID, ResourceName: r.Name, ResourceFile: r.Filename, LinkID: s.id, LinkName: name, Outcome: OutcomeSuccess, Status: httpStatusOK, Detail: "share " + s.action, Version: version, Answered: true}, s.meta, time.Now().UTC())
+}
+
+// Only publish a per-link reference and a fixed client label. Neither is
+// proof of identity. Never copy request headers or private link names.
+func (s *shareWrite) entry(body []byte, at time.Time) []byte {
+	source := "link #" + contentSHA256([]byte(s.id))[:8]
+	for _, client := range []string{"curl", "Wget", "HTTPie", "python-requests", "Go-http-client"} {
+		if strings.HasPrefix(s.meta.UserAgent, client+"/") {
+			source += " · " + client
+			break
+		}
+	}
+	// A blank line keeps Markdown from interpreting the rule as a heading.
+	header := "\n\n---\n\n" + at.UTC().Format("2006-01-02 15:04:05 UTC") + " · " + source + "\n\n"
+	return append([]byte(header), body...)
 }
 
 func (d *Store) AppendShared(ctx context.Context, token, requestID string, data []byte, maxContent int64, meta RequestMeta) (AppendResult, error) {

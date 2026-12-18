@@ -3,10 +3,22 @@ package store
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 )
+
+func checkSharedEntry(t *testing.T, body []byte, prefix, addition string) {
+	t.Helper()
+	entry := regexp.MustCompile(`^\n\n---\n\n[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC · link #[a-f0-9]{8}( · curl)?\n\n`)
+	rest, ok := strings.CutPrefix(string(body), prefix)
+	header := entry.FindString(rest)
+	if !ok || header == "" || rest[len(header):] != addition {
+		t.Fatalf("unexpected entry %.160q", body)
+	}
+}
 
 func TestSharedAppend(t *testing.T) {
 	d, u, r := testDatabase(t)
@@ -60,9 +72,11 @@ func TestSharedAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body, err := d.ReadContent(ctx, current); err != nil || string(body) != "answer=42\ntail" {
-		t.Fatal(string(body), err)
+	body, err := d.ReadContent(ctx, current)
+	if err != nil {
+		t.Fatal(err)
 	}
+	checkSharedEntry(t, body, "answer=42\n", "tail")
 }
 
 func TestShareBinaryReadOnly(t *testing.T) {
@@ -96,9 +110,11 @@ func TestSharedWriteReplacementAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data, err := d.ReadVersion(ctx, v); err != nil || string(data) != "answer=42\ntail" {
-		t.Fatal(err, string(data))
+	data, err := d.ReadVersion(ctx, v)
+	if err != nil {
+		t.Fatal(err)
 	}
+	checkSharedEntry(t, data, "answer=42\n", "tail")
 	if err := d.UpdateResource(ctx, u.ID, r.ID, r.Name, "photo.png", []byte("\x89PNG\r\n\x1a\n..."), ""); err != nil {
 		t.Fatal(err)
 	}
@@ -150,9 +166,9 @@ func TestSharedConditionalEditAgainstAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "replacementtail"
+	want := "replacement"
 	if err := <-done; errors.Is(err, ErrVersionConflict) {
-		want = "answer=42\ntail"
+		want = "answer=42\n"
 	} else if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +176,45 @@ func TestSharedConditionalEditAgainstAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body, err := d.ReadContent(ctx, saved); err != nil || string(body) != want {
-		t.Fatal(err, string(body))
+	body, err := d.ReadContent(ctx, saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSharedEntry(t, body, want, "tail")
+}
+
+func TestSharedEntryLimitsAndPrivacy(t *testing.T) {
+	d, u, r := testDatabase(t)
+	ctx := context.Background()
+	l, err := d.CreateShareWithPermission(ctx, u.ID, r.ID, "private-name", 0, 0, "append")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := RequestMeta{RemoteIP: "192.0.2.1", UserAgent: "curl/8 secret-device"}
+	key := uuid.NewString()
+	data := strings.Repeat("界", MaxAppendBytes/3) + "!"
+	if _, err := d.AppendShared(ctx, l.Token, key, []byte(data), r.ContentSize+MaxAppendBytes, meta); !errors.Is(err, ErrAppendLimit) {
+		t.Fatal(err)
+	}
+	a, err := d.AppendShared(ctx, l.Token, key, []byte(data), maxAppendDocument, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := d.AppendShared(ctx, l.Token, key, []byte(data), maxAppendDocument, RequestMeta{})
+	if err != nil || !replay.Replayed || replay.End != a.End {
+		t.Fatal(err, replay)
+	}
+	current, err := d.ResourceForOwner(ctx, u.ID, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := d.ReadContent(ctx, current)
+	if err != nil || int64(len(body)) != a.End || !strings.Contains(string(body), " · curl\n") {
+		t.Fatal(err, a)
+	}
+	checkSharedEntry(t, body, "answer=42\n", data)
+	var n, size int64
+	if err := d.db.QueryRow(ctx, "SELECT entries,bytes FROM append_usage WHERE scope=$1", u.ID).Scan(&n, &size); err != nil || n != 2 || size != a.End-r.ContentSize {
+		t.Fatal(err, n, size)
 	}
 }
