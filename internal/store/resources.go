@@ -653,6 +653,9 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		}
 		// Checked against the content, not just the number: posting back
 		// exactly what is current loses nobody's work, however stale the page.
+		if edit.Content != nil && locked.Version != current.Version && locked.AppendBytes > 0 {
+			return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
+		}
 		if edit.BaseVersion > 0 && edit.Content != nil && locked.Version != edit.BaseVersion && nextSHA != locked.SHA256 {
 			return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
 		}

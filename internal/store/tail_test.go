@@ -12,7 +12,7 @@ func TestTailSnapshot(t *testing.T) {
 	ctx := context.Background()
 	first := bytes.Repeat([]byte("a"), 65535)
 	for _, b := range [][]byte{first, []byte("世界")} {
-		if _, err := db.db.Exec(ctx, "INSERT INTO content_appends VALUES ($1,$2,$3,$4)", r.ContentKey, r.ContentSize, r.Version+1, b); err != nil {
+		if _, err := db.db.Exec(ctx, "INSERT INTO content_appends(content_key,start_byte,revision,body) VALUES ($1,$2,$3,$4)", r.ContentKey, r.ContentSize, r.Version+1, b); err != nil {
 			t.Fatal(err)
 		}
 		r.ContentSize += int64(len(b))

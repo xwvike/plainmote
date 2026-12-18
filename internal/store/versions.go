@@ -71,6 +71,7 @@ type currentContent struct {
 	SealedMeta   []byte
 	Sealed       bool
 	QuickShare   bool
+	TakenDown    bool
 }
 
 // lockContentTx locks the resource row and reads its content. Everything that
@@ -81,12 +82,12 @@ func lockContentTx(ctx context.Context, tx pgx.Tx, ownerID, id string) (currentC
 	err := tx.QueryRow(ctx, `
 SELECT content_key, append_bytes, content_size, content_type, content_encoding, content_sha256,
        version, COALESCE(version_at, updated_at), COALESCE(restored_from, 0), name, filename, COALESCE(folder_id::text, ''), sealed_meta,
-       sealed_key IS NOT NULL, expires_at IS NOT NULL
+       sealed_key IS NOT NULL, expires_at IS NOT NULL,taken_down_at IS NOT NULL
 FROM resources WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL
 FOR UPDATE
 `, id, ownerID).Scan(&current.Key, &current.AppendBytes, &current.Size, &current.Type, &current.Encoding, &current.SHA256,
 		&current.Version, &current.VersionAt, &current.RestoredFrom, &current.Name, &current.Filename, &current.FolderID, &current.SealedMeta,
-		&current.Sealed, &current.QuickShare)
+		&current.Sealed, &current.QuickShare, &current.TakenDown)
 	if err != nil {
 		return currentContent{}, translateNotFound(err)
 	}

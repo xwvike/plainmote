@@ -399,6 +399,13 @@ WHERE id IN (SELECT id FROM access_logs WHERE occurred_at < $1 ORDER BY occurred
 		}
 	}
 
+	if _, err = deleteInBatches(ctx, conn, `
+DELETE FROM append_receipts WHERE (resource_id,request_id) IN (
+ SELECT resource_id,request_id FROM append_receipts WHERE created_at < $1 ORDER BY created_at LIMIT $2)
+`, now.Add(-24*time.Hour)); err != nil {
+		return result, fmt.Errorf("prune append receipts: %w", err)
+	}
+
 	result.Sessions, err = deleteInBatches(ctx, conn, `
 DELETE FROM sessions
 WHERE id IN (SELECT id FROM sessions WHERE expires_at < $1 ORDER BY expires_at LIMIT $2)

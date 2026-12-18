@@ -550,6 +550,44 @@ CREATE TABLE IF NOT EXISTS content_appends (
   PRIMARY KEY(content_key, start_byte)
 );
 
+-- Charge the current and historical tails until their bytes are actually
+-- retired. The empty scope is the deployment, other scopes are account IDs.
+ALTER TABLE content_appends ADD COLUMN IF NOT EXISTS owner_id UUID;
+CREATE TABLE IF NOT EXISTS append_usage (
+  scope TEXT PRIMARY KEY,
+  entries BIGINT NOT NULL DEFAULT 0 CHECK (entries >= 0),
+  bytes BIGINT NOT NULL DEFAULT 0 CHECK (bytes >= 0)
+);
+CREATE OR REPLACE FUNCTION release_append_usage() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM removed WHERE owner_id IS NOT NULL) THEN
+    UPDATE append_usage SET entries=entries-d.n,bytes=bytes-d.b
+    FROM (SELECT count(*) n,sum(octet_length(body)) b FROM removed WHERE owner_id IS NOT NULL) d
+    WHERE scope='';
+    UPDATE append_usage SET entries=entries-d.n,bytes=bytes-d.b
+    FROM (SELECT owner_id,count(*) n,sum(octet_length(body)) b FROM removed GROUP BY owner_id) d
+    WHERE scope=d.owner_id::text;
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS release_append_usage ON content_appends;
+CREATE TRIGGER release_append_usage AFTER DELETE ON content_appends
+REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION release_append_usage();
+
+-- Receipts outlive replacement of the base. Never repeat a timed-out
+-- request merely because another writer has since replaced the document.
+CREATE TABLE IF NOT EXISTS append_receipts (
+  resource_id UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+  request_id UUID NOT NULL,
+  digest TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  end_byte BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (resource_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS append_receipts_created_idx ON append_receipts(created_at);
+
 CREATE OR REPLACE FUNCTION reset_append_bytes() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   NEW.append_bytes := 0;

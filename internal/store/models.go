@@ -36,8 +36,8 @@ type Resource struct {
 	LiveShares      int
 	// Version numbers the saves that changed the content, from 1. VersionAt is
 	// when the current content was saved; RestoredFrom is the version it was
-	// brought back from, or 0. ContentSHA256 is empty for rows written before
-	// it was kept.
+	// brought back from, or 0. ContentSHA256 can be empty for legacy rows or
+	// after an append, which never rereads the base to calculate a hash.
 	Version       int
 	VersionAt     time.Time
 	RestoredFrom  int
