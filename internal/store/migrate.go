@@ -73,7 +73,7 @@ func (d *Store) MigrateBodies(ctx context.Context, m Migration) (MigrationReport
 	}
 	if m.Apply {
 		for _, ref := range refs {
-			if err := d.moveBody(ctx, ref); err != nil {
+			if err := d.moveBody(ctx, ref, false); err != nil {
 				return report, fmt.Errorf("resource %s version %d: %w", ref.ID, ref.Version, err)
 			}
 			report.Moved++
@@ -110,7 +110,7 @@ func (d *Store) checkedBody(ctx context.Context, key string, ref bodyRef) ([]byt
 
 var errMigrationChanged = errors.New("body changed during migration, rescan before retrying")
 
-func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
+func (d *Store) moveBody(ctx context.Context, ref bodyRef, online bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	body, err := d.checkedBody(ctx, ref.Key, ref)
@@ -147,11 +147,16 @@ func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
 		// Follow the same lock order as saves and uncertain-commit cleanup.
 		var ok bool
-		if err := tx.QueryRow(ctx, "SELECT true FROM users WHERE id=$1 FOR UPDATE", ref.Owner).Scan(&ok); err != nil {
+		if online {
+			if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout='500ms'"); err != nil {
+				return err
+			}
+		}
+		if err := tx.QueryRow(ctx, "SELECT true FROM users WHERE id=$1 AND (NOT $2 OR suspended_at IS NULL) FOR UPDATE", ref.Owner, online).Scan(&ok); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `SELECT true FROM resources WHERE id=$1 AND owner_id=$2
- AND ($3 OR (deleted_at IS NULL AND expires_at IS NULL AND sealed_key IS NULL AND taken_down_at IS NULL)) FOR UPDATE`, ref.ID, ref.Owner, ref.ToObject).Scan(&ok); err != nil {
+ AND ($3 OR (deleted_at IS NULL AND expires_at IS NULL AND sealed_key IS NULL AND taken_down_at IS NULL)) FOR UPDATE`, ref.ID, ref.Owner, ref.ToObject && !online).Scan(&ok); err != nil {
 			return err
 		}
 		if !inlineKey(key) {

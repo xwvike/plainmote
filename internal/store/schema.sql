@@ -671,3 +671,13 @@ CREATE TABLE IF NOT EXISTS compacted_keys (
   new_key TEXT NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL
 );
+
+-- One bounded pass across all instances. A lost worker needs no manual unlock.
+CREATE TABLE IF NOT EXISTS append_sweep (
+  singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+  next_run TIMESTAMPTZ NOT NULL,
+  last_key TEXT NOT NULL
+);
+INSERT INTO append_sweep VALUES(true,'-infinity','') ON CONFLICT DO NOTHING;
+CREATE INDEX IF NOT EXISTS resources_tail_idx ON resources(content_key) WHERE append_bytes>0;
+CREATE INDEX IF NOT EXISTS versions_tail_idx ON resource_versions(content_key) WHERE append_bytes>0;

@@ -38,3 +38,15 @@ Four writers share one RustFS-backed Markdown file. The test disconnects the obj
 | 8 KiB | 256 | 450 | 8.41 / 10.70 | 0.43 | 0.19 | 2.68 | 2304 | 192 |
 
 A 64 KiB burst of short messages allocated 888 KiB across just two relations. Bound both rows and bytes. Reclaiming the tail leaves receipts until expiration. Compaction also generates WAL and usually frees space for database reuse, without shrinking the filesystem immediately. These are local bursts with sequential measurement phases. They cannot predict VPS throughput or WAL retention.
+
+### With receipt budget and online compaction
+
+The same command now also simulates six minutes of inactivity, merges to RustFS, reuses the cursor, prunes the previous object and checks the result. Three fresh local runs, medians. Allocation is the delta of process-wide Go TotalAlloc during the merge, not RSS or peak memory.
+
+| Tail | Writes/s | Write p95 ms | Append WAL MiB | Merge ms | Merge WAL KiB | Allocated MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| 1024 × 64 B | 465 | 9.56 | 2.22 | 11.15 | 59 | 0.51 |
+| 1024 × 1 KiB | 458 | 9.76 | 3.16 | 28.33 | 59 | 4.28 |
+| 256 × 8 KiB | 414 | 11.37 | 2.73 | 43.79 | 87 | 8.27 |
+
+The small-message case exercises the row threshold alone, the largest exercises the byte threshold alone. The initial body is only five bytes. A large existing base increases the cost of fetching, rewriting and verifying the whole object. The extra counter and indexes add write cost. Keep concurrency at one and avoid archiving active files on every burst.

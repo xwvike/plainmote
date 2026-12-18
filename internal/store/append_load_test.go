@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -115,6 +116,26 @@ func TestLocalAppendLoad(t *testing.T) {
 				t.Logf("%s n=%d p95=%v", mode, len(samples), samples[len(samples)*95/100-1])
 			}
 			db.blobs = objects
+			ageTail(t, db, r, "6 minutes")
+			var before, after runtime.MemStats
+			if err := db.db.QueryRow(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&lsn); err != nil {
+				t.Fatal(err)
+			}
+			runtime.ReadMemStats(&before)
+			start = time.Now()
+			sweep(t, db, int64(len(data)))
+			elapsed = time.Since(start)
+			runtime.ReadMemStats(&after)
+			if err := db.db.QueryRow(ctx, "SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1)::bigint", lsn).Scan(&wal); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("merge=%v WAL=%d allocated=%d", elapsed, wal, after.TotalAlloc-before.TotalAlloc)
+			if next, err := db.ReadIncrement(ctx, u.ID, r.ID, p.Cursor, 4096); err != nil || next.Text != "" || next.Cursor != p.Cursor {
+				t.Fatal("lost cursor", err)
+			}
+			if _, err := db.Prune(ctx, 0, time.Now().Add(3*time.Minute)); err != nil {
+				t.Fatal(err)
+			}
 			if head, got := readCurrent(t, db, u, r.ID); head.Version != n+1 || got != "base\n"+string(want) {
 				t.Fatal("full read differs")
 			}
