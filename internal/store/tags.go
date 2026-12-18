@@ -73,12 +73,17 @@ func (d *Store) SetResourceTags(ctx context.Context, ownerID, id string, tags []
 		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
 			return translateNotFound(err)
 		}
+		if err := checkProjectTx(ctx, tx, ownerID, id, OAuthScopeWrite); err != nil {
+			return err
+		}
+		params := []any{ownerID, id, keys}
+		clause := projectClause(ctx, &params)
 		rows, err := tx.Query(ctx, `
 SELECT DISTINCT ON (lower(t)) t
 FROM resources r, unnest(r.tags) t
-WHERE r.owner_id = $1 AND r.id <> $2 AND `+liveResource+` AND lower(t) = ANY($3)
+WHERE r.owner_id = $1 AND r.id <> $2 AND `+liveResource+` AND lower(t) = ANY($3)`+clause+`
 ORDER BY lower(t), t
-`, ownerID, id, keys)
+`, params...)
 		if err != nil {
 			return fmt.Errorf("read tags: %w: %w", ErrInternal, err)
 		}

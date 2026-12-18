@@ -96,7 +96,7 @@ func resourceName(name, filename string) string {
 }
 
 func (d *Store) CreateResource(ctx context.Context, ownerID, name, filename string, content []byte, contentEncoding string) (Resource, error) {
-	return d.CreateResourceWithFallbackUploadInFolder(ctx, ownerID, "", "", name, filename, content, contentEncoding)
+	return d.CreateResourceWithFallbackUploadInFolder(ctx, ownerID, project(ctx).FolderID, "", name, filename, content, contentEncoding)
 }
 
 func (d *Store) CreateResourceWithFallbackUpload(ctx context.Context, ownerID, fallbackUploadID, name, filename string, content []byte, contentEncoding string) (Resource, error) {
@@ -108,6 +108,9 @@ func (d *Store) CreateResourceWithFallbackUploadInFolder(ctx context.Context, ow
 }
 
 func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, fallbackUploadID, name, filename string, content []byte, contentEncoding string, autoDedupe bool) (Resource, error) {
+	if root := project(ctx).FolderID; root != "" && (root != folderID || fallbackUploadID != "") {
+		return Resource{}, ErrNotFound
+	}
 	if folderID != "" && !validUUIDs(folderID) {
 		return Resource{}, ErrNotFound
 	}
@@ -143,6 +146,9 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		if err != nil {
 			return err
 		}
+		if err := checkProjectTx(ctx, tx, ownerID, "", OAuthScopeWrite); err != nil {
+			return err
+		}
 		if err := checkDestinationFolder(ctx, tx, ownerID, folderID); err != nil {
 			return err
 		}
@@ -171,6 +177,9 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 					return refusal("当前文件夹已存在同名文件")
 				}
 			}
+		}
+		if project(ctx).FolderID != "" && (usage.Resources+1 > limit.Resources || usage.StorageBytes+resource.ContentSize+usage.HistoryBytes > limit.StorageBytes) {
+			return refusal("project storage limit reached")
 		}
 		if usage.Resources+1 > limit.Resources {
 			return resourceQuotaError(limit.Resources, usage.Resources)
@@ -512,6 +521,9 @@ func (d *Store) UpdateResource(ctx context.Context, ownerID, id, name, filename 
 // again, or a change of name alone, keep the version as it is.
 func (d *Store) SaveResource(ctx context.Context, ownerID, id string, edit ResourceEdit) (SaveResult, error) {
 	if edit.FallbackUploadID != "" {
+		if project(ctx).FolderID != "" {
+			return SaveResult{}, ErrNotFound
+		}
 		ticket, err := d.fallbackTicket(ctx, edit.FallbackUploadID, ownerID, "resource_save", id, edit.Content)
 		if err != nil {
 			return SaveResult{}, err
@@ -622,6 +634,9 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		if err != nil {
 			return err
 		}
+		if err := checkProjectTx(ctx, tx, ownerID, id, OAuthScopeWrite); err != nil {
+			return err
+		}
 		locked, err := lockContentTx(ctx, tx, ownerID, id)
 		if err != nil {
 			return err
@@ -674,6 +689,15 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 			next.Key, next.Size, next.SHA256 = nextKey, nextSize, nextSHA
 			next.VersionAt, next.RestoredFrom = now, 0
 			result.NewVersion = true
+		}
+		if project(ctx).FolderID != "" {
+			required := usage.StorageBytes + next.Size + usage.HistoryBytes
+			if replaceContent {
+				required += locked.Size
+			}
+			if required > limit.StorageBytes {
+				return refusal("project storage limit reached")
+			}
 		}
 		if usage.StorageBytes+next.Size > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, next.Size)

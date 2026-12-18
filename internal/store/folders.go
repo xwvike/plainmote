@@ -361,7 +361,7 @@ WHERE id = $1 AND owner_id = $2
 			}
 			return fmt.Errorf("move folder: %w: %w", ErrInternal, err)
 		}
-		return nil
+		return revokeDepartedLinks(ctx, tx, ownerID)
 	})
 }
 
@@ -498,7 +498,7 @@ WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource, resourceID, ownerID, tar
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		return nil
+		return revokeDepartedLinks(ctx, tx, ownerID)
 	})
 }
 

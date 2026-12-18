@@ -151,3 +151,119 @@ func TestProjectReadsAndMoves(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestProjectWrites(t *testing.T) {
+	d, u, out := testDatabase(t)
+	ctx := context.Background()
+	root, err := d.CreateFolder(ctx, u.ID, "", "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, access := projectGrant(t, d, u, root.ID, "write share")
+	scoped := access.ProjectContext(ctx)
+	in, err := d.CreateResource(scoped, u.ID, "inside", "log.txt", []byte("data"), "")
+	if err != nil || in.FolderID != root.ID {
+		t.Fatal("destination", err)
+	}
+	if _, err := d.SetResourceTags(ctx, u.ID, out.ID, []string{"SecretCase"}); err != nil {
+		t.Fatal(err)
+	}
+	if tags, err := d.SetResourceTags(scoped, u.ID, in.ID, []string{"secretcase"}); err != nil || tags[0] != "secretcase" {
+		t.Fatal("leaked tag", tags, err)
+	}
+	ownerLink, err := d.CreateShare(ctx, u.ID, in.ID, "owner", time.Hour, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := d.CreateAppShare(scoped, u.ID, in.ID, "agent", time.Hour, 0, "Project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if links, err := d.ListShares(scoped, u.ID, in.ID, time.Now()); err != nil || len(links) != 2 {
+		t.Fatal(err)
+	}
+	child, err := d.CreateFolder(ctx, u.ID, root.ID, "sub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.MoveResource(ctx, u.ID, in.ID, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(l Link, want bool) {
+		got, err := d.ConsumeToken(ctx, l.Token, RequestMeta{Method: "GET"}, time.Now())
+		if err != nil || got.Allowed != want {
+			t.Fatal("delivery", want, err)
+		}
+	}
+	check(link, true)
+	if err := d.MoveFolder(ctx, u.ID, child.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	check(link, false)
+	check(ownerLink, true)
+	denied := func(err error) {
+		t.Helper()
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatal("expected denial", err)
+		}
+	}
+	_, err = d.CreateAppShare(scoped, u.ID, in.ID, "agent", time.Hour, 0, "Project")
+	denied(err)
+	denied(d.RevokeLink(scoped, u.ID, in.ID, ownerLink.ID))
+	denied(d.RevokeShares(scoped, u.ID, in.ID))
+	_, err = d.TrashPlainResource(scoped, u.ID, in.ID, time.Now())
+	denied(err)
+	_, err = d.SetResourceTags(scoped, u.ID, in.ID, nil)
+	denied(err)
+	_, err = d.saveResource(scoped, u.ID, in.ID, in, ResourceEdit{Name: in.Name, Filename: in.Filename, Content: []byte("stale"), BaseVersion: 1}, false)
+	denied(err)
+	check(ownerLink, true)
+	if err := d.MoveResource(ctx, u.ID, in.ID, root.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(link, false)
+	if err := d.RevokeLink(scoped, u.ID, in.ID, ownerLink.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(ownerLink, false)
+	if _, err := d.TrashPlainResource(scoped, u.ID, in.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProjectMoveDuringSave(t *testing.T) {
+	d, u, r := testDatabase(t)
+	ctx := context.Background()
+	folder, err := d.CreateFolder(ctx, u.ID, "", "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.MoveResource(ctx, u.ID, r.ID, folder.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, access := projectGrant(t, d, u, folder.ID, "write")
+	scoped := access.ProjectContext(ctx)
+	// Stop the save after its upload and before acquisition of the account lock.
+	ready, release := make(chan struct{}), make(chan struct{})
+	d.blobs = expireUpload{Store: d.blobs, expire: func() { close(ready); <-release }}
+	result := make(chan error, 1)
+	go func() {
+		_, err := d.SaveResource(scoped, u.ID, r.ID, ResourceEdit{Name: r.Name, Filename: r.Filename, Content: []byte("stale"), BaseVersion: 1})
+		result <- err
+	}()
+	select {
+	case <-ready:
+	case err := <-result:
+		t.Fatal(err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("save stalled")
+	}
+	err = d.MoveResource(ctx, u.ID, r.ID, "")
+	close(release)
+	if got := <-result; err != nil || !errors.Is(got, ErrNotFound) {
+		t.Fatal(err, got)
+	}
+	if _, got := readCurrent(t, d, u, r.ID); got != "answer=42\n" {
+		t.Fatal("write escaped folder")
+	}
+}

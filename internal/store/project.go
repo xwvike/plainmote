@@ -56,3 +56,26 @@ func checkProjectTx(ctx context.Context, tx pgx.Tx, owner, id, scope string) err
 	clause := projectClause(ctx, &args)
 	return translateNotFound(tx.QueryRow(ctx, "SELECT true FROM resources r WHERE r.owner_id=$1 AND r.id=$2 AND "+liveResource+clause+" FOR UPDATE", args...).Scan(&ok))
 }
+
+// A project-issued public URL must not keep delivering a file moved into a
+// private folder. Revoke permanently, even if the file later moves back.
+func revokeDepartedLinks(ctx context.Context, tx pgx.Tx, owner string) error {
+	_, err := tx.Exec(ctx, `UPDATE links l SET revoked_at=now() FROM resources r
+ WHERE l.project_id IS NOT NULL AND l.revoked_at IS NULL AND r.id=l.resource_id AND r.owner_id=$1
+ AND NOT EXISTS (SELECT FROM project_folders($1,l.project_id) f(id) WHERE f.id=r.folder_id)`, owner)
+	return err
+}
+
+func (d *Store) revokeProjectLinks(ctx context.Context, owner, id, link string) error {
+	return d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := checkProjectTx(ctx, tx, owner, id, OAuthScopeShare); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE links SET revoked_at=now() WHERE resource_id=$1 AND revoked_at IS NULL
+ AND ($2='' OR id=NULLIF($2,'')::uuid)`, id, link)
+		if err == nil && link != "" && tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return err
+	})
+}

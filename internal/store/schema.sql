@@ -714,3 +714,7 @@ RETURNS SETOF UUID LANGUAGE sql STABLE AS $$
   )
   SELECT id FROM tree
 $$;
+
+-- Only links issued through a project grant follow the project boundary.
+ALTER TABLE links ADD COLUMN IF NOT EXISTS project_id UUID;
+CREATE INDEX IF NOT EXISTS links_project_idx ON links(project_id) WHERE project_id IS NOT NULL AND revoked_at IS NULL;
