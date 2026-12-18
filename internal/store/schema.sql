@@ -589,6 +589,28 @@ CREATE TABLE IF NOT EXISTS append_receipts (
 );
 CREATE INDEX IF NOT EXISTS append_receipts_created_idx ON append_receipts(created_at);
 
+-- Compaction can free tail slots many times during one receipt lifetime.
+-- Count receipts separately, including pre-upgrade rows and cascade deletes.
+CREATE TABLE IF NOT EXISTS append_receipt_usage (
+  singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+  entries BIGINT NOT NULL CHECK (entries >= 0)
+);
+INSERT INTO append_receipt_usage
+SELECT true,count(*) FROM append_receipts
+HAVING NOT EXISTS (SELECT FROM append_receipt_usage)
+ON CONFLICT DO NOTHING;
+CREATE OR REPLACE FUNCTION release_receipts() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT FROM removed) THEN
+    UPDATE append_receipt_usage SET entries=entries-(SELECT count(*) FROM removed);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+DROP TRIGGER IF EXISTS release_receipts ON append_receipts;
+CREATE TRIGGER release_receipts AFTER DELETE ON append_receipts
+REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION release_receipts();
+
 CREATE OR REPLACE FUNCTION reset_append_bytes() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_TABLE_NAME = 'resources' THEN

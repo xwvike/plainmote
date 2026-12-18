@@ -141,6 +141,14 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 				return ErrAppendLimit
 			}
 		}
+		// Preserve the retry window even when compaction has released tail space.
+		tag, err := tx.Exec(ctx, "UPDATE append_receipt_usage SET entries=entries+1 WHERE entries<200000")
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrAppendLimit
+		}
 		return nil
 	})
 	if err != nil {

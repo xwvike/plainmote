@@ -293,3 +293,50 @@ func TestAppendLiveReadersAndReopen(t *testing.T) {
 		t.Fatalf("inconsistent stream at v%d: %q vs %q", head.Version, got.String(), want.String())
 	}
 }
+
+func TestAppendReceiptBudget(t *testing.T) {
+	db, u, r := testDatabase(t)
+	ctx := context.Background()
+	add := func(key string) (AppendResult, error) {
+		return db.AppendResource(ctx, u.ID, r.ID, key, []byte("a"), 1024)
+	}
+	id, next := uuid.NewString(), uuid.NewString()
+	if _, err := add(id); err != nil {
+		t.Fatal(err)
+	}
+	migrateBatch(t, db, "object", true, 1, 1)
+	set := func(n int) {
+		if _, err := db.db.Exec(ctx, "UPDATE append_receipt_usage SET entries=$1", n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(200000)
+	if a, err := add(id); err != nil || !a.Replayed {
+		t.Fatal(a, err)
+	}
+	if _, err := add(next); !errors.Is(err, ErrAppendLimit) {
+		t.Fatal(err)
+	}
+	if h, _ := readCurrent(t, db, u, r.ID); h.Version != 2 || h.AppendBytes != 0 {
+		t.Fatal("partial publication")
+	}
+	set(1)
+	if _, err := db.Prune(ctx, 0, time.Now().Add(25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		var n int
+		if err := db.db.QueryRow(ctx, "SELECT entries FROM append_receipt_usage").Scan(&n); err != nil || n != want {
+			t.Fatal(n, err)
+		}
+	}
+	check(0)
+	if a, err := add(next); err != nil || a.Replayed {
+		t.Fatal(a, err)
+	}
+	check(1)
+	if err := db.DeleteAccount(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+}
