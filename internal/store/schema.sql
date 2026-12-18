@@ -540,6 +540,7 @@ CREATE TABLE IF NOT EXISTS inline_bodies (
 
 -- A content key owns one immutable base and an ordered tail. A full save
 -- transfers both to history, while a new key starts with an empty tail.
+ALTER TABLE resources ADD COLUMN IF NOT EXISTS read_generation UUID NOT NULL DEFAULT gen_random_uuid();
 ALTER TABLE resources ADD COLUMN IF NOT EXISTS append_bytes BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE resource_versions ADD COLUMN IF NOT EXISTS append_bytes BIGINT NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS content_appends (
@@ -590,6 +591,11 @@ CREATE INDEX IF NOT EXISTS append_receipts_created_idx ON append_receipts(create
 
 CREATE OR REPLACE FUNCTION reset_append_bytes() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_TABLE_NAME = 'resources' THEN
+    IF NEW.version <> OLD.version OR NEW.sealed_key IS DISTINCT FROM OLD.sealed_key THEN
+      NEW.read_generation := gen_random_uuid();
+    END IF;
+  END IF;
   NEW.append_bytes := 0;
   RETURN NEW;
 END;
