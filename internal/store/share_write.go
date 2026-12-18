@@ -108,3 +108,13 @@ func (d *Store) EditShared(ctx context.Context, token string, base int, data []b
 	}
 	return d.saveResource(ctx, r.OwnerID, r.ID, r, ResourceEdit{Name: r.Name, Filename: r.Filename, Content: data, ContentEncoding: defaultTextEncoding, BaseVersion: base, share: s}, true)
 }
+
+// A link handed out while the resource is binary must not silently regain
+// write access when the owner later restores a text version.
+func downgradeNonTextLinks(ctx context.Context, tx pgx.Tx, id, filename, typ, encoding string) error {
+	if writableText(filename, typ, encoding) {
+		return nil
+	}
+	_, err := tx.Exec(ctx, "UPDATE links SET permission='read' WHERE resource_id=$1 AND permission<>'read'", id)
+	return err
+}

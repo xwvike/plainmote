@@ -77,3 +77,53 @@ func TestShareBinaryReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedWriteReplacementAndRestore(t *testing.T) {
+	d, u, r := testDatabase(t)
+	ctx := context.Background()
+	l, err := d.CreateShareWithPermission(ctx, u.ID, r.ID, "", 0, 0, "edit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.AppendShared(ctx, l.Token, uuid.NewString(), []byte("tail"), 1024, RequestMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.EditShared(ctx, l.Token, 2, []byte("updated"), 1024, RequestMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := d.VersionForOwner(ctx, u.ID, r.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := d.ReadVersion(ctx, v); err != nil || string(data) != "answer=42\ntail" {
+		t.Fatal(err, string(data))
+	}
+	if err := d.UpdateResource(ctx, u.ID, r.ID, r.Name, "photo.png", []byte("\x89PNG\r\n\x1a\n..."), ""); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		if _, err := d.AppendShared(ctx, l.Token, uuid.NewString(), []byte("x"), 1024, RequestMeta{}); !errors.Is(err, ErrNotFound) {
+			t.Fatal(err)
+		}
+	}
+	check()
+	if _, err := d.RestoreVersion(ctx, u.ID, r.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	current, err := d.ResourceForOwner(ctx, u.ID, r.ID)
+	if err != nil || !current.ShareWritable() {
+		t.Fatal(err, current.Filename)
+	}
+	if err := d.UpdateSharePermission(ctx, u.ID, r.ID, l.ID, "", 0, 0, "append"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RestoreVersion(ctx, u.ID, r.ID, 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RestoreVersion(ctx, u.ID, r.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}

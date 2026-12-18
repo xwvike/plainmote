@@ -865,6 +865,9 @@ WHERE id = $12 AND owner_id = $13
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
+		if err := downgradeNonTextLinks(ctx, tx, resourceID, filename, next.Type, next.Encoding); err != nil {
+			return err
+		}
 		result.Version = next.Version
 		trimmed, err := trimHistoryTx(ctx, tx, ownerID, resourceID, limit.StorageBytes)
 		if err != nil {

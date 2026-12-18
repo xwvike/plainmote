@@ -314,6 +314,8 @@ docker compose run --rm --no-deps plainmote migrate-storage --to inline --limit 
 
 ### 追加数据与回迁
 
+启动时自动增加 `links.permission`，默认值为 `read`。先备份 PostgreSQL 及对应的对象数据，所有读取实例升级完成后再授权写入。个人令牌追加接口开关不控制可写链接。降级前停止流量，记录授权并把可写链接改为只读，再按下文执行正文回迁。旧版本可能向只读令牌展示链接地址，重新开放写入时请使用新链接。
+
 追加正文始终存入 PostgreSQL，与小文本开关独立。每个文件上限为配置的内容上限与 10 MiB 中较小者。未合并的追加记录（含历史和回收站）每个账号最多 5 万条、32 MiB，全库最多 20 万条、128 MiB。达到限制返回 413。还需为索引、回执、WAL 和备份留出磁盘空间。
 
 全库另设 20 万条幂等回执上限，合并后回执继续保留，满额时拒绝新增（413），仍可重试已有请求。定时清理器每小时清除超过 24 小时的回执。可用 `SELECT entries FROM append_receipt_usage` 和 `SELECT entries,bytes FROM append_usage WHERE scope=''` 检查余量。
