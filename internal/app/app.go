@@ -88,6 +88,7 @@ func Run() error {
 		RegistrationMode:   cfg.RegistrationMode,
 		AnonymousEnabled:   cfg.AnonymousEnabled,
 		AppendAPI:          cfg.AppendAPI,
+		MCPCollaboration:   cfg.MCPCollaboration,
 		DevLogin:           cfg.DevLogin,
 		LogRetention:       cfg.LogRetention,
 		Operator:           cfg.Operator,

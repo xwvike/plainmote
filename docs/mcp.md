@@ -45,7 +45,7 @@ Apps are authorized with OAuth 2.1: the authorization code flow with PKCE (`S256
 | `write` | Creating resources, saving new versions, managing tags and moving unencrypted resources to the trash |
 | `share` | Creating and revoking share links |
 
-An authorization always carries all three, whatever the app asked for. The consent page lists them and offers no choice: the owner allows the app or denies it. No tool permanently deletes anything or accesses the trash: `delete_resource` only moves unencrypted resources to the trash for 30 days (revoking active links), where only the owner can restore or permanently delete them on the web. `delete_resource` carries `destructiveHint`, and `share_resource` carries `destructiveHint` and `openWorldHint`, for the client to confirm with its user before running them.
+New grants follow the requested scopes. Omitting scope defaults to read. Write and share include read. Append can be requested alone when MCP collaboration is enabled. Existing grants keep their scopes until revoked. No tool permanently deletes anything or accesses the trash: `delete_resource` only moves unencrypted resources to the trash for 30 days (revoking active links), where only the owner can restore or permanently delete them on the web. `delete_resource` carries `destructiveHint`, and `share_resource` carries `destructiveHint` and `openWorldHint`, for the client to confirm with its user before running them.
 
 ### Lifetimes and revocation
 

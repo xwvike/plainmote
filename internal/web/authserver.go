@@ -58,6 +58,13 @@ func openCORS(w http.ResponseWriter, r *http.Request, methods string) bool {
 	return false
 }
 
+func (a *App) oauthScopes() []string {
+	if a.cfg.MCPCollaboration {
+		return store.OAuthScopes
+	}
+	return []string{store.OAuthScopeRead, store.OAuthScopeWrite, store.OAuthScopeShare}
+}
+
 func (a *App) handleResourceMetadata(w http.ResponseWriter, r *http.Request) {
 	if openCORS(w, r, http.MethodGet) {
 		return
@@ -70,7 +77,7 @@ func (a *App) handleResourceMetadata(w http.ResponseWriter, r *http.Request) {
 	a.writeAPI(w, http.StatusOK, map[string]any{
 		"resource":                 a.mcpResource(r),
 		"authorization_servers":    []string{a.baseURL(r)},
-		"scopes_supported":         store.OAuthScopes,
+		"scopes_supported":         a.oauthScopes(),
 		"bearer_methods_supported": []string{"header"},
 		"resource_name":            "PlainMote",
 	})
@@ -92,7 +99,7 @@ func (a *App) handleAuthServerMetadata(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint":                                 base + oauthTokenPath,
 		"registration_endpoint":                          base + oauthRegisterPath,
 		"revocation_endpoint":                            base + oauthRevokePath,
-		"scopes_supported":                               store.OAuthScopes,
+		"scopes_supported":                               a.oauthScopes(),
 		"response_types_supported":                       []string{"code"},
 		"response_modes_supported":                       []string{"query"},
 		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
@@ -280,6 +287,8 @@ type authorizeRequest struct {
 	Resource    string
 }
 
+func (q authorizeRequest) Has(scope string) bool { return store.ScopeHas(q.Scope, scope) }
+
 // readAuthorize checks a request and names what is wrong with it, as a key of
 // the message to show. A problem is always shown here and never sent back to
 // the client: anyone can register a client, or publish a metadata document,
@@ -308,6 +317,9 @@ func (a *App) readAuthorize(r *http.Request) (authorizeRequest, string) {
 	}
 	request.Challenge = form.Get("code_challenge")
 	scope, scopeOK := store.NormalizeOAuthScope(form.Get("scope"))
+	if len(form["scope"]) > 1 || (!a.cfg.MCPCollaboration && store.ScopeHas(scope, store.OAuthScopeAppend)) {
+		return authorizeRequest{}, "oauth_bad_request"
+	}
 	request.Scope = scope
 	// Without a resource the MCP endpoint is meant: it is the only one.
 	request.Resource = form.Get("resource")
@@ -393,12 +405,8 @@ func (a *App) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		a.replyTo(w, r, request, url.Values{"error": {"access_denied"}}, http.StatusSeeOther)
 		return
 	}
-	// An app is allowed all it can do or nothing, whatever it asked for: the
-	// page offers no choice, and one that sent no scope works all the same.
-	// Nothing an app can do deletes anything; making a share link, the one
-	// step that reaches outside, is marked as such for the client to confirm.
 	code, err := a.db.CreateOAuthCode(r.Context(), store.OAuthAuthorization{
-		UserID: user.ID, Client: request.Client, Scope: strings.Join(store.OAuthScopes, " "),
+		UserID: user.ID, Client: request.Client, Scope: request.Scope,
 		Resource: request.Resource, RedirectURI: request.RedirectURI, CodeChallenge: request.Challenge,
 	}, time.Now().UTC())
 	if errors.Is(err, store.ErrNotFound) {

@@ -22,17 +22,18 @@ import (
 // endpoint as its audience and is refused by the command line's interface,
 // and a command line token is refused here.
 
-// What an MCP client may do. read is always part of a grant; write saves and
+// What an MCP client may do. append can stand alone; write saves and
 // creates; share makes and ends share links, which put content in front of
 // people outside the account, so it is asked for on its own.
 const (
-	OAuthScopeRead  = "read"
-	OAuthScopeWrite = "write"
-	OAuthScopeShare = "share"
+	OAuthScopeAppend = "append"
+	OAuthScopeRead   = "read"
+	OAuthScopeWrite  = "write"
+	OAuthScopeShare  = "share"
 )
 
 // OAuthScopes is every scope, in the order a grant's scope is written.
-var OAuthScopes = []string{OAuthScopeRead, OAuthScopeWrite, OAuthScopeShare}
+var OAuthScopes = []string{OAuthScopeRead, OAuthScopeWrite, OAuthScopeShare, OAuthScopeAppend}
 
 const (
 	OAuthCodeLifetime    = time.Minute
@@ -133,15 +134,18 @@ func ValidRedirectURI(raw string) bool {
 	return parsed.Host != "" || parsed.Path != ""
 }
 
-// NormalizeOAuthScope reads a space-separated scope. read is always in it;
+// NormalizeOAuthScope reads a space-separated scope. write and share imply read; append alone does not.
 // an unknown scope makes the whole request one that cannot be granted.
 func NormalizeOAuthScope(raw string) (string, bool) {
-	asked := map[string]bool{OAuthScopeRead: true}
+	asked := map[string]bool{}
 	for _, scope := range strings.Fields(raw) {
 		if !slices.Contains(OAuthScopes, scope) {
 			return "", false
 		}
 		asked[scope] = true
+	}
+	if len(asked) == 0 || asked[OAuthScopeWrite] || asked[OAuthScopeShare] {
+		asked[OAuthScopeRead] = true
 	}
 	var scopes []string
 	for _, scope := range OAuthScopes {

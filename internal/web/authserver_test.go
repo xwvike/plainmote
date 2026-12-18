@@ -140,8 +140,7 @@ func TestMCPAuthorization(t *testing.T) {
 	verifier, challenge := testPKCE()
 	// A desktop app on another port than it registered: loopback ports vary.
 	used := "http://127.0.0.1:50123/callback"
-	// Asking for less than everything changes nothing: an app is allowed all
-	// it can do or nothing.
+	// A read request must stay read-only.
 	query := authorizeQueryFor(clientID, used, challenge, "read")
 
 	// Signed out: to the sign-in page, which comes back here.
@@ -156,8 +155,8 @@ func TestMCPAuthorization(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(body, "Test App") || !strings.Contains(body, `name="client_id" value="`+clientID+`"`) {
 		t.Fatalf("consent page: %d", page.Code)
 	}
-	if strings.Contains(body, `type="checkbox"`) || !strings.Contains(body, "Create and revoke share links") {
-		t.Fatal("the consent page should list everything the app may do, with nothing to tick")
+	if strings.Contains(body, `type="checkbox"`) || strings.Contains(body, "Create and revoke share links") || strings.Contains(body, "Save new content") {
+		t.Fatal("consent lists extra permissions")
 	}
 	if !strings.Contains(body, "127.0.0.1:50123") || !strings.Contains(body, "oauth-warn") {
 		t.Fatal("the consent page does not say the answer goes to this machine")
@@ -200,13 +199,13 @@ func TestMCPAuthorization(t *testing.T) {
 	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("exchange: %d %v", response.Code, tokens)
 	}
-	// Only read was asked for, and everything is granted.
-	if tokens["scope"] != "read write share" || tokens["token_type"] != "Bearer" {
+
+	if tokens["scope"] != "read" || tokens["token_type"] != "Bearer" {
 		t.Fatalf("tokens %v", tokens)
 	}
 	access, refresh := tokens["access_token"].(string), tokens["refresh_token"].(string)
 	user, granted, err := db.OAuthAccessUser(context.Background(), access, "", time.Now().UTC())
-	if err != nil || user.ID != alice.ID || granted.Resource != testMCPResource || !granted.Has(store.OAuthScopeShare) {
+	if err != nil || user.ID != alice.ID || granted.Resource != testMCPResource || granted.Has(store.OAuthScopeShare) {
 		t.Fatalf("the access token reads as %+v %+v %v", user, granted, err)
 	}
 	// Not a token for the HTTP API.
@@ -233,7 +232,7 @@ func TestMCPAuthorization(t *testing.T) {
 	back, _ = url.Parse(allowed.Header().Get("Location"))
 	exchange.Set("code", back.Query().Get("code"))
 	response, tokens = tokenCall(app, exchange)
-	if response.Code != http.StatusOK || tokens["scope"] != "read write share" {
+	if response.Code != http.StatusOK || tokens["scope"] != "read" {
 		t.Fatalf("second exchange: %d %v", response.Code, tokens)
 	}
 	response, refreshed := tokenCall(app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {clientID}})
@@ -423,5 +422,34 @@ func TestConsentIsBoundToTheSessionThatSawIt(t *testing.T) {
 		if grants, _ := db.ListOAuthGrants(context.Background(), user.ID, time.Now().UTC()); len(grants) != 0 {
 			t.Fatalf("%s got a grant", user.Login)
 		}
+	}
+}
+
+func TestAppendOnlyConsent(t *testing.T) {
+	db, u, _ := testDatabase(t)
+	c := signedIn(t, db, u)
+	redirect := "https://app.test/cb"
+	id := registerClient(t, c.app, redirect)
+	verifier, ch := testPKCE()
+	q := authorizeQueryFor(id, redirect, ch, "append")
+	target := oauthAuthorizePath + "?" + q.Encode()
+	if page := c.do("GET", target, nil); strings.Contains(page.Body.String(), `name="decision"`) {
+		t.Fatal("disabled consent")
+	}
+	c.app.cfg.MCPCollaboration = true
+	page := c.do("GET", target, nil).Body.String()
+	if !strings.Contains(page, "Append text") || strings.Contains(page, "List and read") || strings.Contains(page, "Save new content") || strings.Contains(page, "Create and revoke") {
+		t.Fatal("wrong grant description")
+	}
+	q.Set("decision", "allow")
+	q.Set("csrf", c.csrf)
+	back, _ := url.Parse(c.do("POST", oauthAuthorizePath, q).Header().Get("Location"))
+	_, tokens := tokenCall(c.app, url.Values{"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")}, "client_id": {id}, "redirect_uri": {redirect}, "code_verifier": {verifier}, "resource": {testMCPResource}})
+	if tokens["scope"] != "append" {
+		t.Fatal("scope widened")
+	}
+	_, result := tokenCall(c.app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {id}, "scope": {"read"}})
+	if result["error"] != "invalid_scope" {
+		t.Fatal("refresh escalated")
 	}
 }

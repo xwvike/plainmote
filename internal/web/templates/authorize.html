@@ -37,10 +37,15 @@
         {{if .Request.State}}<input type="hidden" name="state" value="{{.Request.State}}">{{end}}
         <div class="scope">
           <b>{{tr $.Locale "device_can"}}</b>
-          <ul><li>{{tr $.Locale "oauth_can_read"}}</li><li>{{tr $.Locale "oauth_can_write"}}</li><li>{{tr $.Locale "oauth_can_share"}}</li></ul>
+          <ul>
+          {{if .Request.Has "read"}}<li>{{tr $.Locale "oauth_can_read"}}</li>{{end}}
+          {{if .Request.Has "append"}}<li>{{tr $.Locale "oauth_can_append"}}</li>{{end}}
+          {{if .Request.Has "write"}}<li>{{tr $.Locale "oauth_can_write"}}</li>{{end}}
+          {{if .Request.Has "share"}}<li>{{tr $.Locale "oauth_can_share"}}</li>{{end}}
+          </ul>
           <b>{{tr $.Locale "device_cannot"}}</b>
           <ul><li>{{tr $.Locale "oauth_cannot"}}</li></ul>
-          <p class="hint">{{tr $.Locale "oauth_data_note"}}</p>
+          {{if .Request.Has "read"}}<p class="hint">{{tr $.Locale "oauth_data_note"}}</p>{{end}}
         </div>
         <div class="device-acts">
           <button type="submit" name="decision" value="deny">{{tr $.Locale "device_deny"}}</button>

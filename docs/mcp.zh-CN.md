@@ -45,7 +45,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 | `write` | 新建资源、保存新版本、管理标签以及将未加密资源移至回收站 |
 | `share` | 创建和撤销分享链接 |
 
-每次授权始终包含全部三项权限，与应用请求的范围无关。授权页面列出这些权限，不提供选择：所有者只需允许或拒绝。应用无法永久删除数据，也无法触碰回收站：经由 `delete_resource` 删除的资源会进入回收站并保留 30 天，仅所有者可在网页端恢复或永久删除。`delete_resource` 带有 `destructiveHint` 标注，创建分享链接的 `share_resource` 带有 `destructiveHint` 和 `openWorldHint` 标注，供客户端在执行前向用户确认。
+新授权按申请范围发放，未指定时默认只读。写入和分享均包含读取。开启 MCP 协作后可单独申请追加权限。已有授权保持原范围，可在设置中撤销。应用无法永久删除数据，也无法触碰回收站：经由 `delete_resource` 删除的资源会进入回收站并保留 30 天，仅所有者可在网页端恢复或永久删除。`delete_resource` 带有 `destructiveHint` 标注，创建分享链接的 `share_resource` 带有 `destructiveHint` 和 `openWorldHint` 标注，供客户端在执行前向用户确认。
 
 ### 有效期与撤销
 
