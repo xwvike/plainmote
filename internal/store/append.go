@@ -79,6 +79,9 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 				return err
 			}
 			digest += ":share:" + share.id
+			if share.author != "" {
+				digest += ":author:" + share.author
+			}
 		}
 		var previous string
 		err = tx.QueryRow(ctx, "SELECT digest,revision,end_byte FROM append_receipts WHERE resource_id=$1 AND request_id=$2", id, request).Scan(&previous, &result.Version, &result.End)

@@ -126,3 +126,43 @@ func TestSharePermissionScale(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedAppendAuthor(t *testing.T) {
+	db, u, r := testDatabase(t)
+	a := newTestApp(db)
+	l, err := db.CreateShareWithPermission(context.Background(), u.ID, r.ID, "", 0, 0, "append")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := shareAddress(l.Token, r.Filename)
+	key := uuid.NewString()
+	post := func(want int, authors ...string) {
+		t.Helper()
+		req := httptest.NewRequest("POST", target, strings.NewReader("hello"))
+		req.Header.Set("Idempotency-Key", key)
+		for _, name := range authors {
+			req.Header.Add("X-PlainMote-Author", name)
+		}
+		w := httptest.NewRecorder()
+		a.handler.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%q got %d want %d", authors, w.Code, want)
+		}
+	}
+	for _, bad := range []string{"", "a\nb", "evil\u202e", "x`[link](url)", strings.Repeat("a", 49)} {
+		post(400, bad)
+	}
+	post(400, "first", "second")
+	post(200, "Agent-A")
+	post(200, "Agent-A")
+	post(409, "Agent-B")
+	post(409)
+	key = uuid.NewString()
+	post(200, "审阅助手 2")
+	w := httptest.NewRecorder()
+	a.handler.ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+	body := w.Body.String()
+	if strings.Count(body, "\n\nhello") != 2 || !strings.Contains(body, "\n> `@Agent-A` · ") || !strings.Contains(body, "\n> `@审阅助手 2` · ") {
+		t.Fatal(body)
+	}
+}

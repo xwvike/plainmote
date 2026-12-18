@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -32,6 +33,7 @@ func (h currentContent) checkPermission(owner, permission string) error {
 }
 
 type shareWrite struct {
+	author           string
 	id, hash, action string
 	meta             RequestMeta
 	matches          func(Resource) bool
@@ -87,8 +89,12 @@ func (s *shareWrite) spend(ctx context.Context, tx pgx.Tx, version int) error {
 	return insertAccessTx(ctx, tx, AccessEvent{ID: uuid.NewString(), OwnerID: r.OwnerID, ResourceID: r.ID, ResourceName: r.Name, ResourceFile: r.Filename, LinkID: s.id, LinkName: name, Outcome: OutcomeSuccess, Status: httpStatusOK, Detail: "share " + s.action, Version: version, Answered: true}, s.meta, time.Now().UTC())
 }
 
-// Only publish a per-link reference and a fixed client label. Neither is
-// proof of identity. Never copy request headers or private link names.
+// Self-reported display names never grant authority. Keep control
+// characters and Markdown delimiters out of the inline code span.
+var shareAuthorName = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]{0,47}$`)
+
+var ErrInvalidShareAuthor = refusal("invalid append author")
+
 func (s *shareWrite) entry(body []byte, at time.Time) []byte {
 	source := "link #" + contentSHA256([]byte(s.id))[:8]
 	for _, client := range []string{"curl", "Wget", "HTTPie", "python-requests", "Go-http-client"} {
@@ -98,15 +104,23 @@ func (s *shareWrite) entry(body []byte, at time.Time) []byte {
 		}
 	}
 	// A blank line keeps Markdown from interpreting the rule as a heading.
-	header := "\n\n---\n\n" + at.UTC().Format("2006-01-02 15:04:05 UTC") + " · " + source + "\n\n"
+	header := "\n\n---\n\n> "
+	if s.author != "" {
+		header += "`@" + s.author + "` · "
+	}
+	header += at.UTC().Format("2006-01-02 15:04:05 UTC") + " · " + source + "\n\n"
 	return append([]byte(header), body...)
 }
 
-func (d *Store) AppendShared(ctx context.Context, token, requestID string, data []byte, maxContent int64, meta RequestMeta) (AppendResult, error) {
+func (d *Store) AppendShared(ctx context.Context, token, requestID, author string, data []byte, maxContent int64, meta RequestMeta) (AppendResult, error) {
+	if author != "" && !shareAuthorName.MatchString(author) {
+		return AppendResult{}, ErrInvalidShareAuthor
+	}
 	s, err := d.shareTarget(ctx, token, "append", meta)
 	if err != nil {
 		return AppendResult{}, err
 	}
+	s.author = author
 	return d.appendResource(ctx, s.resource.OwnerID, s.resource.ID, requestID, data, maxContent, s)
 }
 

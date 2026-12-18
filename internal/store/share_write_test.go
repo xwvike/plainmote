@@ -12,7 +12,7 @@ import (
 
 func checkSharedEntry(t *testing.T, body []byte, prefix, addition string) {
 	t.Helper()
-	entry := regexp.MustCompile(`^\n\n---\n\n[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC · link #[a-f0-9]{8}( · curl)?\n\n`)
+	entry := regexp.MustCompile(`^\n\n---\n\n> [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC · link #[a-f0-9]{8}( · curl)?\n\n`)
 	rest, ok := strings.CutPrefix(string(body), prefix)
 	header := entry.FindString(rest)
 	if !ok || header == "" || rest[len(header):] != addition {
@@ -29,7 +29,7 @@ func TestSharedAppend(t *testing.T) {
 	}
 	key := uuid.NewString()
 	appendOne := func(body string) (AppendResult, error) {
-		return d.AppendShared(ctx, l.Token, key, []byte(body), 1024, RequestMeta{})
+		return d.AppendShared(ctx, l.Token, key, "", []byte(body), 1024, RequestMeta{})
 	}
 	if _, err := appendOne("tail"); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestSharedAppend(t *testing.T) {
 	if _, err := appendOne("changed"); !errors.Is(err, ErrAppendConflict) {
 		t.Fatal(err)
 	}
-	if _, err := d.AppendShared(ctx, l.Token, uuid.NewString(), []byte("again"), 1024, RequestMeta{}); !errors.Is(err, ErrNotFound) {
+	if _, err := d.AppendShared(ctx, l.Token, uuid.NewString(), "", []byte("again"), 1024, RequestMeta{}); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
 	if err := d.RevokeLink(ctx, u.ID, r.ID, l.ID); err != nil {
@@ -100,7 +100,7 @@ func TestSharedWriteReplacementAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.AppendShared(ctx, l.Token, uuid.NewString(), []byte("tail"), 1024, RequestMeta{}); err != nil {
+	if _, err := d.AppendShared(ctx, l.Token, uuid.NewString(), "", []byte("tail"), 1024, RequestMeta{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.EditShared(ctx, l.Token, nil, []byte("updated"), 1024, RequestMeta{}); err != nil {
@@ -120,7 +120,7 @@ func TestSharedWriteReplacementAndRestore(t *testing.T) {
 	}
 	check := func() {
 		t.Helper()
-		if _, err := d.AppendShared(ctx, l.Token, uuid.NewString(), []byte("x"), 1024, RequestMeta{}); !errors.Is(err, ErrNotFound) {
+		if _, err := d.AppendShared(ctx, l.Token, uuid.NewString(), "", []byte("x"), 1024, RequestMeta{}); !errors.Is(err, ErrNotFound) {
 			t.Fatal(err)
 		}
 	}
@@ -162,7 +162,7 @@ func TestSharedConditionalEditAgainstAppend(t *testing.T) {
 		done <- err
 	}()
 	close(start)
-	_, err = d.AppendShared(ctx, l.Token, uuid.NewString(), []byte("tail"), 1024, RequestMeta{})
+	_, err = d.AppendShared(ctx, l.Token, uuid.NewString(), "", []byte("tail"), 1024, RequestMeta{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,14 +193,14 @@ func TestSharedEntryLimitsAndPrivacy(t *testing.T) {
 	meta := RequestMeta{RemoteIP: "192.0.2.1", UserAgent: "curl/8 secret-device"}
 	key := uuid.NewString()
 	data := strings.Repeat("界", MaxAppendBytes/3) + "!"
-	if _, err := d.AppendShared(ctx, l.Token, key, []byte(data), r.ContentSize+MaxAppendBytes, meta); !errors.Is(err, ErrAppendLimit) {
+	if _, err := d.AppendShared(ctx, l.Token, key, "", []byte(data), r.ContentSize+MaxAppendBytes, meta); !errors.Is(err, ErrAppendLimit) {
 		t.Fatal(err)
 	}
-	a, err := d.AppendShared(ctx, l.Token, key, []byte(data), maxAppendDocument, meta)
+	a, err := d.AppendShared(ctx, l.Token, key, "", []byte(data), maxAppendDocument, meta)
 	if err != nil {
 		t.Fatal(err)
 	}
-	replay, err := d.AppendShared(ctx, l.Token, key, []byte(data), maxAppendDocument, RequestMeta{})
+	replay, err := d.AppendShared(ctx, l.Token, key, "", []byte(data), maxAppendDocument, RequestMeta{})
 	if err != nil || !replay.Replayed || replay.End != a.End {
 		t.Fatal(err, replay)
 	}

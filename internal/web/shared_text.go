@@ -39,9 +39,17 @@ func (a *App) writeSharedText(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	key := r.Header.Get("Idempotency-Key")
+	var author string
 	var matches func(store.Resource) bool
 	limit := min(a.cfg.MaxContent, int64(10<<20))
 	if r.Method == http.MethodPost {
+		if names := r.Header.Values("X-PlainMote-Author"); len(names) > 0 {
+			if len(names) != 1 || names[0] == "" {
+				a.apiFail(w, 400, "invalid_author", "expected one author name of 1–48 characters")
+				return
+			}
+			author = names[0]
+		}
 		if key == "" {
 			key = uuid.NewString()
 		}
@@ -64,7 +72,7 @@ func (a *App) writeSharedText(w http.ResponseWriter, r *http.Request) {
 	meta := a.requestMetadata(r)
 	if r.Method == http.MethodPost {
 		var result store.AppendResult
-		result, err = a.db.AppendShared(r.Context(), token, key, data, a.cfg.MaxContent, meta)
+		result, err = a.db.AppendShared(r.Context(), token, key, author, data, a.cfg.MaxContent, meta)
 		if err == nil {
 			a.writeAPI(w, 200, result)
 			return
@@ -78,6 +86,8 @@ func (a *App) writeSharedText(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case errors.Is(err, store.ErrInvalidShareAuthor):
+		a.apiFail(w, 400, "invalid_author", "expected a name of 1–48 characters starting with a letter or number")
 	case errors.Is(err, store.ErrNotFound):
 		a.apiFail(w, 404, "not_found", "link unavailable")
 	case errors.Is(err, store.ErrVersionConflict) && matches != nil:

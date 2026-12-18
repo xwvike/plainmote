@@ -114,11 +114,12 @@ curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" "$API/resources/$ID"
 浏览器和 curl 读取文本时始终得到原文。可写链接还会返回响应头 `X-PlainMote-Permission` 和 `X-PlainMote-Revision`。写入使用 curl 等非浏览器客户端，无需额外凭证。每次读取和成功写入各消耗一次使用次数，追加回执重放不重复扣次。每个 IP 和每条链接每分钟最多尝试写入 60 次。
 
 - 可追加允许 `curl --data-binary @entry.txt "$URL"`，POST 接受 1 到 65536 字节。每次写入都先换行并添加分隔线、服务器 UTC 时间、链接短标识和可识别的客户端名称，再保留提交的正文。短标识只区分链接，客户端名称由请求头推断，均不能验证个人身份。标记写入原文并计入总大小，可能破坏 JSON 等结构化格式。无请求键的每次提交都视为新追加。重试请在 24 小时内复用相同链接、UUID 和字节，换内容复用同一键返回 409。
+- 追加时可传 `X-PlainMote-Author: Agent-A`。署名会随时间显示在 Markdown 引用行中，所有读者均可见。名称为 1 到 48 个字符，以字母、汉字或数字开头，可包含空格、点、下划线和连字符。署名由调用者自报，不能作为身份凭证。重试须保持署名不变，用同一请求键换署名会返回 409。
 - 可编辑还允许 `curl -T note.md "$URL"`，PUT 用非空文本覆盖全文。直接上传会覆盖读取之后的更改。多人使用时请按下面的示例带上原始 ETag。返回 412 时保留草稿，另存最新原文并合并后再提交。文件总大小不能超过配置上限和 10 MiB 中较小者。
 
 ```sh
 KEY=$(uuidgen)
-curl -fsS -H "Idempotency-Key: $KEY" --data-binary @entry.txt "$URL"
+curl -fsS -H "X-PlainMote-Author: Agent-A" -H "Idempotency-Key: $KEY" --data-binary @entry.txt "$URL"
 curl -fsS --etag-save note.etag -o note.md "$URL" &&
   "${EDITOR:-vi}" note.md &&
   curl -fsS -H "If-Match: $(cat note.etag)" -T note.md "$URL"
