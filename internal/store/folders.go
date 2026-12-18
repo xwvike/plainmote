@@ -361,6 +361,11 @@ WHERE id = $1 AND owner_id = $2
 			}
 			return fmt.Errorf("move folder: %w: %w", ErrInternal, err)
 		}
+		// Moving an ancestor changes membership without updating resources.folder_id.
+		if _, err := tx.Exec(ctx, `DELETE FROM agent_tasks t USING resources r WHERE t.resource_id=r.id AND r.owner_id=$1
+ AND NOT EXISTS (SELECT FROM project_folders($1,t.project_id) f(id) WHERE f.id=r.folder_id)`, ownerID); err != nil {
+			return err
+		}
 		return revokeDepartedLinks(ctx, tx, ownerID)
 	})
 }

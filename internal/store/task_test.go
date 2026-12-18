@@ -193,3 +193,40 @@ func TestTaskCompletion(t *testing.T) {
 	}
 	finish(b, command(active), "obsolete", 1024, ErrTaskConflict)
 }
+
+func TestTaskFolderBoundary(t *testing.T) {
+	d, u, r, a, b := taskSetup(t)
+	ctx := t.Context()
+	root := a.access.FolderID
+	child, err := d.CreateFolder(ctx, u.ID, root, "child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.MoveResource(ctx, u.ID, r.ID, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	task, err := d.PublishTask(ctx, u.ID, r.ID, r.Version, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sub := projectGrant(t, d, u, child.ID, "read append")
+	other, _ := sub.Agent("")
+	if tasks, err := d.DiscoverTasks(ctx, u.ID, other); err != nil || len(tasks) != 0 {
+		t.Fatal(tasks, err)
+	}
+	if _, err = d.ChangeLease(ctx, u.ID, r.ID, "claim", command(task), other); !errors.Is(err, ErrTaskConflict) {
+		t.Fatal(err)
+	}
+	lease, err := d.ChangeLease(ctx, u.ID, r.ID, "claim", command(task), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"", root} {
+		if err = d.MoveFolder(ctx, u.ID, child.ID, target); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = d.CompleteTask(ctx, u.ID, r.ID, command(lease), []byte("late"), 1024, b); err == nil {
+			t.Fatal("lease survived departure")
+		}
+	}
+}
