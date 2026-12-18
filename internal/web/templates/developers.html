@@ -208,6 +208,12 @@
               <tr><td class="mono">delete_resource</td><td>{{tr .Locale "dev_mcp_tool_delete"}}</td></tr>
               <tr><td class="mono">share_resource</td><td>{{tr .Locale "dev_mcp_tool_share"}}</td></tr>
               <tr><td class="mono">unshare_resource</td><td>{{tr .Locale "dev_mcp_tool_unshare"}}</td></tr>
+              {{if .MCPCollaboration}}
+              <tr><td class="mono">agent_identity</td><td>{{tr .Locale "dev_agent_identity"}}</td></tr>
+              <tr><td class="mono">append_resource</td><td>{{tr .Locale "dev_append_resource"}}</td></tr>
+              <tr><td class="mono">read_increments</td><td>{{tr .Locale "dev_read_increments"}}</td></tr>
+              <tr><td class="mono">ack_increments</td><td>{{tr .Locale "dev_ack_increments"}}</td></tr>
+              {{end}}
             </tbody>
           </table></div>
         </div>

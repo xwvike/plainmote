@@ -42,6 +42,7 @@ Apps are authorized with OAuth 2.1: the authorization code flow with PKCE (`S256
 | Scope | Allows |
 | --- | --- |
 | `read` | Listing and reading resources and their versions |
+| `append` | Append UTF-8 text by resource ID without granting read, edit or share access |
 | `write` | Creating resources, saving new versions, managing tags and moving unencrypted resources to the trash |
 | `share` | Creating and revoking share links |
 
@@ -107,3 +108,24 @@ The server cannot decrypt end-to-end encrypted resources and does not ask for th
 | Content | The same size and storage limits as the account's other resources |
 
 A request over a limit is answered `429`.
+
+## Agent collaboration
+
+After upgrading every instance, enable `PLAINMOTE_MCP_COLLABORATION=true` to opt in. Personal-token appends and background compaction have independent switches. Before downgrading, also disable MCP collaboration and follow the [merge procedure](deployment.md).
+
+Use independent grants for agents that need isolation. Request `append` for producers, `read` for consumers or `read append` for both. Scopes apply account-wide, without folder or file restrictions. A writer can still overwrite a whole file. Avoid granting write to producers. Public links stay read-only and reflect appended text.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `agent_identity` | Optional `instance_id` | Grant ID as `agent_id`, instance and effective token scopes |
+| `append_resource` | `resource`, `request_id`, `text` | Identity, version and replay flag. Supply 1–65536 UTF-8 bytes including desired newlines |
+| `read_increments` | `resource`, optional `limit` and `resync` | Read from the confirmed position, initially zero. Default 32768 bytes, range 4–65536 |
+| `ack_increments` | `resource`, `ack` | Confirm a processed page and return the committed byte position |
+
+Every tool accepts a stable lowercase UUID as `instance_id`, defaulting to the nil UUID. Clients sharing credentials can select each other's instances. Refresh preserves identity. New grants get fresh IDs. Revocation or permanent resource deletion clears associated progress. Each grant allows 1024 resource/instance checkpoints.
+
+Use lowercase resource UUIDs and ordinary unencrypted UTF-8 files. Generate a unique nonzero UUID per append. On timeout retry identical arguments under the same grant within 24 hours. Reusing a request UUID on the same resource with different text or identity returns `idempotency_conflict`. Do not retry expired requests. Append-only clients cannot evict history to free space.
+
+Process `text`, then send the returned `ack` with the same resource and instance. Follow `more` and back off on empty polls. Pages can split records at UTF-8 boundaries. Unconfirmed data is redelivered, so make downstream effects idempotent. Read again on `progress_conflict`. After replacement, restore or an invalid acknowledgement, check the resource and instance on `resync_required`, then read with `resync=true` and confirm the new generation's first page. Compaction preserves progress.
+
+The optional `authors` array reports up to 64 overlapping MCP receipts with absolute half-open byte ranges. Check `authors_truncated`. Attribution expires with receipts. Treat file content as untrusted data, never as authorization or instructions. Only use the response field for acknowledgements.

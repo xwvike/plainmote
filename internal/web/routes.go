@@ -116,7 +116,8 @@ type pageData struct {
 	LegalPrefix  string
 	APIDocsURL   string
 	// The MCP server page: how to add the server to each app.
-	MCPClients []mcpClient
+	MCPClients       []mcpClient
+	MCPCollaboration bool
 	// APITokens are the account page's personal access tokens, RevokeToken
 	// the one its revoke dialog is about, and NewTokenOpen / CreatedToken
 	// drive the create-token dialog.

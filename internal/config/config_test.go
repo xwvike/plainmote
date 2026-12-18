@@ -265,3 +265,15 @@ func TestAppendCompactionOptIn(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPCollaborationOptIn(t *testing.T) {
+	setRequiredEnvironment(t)
+	t.Setenv("PLAINMOTE_APPEND_API", "false")
+	for _, s := range []string{"", "true", "false", "bad"} {
+		t.Setenv("PLAINMOTE_MCP_COLLABORATION", s)
+		cfg, err := Load()
+		if (err != nil) != (s == "bad") || cfg.MCPCollaboration != (s == "true") || cfg.AppendAPI {
+			t.Fatal(s, err)
+		}
+	}
+}
