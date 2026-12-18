@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+
+	"github.com/google/uuid"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -98,4 +100,53 @@ func (d *Store) DiscoverTasks(ctx context.Context, owner string, a Agent) ([]Tas
 		return err
 	})
 	return tasks, err
+}
+
+// Every transition compares both assignment and revision. Even a delayed
+// retry from the same grant cannot claim a later lease (ABA).
+type TaskCommand struct {
+	ID       string `json:"task_id"`
+	Revision int64  `json:"revision"`
+	Request  string `json:"request_id"`
+}
+
+func (c TaskCommand) valid() bool {
+	for _, s := range []string{c.ID, c.Request} {
+		id, err := uuid.Parse(s)
+		if err != nil || id == uuid.Nil || id.String() != s {
+			return false
+		}
+	}
+	return c.Revision > 0 && c.Revision < 1<<53
+}
+
+func (d *Store) ChangeLease(ctx context.Context, owner, id, action string, c TaskCommand, a Agent) (Task, error) {
+	if id == "" || !c.valid() || (action != "claim" && action != "renew" && action != "release") {
+		return Task{}, ErrTaskConflict
+	}
+	var out Task
+	err := d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := a.taskAccess(ctx, tx, owner, id, OAuthScopeAppend); err != nil {
+			return err
+		}
+		args := []any{id, a.access.FolderID, c.ID, c.Revision, c.Request, a.access.GrantID, a.Instance, action}
+		// The resource lock serializes lease changes and document edits. Evaluate
+		// expiry only after that lock, including when retrying a lost response.
+		const live = ` resource_id=$1 AND project_id=$2 AND task_id=$3 AND NOT done
+ AND EXISTS(SELECT FROM resources r WHERE r.id=$1 AND r.version=base_version AND r.taken_down_at IS NULL AND r.sealed_key IS NULL AND r.expires_at IS NULL)`
+		var err error
+		out, err = scanTask(tx.QueryRow(ctx, `UPDATE agent_tasks SET revision=revision+1,last_request=$5,last_action=$8,holder=$6,instance=$7,
+ deadline=CASE WHEN $8='release' THEN NULL ELSE clock_timestamp()+interval '5 minutes' END
+ WHERE `+live+` AND revision=$4 AND last_request IS DISTINCT FROM $5
+ AND CASE WHEN $8='claim' THEN deadline IS NULL OR deadline<=clock_timestamp()
+ ELSE holder=$6 AND instance=$7 AND deadline>clock_timestamp() END RETURNING `+taskFields, args...))
+		if !errors.Is(err, ErrTaskConflict) {
+			return err
+		}
+		out, err = scanTask(tx.QueryRow(ctx, `SELECT `+taskFields+` FROM agent_tasks WHERE `+live+`
+ AND revision=$4::bigint+1 AND last_request=$5 AND holder=$6 AND instance=$7 AND last_action=$8
+ AND (deadline IS NULL OR deadline>clock_timestamp())`, args...))
+		return err
+	})
+	return out, err
 }
