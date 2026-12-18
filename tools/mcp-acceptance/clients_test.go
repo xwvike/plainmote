@@ -177,9 +177,12 @@ func (f *fixture) grant(t *testing.T, name, scope, folder string) credentials {
 type client func(context.Context, string, obj) (obj, bool, error)
 
 func (f *fixture) developer(t *testing.T, cred credentials) client {
+	return f.sdkClient(t, cred, localHTTP.Transport)
+}
+func (f *fixture) sdkClient(t *testing.T, cred credentials, base http.RoundTripper) client {
 	sdk := mcp.NewClient(&mcp.Implementation{Name: "developer", Version: "1"}, nil)
 	httpClient := *localHTTP
-	httpClient.Transport = &oauth2.Transport{Base: localHTTP.Transport, Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: cred.Access})}
+	httpClient.Transport = &oauth2.Transport{Base: base, Source: oauth2.StaticTokenSource(&oauth2.Token{AccessToken: cred.Access})}
 	s, err := sdk.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: f.base + "/mcp", HTTPClient: &httpClient, DisableStandaloneSSE: true}, nil)
 	must(t, err)
 	t.Cleanup(func() { s.Close() })
