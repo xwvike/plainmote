@@ -45,6 +45,10 @@ type fixture struct {
 }
 
 func start(t *testing.T) *fixture {
+	return startWithHandler(t, func(next http.Handler) http.Handler { return next })
+}
+
+func startWithHandler(t *testing.T, wrap func(http.Handler) http.Handler) *fixture {
 	t.Helper()
 	ctx := t.Context()
 	// Refuse arbitrary database hosts and connection options.
@@ -75,6 +79,7 @@ func start(t *testing.T) *fixture {
 	srv := httptest.NewUnstartedServer(nil)
 	base := "http://" + srv.Listener.Addr().String()
 	handler := web.New(web.Config{PublicURL: base, SessionTTL: time.Hour, MaxContent: 10 << 20, MCPCollaboration: true}, db, nil).Handler()
+	handler = wrap(handler)
 	polls := new(atomic.Int32)
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Mcp-Name") == "discover_tasks" {
