@@ -159,3 +159,19 @@ With MCP collaboration enabled, give each worker its own grant for the **same fo
 5. Complete by appending 1 to 65536 UTF-8 bytes including separators. The result and completion commit together. Existing shared links show the result. Retry identical arguments on timeout. Only the latest valid lease transition can be replayed. Completion receipts follow the 24-hour append window.
 
 Republish after content changes. Moving a file, trashing it or moving its folder out of scope invalidates the assignment. Leases guard task transitions and completion. Existing write grants can still replace content. Deduplicate external effects by task_id across retries and takeover. Only the latest assignment per document is retained.
+
+## Resident workers
+
+Build `go build -o plainmote-agent ./cmd/plainmote-agent` on the Mac or Linux machine with a signed-in Claude Code or Codex CLI. Enable MCP collaboration on the upgraded server. Each worker needs its own 0700 directory or a separate session file in a private directory. Use a dedicated folder with trusted publishers. The worker automatically sends the task document to the selected model provider, uses local model credits and appends the answer to the original file, including on existing shares. CLI restrictions do not replace OS isolation.
+
+```sh
+umask 077
+mkdir -p "$HOME/.plainmote-agent"
+session="$HOME/.plainmote-agent/reviewer.json"
+./plainmote-agent -session "$session" -login https://plainmote.link
+./plainmote-agent -session "$session" -model claude
+```
+
+Use your server origin and choose a specific folder in the local browser. Only folder grants with exactly `read append` are accepted. Alternatively use `-model codex`. Keep the plaintext session private. If refresh is uncertain, revoke the previous grant and authorize with a new filename. A [macOS LaunchAgent example](examples/link.plainmote.agent.plist) is available. Replace the username and check executable paths before loading.
+
+The optional `wait_seconds` argument to `discover_tasks` accepts 0–8, default 0. Publication and release notify local waiters per project. Other changes are picked up by polling. Each process holds at most 16 waits and each grant at most two. Excess requests get an immediate snapshot. Workers process one task at a time, renew every two minutes, cap processing at 15 minutes and limit model starts to 12 per rolling hour per process. Restart resets that limit. Briefs over 32 KiB are refused. Answers including separators are limited to 64 KiB. SIGTERM attempts release. Failed jobs become eligible again after lease expiry and may incur additional inference costs.

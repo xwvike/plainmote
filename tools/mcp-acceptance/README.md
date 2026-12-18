@@ -72,3 +72,14 @@ NO_PROXY=127.0.0.1,localhost PLAINMOTE_LIVE_AGENTS=1 go test -race -v -run '^Tes
 ```
 
 首次实测耗时约 18 秒。Codex 领取 revision 2 后，驱动程序在测试 schema 内将租约提前置为过期，模拟工作进程失联。Claude 的 SDK 从队列独立发现并领取 revision 3。两模型分别核算出 3193 分，旧提交被拒，新提交重放无重复。模型负责计算及决定完成或交还，轮询、选择首项、领取、故障注入和提交由本地驱动执行。
+
+## 驻留与自动唤醒
+
+默认套件通过真实 OAuth 回调授权，运行两个竞争的客户端，覆盖连续唤醒、空闲不调用、单次提交与中断交还。以下命令从本目录执行。第一条只测本机空闲进程，第二条会启动两个真实模型 CLI 并消耗额度。
+
+```sh
+PLAINMOTE_MEASURE_IDLE=1 go test -race -count=1 -run '^TestRunnerIdle$' -v -timeout=60s
+PLAINMOTE_LIVE_AGENTS=1 go test -race -count=1 -run '^TestLiveRunner$' -v -timeout=6m
+```
+
+首次 macOS 空闲采样 18 秒，RSS 为 12528、12592、12608 KiB，发起 3 次发现请求，没有模型启动。该数字不含服务端和模型进程。独立运行二进制的 Codex 与 Claude 测试均自动领取并算出 2631，原文件仅增加一个版本，SIGTERM 正常退出。
