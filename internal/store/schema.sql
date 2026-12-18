@@ -681,3 +681,11 @@ CREATE TABLE IF NOT EXISTS append_sweep (
 INSERT INTO append_sweep VALUES(true,'-infinity','') ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS resources_tail_idx ON resources(content_key) WHERE append_bytes>0;
 CREATE INDEX IF NOT EXISTS versions_tail_idx ON resource_versions(content_key) WHERE append_bytes>0;
+
+-- Attribution is kept with the bounded receipt, independently of compaction.
+-- Revoking an app must not erase deduplication or transfer its authorship.
+ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS agent_id UUID;
+ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS instance_id UUID;
+ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS generation UUID;
+ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS start_byte BIGINT;
+CREATE INDEX IF NOT EXISTS append_authors_idx ON append_receipts(resource_id,generation,end_byte) WHERE agent_id IS NOT NULL;

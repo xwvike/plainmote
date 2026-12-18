@@ -494,6 +494,7 @@ VALUES($1, $3, 'access', $4, $6, $7), ($2, $3, 'refresh', $5, $6, $8)
 // OAuthAccess is what an access token allows: one client, one resource, the
 // scope it was issued with.
 type OAuthAccess struct {
+	tokenHash  string
 	GrantID    string
 	ClientID   string
 	ClientName string
@@ -512,7 +513,7 @@ func (d *Store) OAuthAccessUser(ctx context.Context, token, ip string, now time.
 		return User{}, OAuthAccess{}, ErrNotFound
 	}
 	var user User
-	var access OAuthAccess
+	access := OAuthAccess{tokenHash: hashToken(token)}
 	var lastUsed pgtype.Timestamptz
 	err := d.db.QueryRow(ctx, `
 SELECT t.scope, g.id, g.client_id, g.client_name, g.resource, g.last_used_at,

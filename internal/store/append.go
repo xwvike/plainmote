@@ -33,6 +33,14 @@ type AppendResult struct {
 // quota accounting under the existing user -> resource lock order. Each
 // caller supplies a stable request UUID. Retries return the original revision.
 func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64) (AppendResult, error) {
+	return d.appendResource(ctx, owner, id, requestID, data, maxContent, nil)
+}
+
+func (d *Store) AppendAsAgent(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64, agent Agent) (AppendResult, error) {
+	return d.appendResource(ctx, owner, id, requestID, data, maxContent, &agent)
+}
+
+func (d *Store) appendResource(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64, agent *Agent) (AppendResult, error) {
 	if !validUUIDs(owner, id) || owner == AnonymousUserID {
 		return AppendResult{}, ErrNotFound
 	}
@@ -49,6 +57,11 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 	// Receipts survive sealing and history deletion. Protect even short,
 	// guessable messages against offline comparison with a database dump.
 	digest := "receipt:" + uuid.MustParse(id).String() + ":" + request.String() + ":" + contentSHA256(data)
+	var author, instance any
+	if agent != nil {
+		author, instance = agent.access.GrantID, agent.Instance
+		digest += ":" + agent.access.GrantID + ":" + agent.Instance
+	}
 	var result AppendResult
 	var dropped []string
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
@@ -69,6 +82,11 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 		}
 		if head.QuickShare || head.Sealed || head.Key == "" || head.Encoding != defaultTextEncoding || !TextLike(head.Type) {
 			return ErrNotAppendable
+		}
+		if agent != nil {
+			if err := agent.check(ctx, tx, owner, OAuthScopeAppend); err != nil {
+				return err
+			}
 		}
 		var previous string
 		err = tx.QueryRow(ctx, "SELECT digest,revision,end_byte FROM append_receipts WHERE resource_id=$1 AND request_id=$2", id, request).Scan(&previous, &result.Version, &result.End)
@@ -106,7 +124,7 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 		if _, err = tx.Exec(ctx, "INSERT INTO content_appends(content_key,start_byte,revision,body,owner_id) VALUES($1,$2,$3,$4,$5)", head.Key, head.Size, result.Version, data, owner); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, "INSERT INTO append_receipts(resource_id,request_id,digest,revision,end_byte) VALUES($1,$2,$3,$4,$5)", id, request, base64.RawURLEncoding.EncodeToString(sealed), result.Version, size); err != nil {
+		if _, err = tx.Exec(ctx, "INSERT INTO append_receipts(resource_id,request_id,digest,revision,end_byte,agent_id,instance_id,generation,start_byte) SELECT id,$2,$3,$4,$5,$6,$7,read_generation,$8 FROM resources WHERE id=$1", id, request, base64.RawURLEncoding.EncodeToString(sealed), result.Version, size, author, instance, head.Size); err != nil {
 			return err
 		}
 		now := time.Now().UTC()
