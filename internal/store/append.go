@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -33,14 +34,14 @@ type AppendResult struct {
 // quota accounting under the existing user -> resource lock order. Each
 // caller supplies a stable request UUID. Retries return the original revision.
 func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64) (AppendResult, error) {
-	return d.appendResource(ctx, owner, id, requestID, data, maxContent, nil)
+	return d.appendResource(ctx, owner, id, requestID, data, maxContent, nil, nil)
 }
 
 func (d *Store) AppendAsAgent(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64, agent Agent) (AppendResult, error) {
-	return d.appendResource(ctx, owner, id, requestID, data, maxContent, &agent)
+	return d.appendResource(ctx, owner, id, requestID, data, maxContent, &agent, nil)
 }
 
-func (d *Store) appendResource(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64, agent *Agent) (AppendResult, error) {
+func (d *Store) appendResource(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64, agent *Agent, task *TaskCommand) (AppendResult, error) {
 	if !validUUIDs(owner, id) || owner == AnonymousUserID {
 		return AppendResult{}, ErrNotFound
 	}
@@ -61,6 +62,9 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 	if agent != nil {
 		author, instance = agent.access.GrantID, agent.Instance
 		digest += ":" + agent.access.GrantID + ":" + agent.Instance
+	}
+	if task != nil {
+		digest += ":task:" + task.ID + ":" + strconv.FormatInt(task.Revision, 10)
 	}
 	var result AppendResult
 	var dropped []string
@@ -92,6 +96,11 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 				return err
 			}
 		}
+		if task != nil {
+			if err := agent.check(ctx, tx, owner, OAuthScopeRead); err != nil {
+				return err
+			}
+		}
 		var previous string
 		err = tx.QueryRow(ctx, "SELECT digest,revision,end_byte FROM append_receipts WHERE resource_id=$1 AND request_id=$2", id, request).Scan(&previous, &result.Version, &result.End)
 		if err == nil {
@@ -111,6 +120,20 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if task != nil {
+			if err := finishTaskTx(ctx, tx, id, head.Version, *agent, *task); err != nil {
+				return err
+			}
+		} else if agent != nil {
+			// A stale worker must not bypass the lease via the ordinary append tool.
+			var assigned bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM agent_tasks WHERE resource_id=$1 AND base_version=$2 AND NOT done)", id, head.Version).Scan(&assigned); err != nil {
+				return err
+			}
+			if assigned {
+				return ErrTaskConflict
+			}
 		}
 		size := head.Size + int64(len(data))
 		if size > maxContent || size > maxAppendDocument {

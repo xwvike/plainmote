@@ -2,9 +2,9 @@ package store
 
 import (
 	"errors"
+	"testing"
 
 	"github.com/google/uuid"
-	"testing"
 )
 
 func taskSetup(t *testing.T) (*Store, User, Resource, Agent, Agent) {
@@ -134,4 +134,62 @@ func TestTaskRaceAndTakeover(t *testing.T) {
 	}
 	change("claim", command(released), winner.agent, nil)
 	change("renew", command(next), winner.agent, ErrTaskConflict)
+}
+
+func TestTaskCompletion(t *testing.T) {
+	d, u, r, a, b := taskSetup(t)
+	ctx := t.Context()
+	task, err := d.PublishTask(ctx, u.ID, r.ID, r.Version, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(w Agent, task Task) Task {
+		got, err := d.ChangeLease(ctx, u.ID, r.ID, "claim", command(task), w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	old := claim(a, task)
+	if _, err = d.db.Exec(ctx, "UPDATE agent_tasks SET deadline=now()-interval '1 second' WHERE task_id=$1", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	current := claim(b, old)
+	if _, err = d.AppendAsAgent(ctx, u.ID, r.ID, uuid.NewString(), []byte("stale"), 1024, a); !errors.Is(err, ErrTaskConflict) {
+		t.Fatal(err)
+	}
+	finish := func(w Agent, c TaskCommand, body string, max int64, want error) AppendResult {
+		t.Helper()
+		got, err := d.CompleteTask(ctx, u.ID, r.ID, c, []byte(body), max, w)
+		if !errors.Is(err, want) {
+			t.Fatalf("got %v want %v", err, want)
+		}
+		return got
+	}
+	finish(a, command(old), "stale", 1024, ErrTaskConflict)
+	finish(a, command(current), "spoof", 1024, ErrTaskConflict)
+	c := command(current)
+	finish(b, c, "ok", 1, ErrAppendLimit)
+	first := finish(b, c, "ok", 1024, nil)
+	retry := finish(b, c, "ok", 1024, nil)
+	if first.Replayed || !retry.Replayed || first.Version != retry.Version {
+		t.Fatal(first, retry)
+	}
+	finish(b, c, "changed", 1024, ErrAppendConflict)
+	finish(b, command(current), "again", 1024, ErrTaskConflict)
+	if _, body := readCurrent(t, d, u, r.ID); body != "answer=42\nok" {
+		t.Fatal(body)
+	}
+	if list, err := d.DiscoverTasks(ctx, u.ID, a); err != nil || len(list) > 0 {
+		t.Fatal(list, err)
+	}
+	newTask, err := d.PublishTask(ctx, u.ID, r.ID, first.Version, a)
+	if err != nil || newTask.ID == task.ID {
+		t.Fatal(err)
+	}
+	active := claim(b, newTask)
+	if err = d.UpdateResource(ctx, u.ID, r.ID, r.Name, r.Filename, []byte("replacement"), ""); err != nil {
+		t.Fatal(err)
+	}
+	finish(b, command(active), "obsolete", 1024, ErrTaskConflict)
 }

@@ -3,9 +3,9 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -149,4 +149,28 @@ func (d *Store) ChangeLease(ctx context.Context, owner, id, action string, c Tas
 		return err
 	})
 	return out, err
+}
+
+// Finish and append the result under the same account and resource locks.
+// A quota or receipt failure rolls back both. Existing receipts take priority
+// over the lease check so retries cannot publish a second result.
+func (d *Store) CompleteTask(ctx context.Context, owner, id string, c TaskCommand, text []byte, maxContent int64, a Agent) (AppendResult, error) {
+	if a.access.FolderID == "" || !c.valid() {
+		return AppendResult{}, ErrTaskConflict
+	}
+	return d.appendResource(ctx, owner, id, c.Request, text, maxContent, &a, &c)
+}
+
+func finishTaskTx(ctx context.Context, tx pgx.Tx, id string, version int, a Agent, c TaskCommand) error {
+	tag, err := tx.Exec(ctx, `UPDATE agent_tasks SET done=true,revision=revision+1,deadline=NULL,last_action='complete',last_request=$8
+ WHERE resource_id=$1 AND project_id=$2 AND task_id=$3 AND revision=$4 AND holder=$5 AND instance=$6
+ AND base_version=$7 AND deadline>clock_timestamp() AND NOT done AND last_request<>$8`,
+		id, a.access.FolderID, c.ID, c.Revision, a.access.GrantID, a.Instance, version, c.Request)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrTaskConflict
+	}
+	return nil
 }
