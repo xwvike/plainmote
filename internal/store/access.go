@@ -376,8 +376,13 @@ func (d *Store) Prune(ctx context.Context, retention time.Duration, now time.Tim
 	}
 	defer conn.Release()
 
+	// Advisory locks span the database, even when two applications use
+	// independent schemas. Preserve the original key on the default schema.
 	var locked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, int64(pruneLockKey)).Scan(&locked); err != nil {
+	var lockKey int64
+	if err := conn.QueryRow(ctx, `SELECT k,pg_try_advisory_lock(k) FROM
+ (SELECT CASE WHEN current_schema()='public' THEN $1::bigint
+ ELSE (current_schema()::regnamespace::oid::bigint << 32) | $1::bigint END k) scoped`, int64(pruneLockKey)).Scan(&lockKey, &locked); err != nil {
 		return result, fmt.Errorf("prune: take lock: %w", err)
 	}
 	if !locked {
@@ -386,7 +391,7 @@ func (d *Store) Prune(ctx context.Context, retention time.Duration, now time.Tim
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, int64(pruneLockKey))
+		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, lockKey)
 	}()
 
 	if _, err = conn.Exec(ctx, "DELETE FROM compacted_keys WHERE expires_at <= $1", now); err != nil {

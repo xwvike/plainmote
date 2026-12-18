@@ -235,3 +235,27 @@ CREATE TRIGGER refuse_access_log BEFORE INSERT ON access_logs FOR EACH ROW EXECU
 		t.Fatalf("the correction did not land: %+v %v", amended, err)
 	}
 }
+
+func TestPruneIndependentSchemas(t *testing.T) {
+	db, _, _ := testDatabase(t)
+	ctx := context.Background()
+	conn, err := db.db.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", int64(pruneLockKey)); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", int64(pruneLockKey))
+	if _, err := db.db.Exec(ctx, "INSERT INTO compacted_keys VALUES ('old','new',now()-interval '1 hour')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Prune(ctx, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.db.QueryRow(ctx, "SELECT count(*) FROM compacted_keys").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}
