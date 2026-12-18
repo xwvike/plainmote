@@ -37,9 +37,9 @@ func must(t *testing.T, err error) {
 }
 
 type fixture struct {
-	db                                    *store.Store
-	user                                  store.User
-	base, project, private, session, csrf string
+	db                                             *store.Store
+	user                                           store.User
+	base, project, private, session, csrf, testDSN string
 }
 
 func start(t *testing.T) *fixture {
@@ -53,7 +53,8 @@ func start(t *testing.T) *fixture {
 	key := make([]byte, 32)
 	_, err = rand.Read(key)
 	must(t, err)
-	db, err := store.OpenWithOptions(ctx, testsupport.DatabaseURL(t), key, s3, store.Options{InlineText: os.Getenv("PLAINMOTE_TEST_INLINE_TEXT") == "1"})
+	dsn := testsupport.DatabaseURL(t)
+	db, err := store.OpenWithOptions(ctx, dsn, key, s3, store.Options{InlineText: os.Getenv("PLAINMOTE_TEST_INLINE_TEXT") == "1"})
 	must(t, err)
 	t.Cleanup(db.Close)
 	u, err := db.UpsertUser(ctx, "100", "alice", "Alice", "")
@@ -74,7 +75,7 @@ func start(t *testing.T) *fixture {
 	srv.Config.Handler = web.New(web.Config{PublicURL: base, SessionTTL: time.Hour, MaxContent: 10 << 20, MCPCollaboration: true}, db, nil).Handler()
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &fixture{db, u, base, root.ID, private.ID, session, csrf}
+	return &fixture{db, u, base, root.ID, private.ID, session, csrf, dsn}
 }
 
 type credentials struct{ Client, Access, Refresh string }
