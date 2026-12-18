@@ -115,3 +115,53 @@ func TestInlineSealAndDelete(t *testing.T) {
 	}
 	checkInlineRows(t, db, 0)
 }
+
+func TestInlineQuotaRollbackAndHistoryRetention(t *testing.T) {
+	db, u, r := testDatabase(t)
+	db.inlineText = true
+	ctx := context.Background()
+	for i := range HistoryKeep + 3 {
+		save(t, db, u, r, string(rune('a'+i)))
+	}
+	checkInlineRows(t, db, HistoryKeep+1)
+	if n := db.blobs.(*memoryBlobs).Count(); n != 0 {
+		t.Fatalf("initial object not trimmed: %d", n)
+	}
+	setPlanLimits(t, db, 10, 64)
+	before, data := readCurrent(t, db, u, r.ID)
+	if err := db.UpdateResource(ctx, u.ID, r.ID, r.Name, r.Filename, bytes.Repeat([]byte("z"), 65), ""); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatalf("expected quota refusal, got %v", err)
+	}
+	checkInlineRows(t, db, HistoryKeep+1)
+	after, got := readCurrent(t, db, u, r.ID)
+	if after.ContentKey != before.ContentKey || after.Version != before.Version || got != data {
+		t.Fatal("quota failure changed the head")
+	}
+	save(t, db, u, r, string(bytes.Repeat([]byte("x"), 64)))
+	checkInlineRows(t, db, 1)
+	usage, err := db.UsageForUser(ctx, u.ID)
+	if err != nil || usage.StorageBytes != 64 || usage.HistoryBytes != 0 {
+		t.Fatalf("quota after trim: %+v %v", usage, err)
+	}
+}
+
+func TestInlineQuickShareStaysInBucket(t *testing.T) {
+	db, u, _ := testDatabase(t)
+	db.inlineText = true
+	ctx := context.Background()
+	r, _, err := db.CreateQuickShare(ctx, u.ID, "sample.txt", []byte("example"), time.Hour, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inlineKey(r.ContentKey) {
+		t.Fatal("quick share unexpectedly in PostgreSQL")
+	}
+	if err = db.UpdateResource(ctx, u.ID, r.ID, r.Name, r.Filename, []byte("changed"), ""); !errors.Is(err, errQuickShareReadOnly) {
+		t.Fatalf("quick share write: %v", err)
+	}
+	checkInlineRows(t, db, 0)
+	body, err := db.ReadContent(ctx, r)
+	if err != nil || string(body) != "example" {
+		t.Fatalf("quick share: %q %v", body, err)
+	}
+}
