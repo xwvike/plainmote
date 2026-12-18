@@ -157,6 +157,7 @@ Optional:
 | `PLAINMOTE_TRUSTED_PROXIES` | empty | Trusted proxy IPs or CIDRs, comma-separated (section 5) |
 | `PLAINMOTE_VISITOR_LOCATION` | empty | `cloudflare` records visitors' approximate location in the access history from Cloudflare's location headers (section 5) |
 | `PLAINMOTE_SESSION_TTL` | `720h` | Sign-in session lifetime |
+| `PLAINMOTE_INLINE_TEXT` | `false` | Store newly written nonempty UTF-8 text up to 64 KiB in PostgreSQL. Read the rollback notes below first. |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | Size limit for one piece of content |
 | `PLAINMOTE_LOG_RETENTION` | `720h` | How long access history is kept; `0` keeps it forever |
 | `PLAINMOTE_REGISTRATION_MODE` | `closed` | `open` or `closed` to new accounts |
@@ -287,3 +288,9 @@ Access history is kept for 30 days by default (`PLAINMOTE_LOG_RETENTION`). Ordin
 Compose limits each container's logs to 3 files of 10 MiB. The host's journald should also set `SystemMaxUse` and `SystemKeepFree`, otherwise system logs can still fill the root partition.
 
 Run `pg_dump -Fc` at least daily and check each backup with `pg_restore --list`. A backup on the database's own disk covers accidental deletion and logical damage, not the loss of the disk or the VPS; production backups should also be copied, with separate credentials, to another machine or independent object storage.
+
+## Small text storage and rollback
+
+Object storage remains the default. With PLAINMOTE_INLINE_TEXT enabled, the application can commit eligible bodies and metadata together on ordinary creates, content changes and version restores. Direct object uploads, encrypted content, quick shares and existing files are not migrated automatically. Quotas and history retention still apply. Check database disk, WAL and backup capacity first. Restrict access to the database and backups as they can contain plaintext.
+
+Back up the database and objects and upgrade all instances before enabling. Turning the flag off stops new inline writes and preserves reads on compatible builds. Older builds cannot read inline bodies. For rollback keep a compatible reader. If restoring pre-upgrade backups, restore matching objects and separately preserve and reconcile later writes.

@@ -59,7 +59,7 @@ func Run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	db, err := store.Open(ctx, cfg.DatabaseURL, cfg.TokenKey, blobs)
+	db, err := store.OpenWithOptions(ctx, cfg.DatabaseURL, cfg.TokenKey, blobs, store.Options{InlineText: cfg.InlineText})
 	if err != nil {
 		return err
 	}

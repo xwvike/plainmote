@@ -38,6 +38,7 @@ type Config struct {
 	SessionTTL      time.Duration
 	LogRetention    time.Duration
 	MaxContent      int64
+	InlineText      bool
 	// A sign-in provider is offered only with both its client ID and secret.
 	GitHubID         string
 	GitHubSecret     string
@@ -161,6 +162,10 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.MaxContent = int64(maxContentMiB) << 20
+	cfg.InlineText, err = parseBool("PLAINMOTE_INLINE_TEXT", false)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg.TokenKey, err = parseSecretKey(os.Getenv("PLAINMOTE_TOKEN_KEY"))
 	if err != nil {
 		return Config{}, err

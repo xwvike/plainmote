@@ -232,3 +232,14 @@ func TestLoadDevLoginRequiresLoopbackHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineTextRequiresOptIn(t *testing.T) {
+	setRequiredEnvironment(t)
+	for _, s := range []string{"", "false", "true", "bad"} {
+		t.Setenv("PLAINMOTE_INLINE_TEXT", s)
+		cfg, err := Load()
+		if (err != nil) != (s == "bad") || cfg.InlineText != (s == "true") {
+			t.Errorf("flag %q: enabled=%v err=%v", s, cfg.InlineText, err)
+		}
+	}
+}

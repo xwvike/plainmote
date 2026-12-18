@@ -157,6 +157,7 @@ Google 登录是可选的，可以和 GitHub 同时用，也可以单独用。�
 | `PLAINMOTE_TRUSTED_PROXIES` | 空 | 可信代理的 IP 或 CIDR，逗号分隔（见第 5 节） |
 | `PLAINMOTE_VISITOR_LOCATION` | 空 | 设为 `cloudflare` 时，按 Cloudflare 的位置请求头在访问记录中记下访问者的大致位置（见第 5 节） |
 | `PLAINMOTE_SESSION_TTL` | `720h` | 登录会话有效期 |
+| `PLAINMOTE_INLINE_TEXT` | `false` | 将新写入的非空 UTF-8 小文本（最多 64 KiB）存入 PostgreSQL。开启前阅读下方回滚说明。 |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | 单份内容的大小上限 |
 | `PLAINMOTE_LOG_RETENTION` | `720h` | 访问记录保留时长，`0` 表示一直保留 |
 | `PLAINMOTE_REGISTRATION_MODE` | `closed` | 是否开放新账号注册：`open` 或 `closed` |
@@ -287,3 +288,9 @@ journalctl --disk-usage
 Compose 已把每个容器的日志限制为 3 个文件、每个 10 MiB。宿主机的 journald 也要设置 `SystemMaxUse` 和 `SystemKeepFree`，否则系统日志仍可能占满根分区。
 
 数据库至少每天执行一次 `pg_dump -Fc`，并用 `pg_restore --list` 确认备份可读。和数据库在同一块磁盘上的备份只能应对误删和逻辑损坏，应对不了磁盘或 VPS 丢失；生产备份还要用单独的凭据复制到另一台机器或独立的对象存储。
+
+## 小文本存储和回滚
+
+默认继续使用对象存储。开启 PLAINMOTE_INLINE_TEXT 后，普通资源通过应用创建、改写正文或恢复版本时，符合条件的小文本和对应元数据在同一事务内写入。直传对象、加密内容、快速分享和原有文件不会自动迁移。存储配额与历史保留策略不变。开启前检查数据库磁盘、WAL 和备份余量。数据库及其备份可能包含明文正文，请限制访问。
+
+先备份数据库与对象存储，在全部实例升级后再开启。关闭开关只影响后续写入，新版仍能读取已入库的正文。旧版无法读取这些正文，不能直接降级。回滚应用时优先保留兼容读取的版本。若必须恢复升级前的备份，需同时恢复匹配的对象，另行保全和核对备份之后的写入。
