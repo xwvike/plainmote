@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -201,4 +202,41 @@ func TestRunnerShutdownRelease(t *testing.T) {
 		t.Fatal("task was not returned intact")
 	}
 	dev.pick(t)
+}
+
+// Hold an authenticated long poll against the real web handler while
+// measuring the standalone process. A stub would leave evidence if spawned.
+func TestRunnerIdle(t *testing.T) {
+	if os.Getenv("PLAINMOTE_MEASURE_IDLE") != "1" {
+		t.Skip("optional local process measurement")
+	}
+	f := start(t)
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "plainmote-agent")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "./cmd/plainmote-agent")
+	build.Dir = "../.."
+	must(t, build.Run())
+	marker := filepath.Join(dir, "spawned")
+	must(t, os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\ntouch \""+marker+"\"\n"), 0700))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "-session", runnerSession(t, f), "-model", "claude")
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	must(t, cmd.Start())
+	for range 3 {
+		time.Sleep(6 * time.Second)
+		data, err := exec.CommandContext(ctx, "ps", "-o", "rss=", "-p", strconv.Itoa(cmd.Process.Pid)).Output()
+		must(t, err)
+		t.Logf("worker RSS %s KiB", strings.TrimSpace(string(data)))
+	}
+	must(t, cmd.Process.Signal(syscall.SIGTERM))
+	must(t, cmd.Wait())
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("model started on idle")
+	}
+	n := f.polls.Load()
+	t.Logf("discovery calls in 18 seconds: %d", n)
+	if n < 2 || n > 4 {
+		t.Fatal("unexpected poll rate")
+	}
 }

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ func must(t *testing.T, err error) {
 }
 
 type fixture struct {
+	polls                                          *atomic.Int32
 	db                                             *store.Store
 	user                                           store.User
 	base, project, private, session, csrf, testDSN string
@@ -72,10 +74,17 @@ func start(t *testing.T) *fixture {
 	must(t, err)
 	srv := httptest.NewUnstartedServer(nil)
 	base := "http://" + srv.Listener.Addr().String()
-	srv.Config.Handler = web.New(web.Config{PublicURL: base, SessionTTL: time.Hour, MaxContent: 10 << 20, MCPCollaboration: true}, db, nil).Handler()
+	handler := web.New(web.Config{PublicURL: base, SessionTTL: time.Hour, MaxContent: 10 << 20, MCPCollaboration: true}, db, nil).Handler()
+	polls := new(atomic.Int32)
+	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Mcp-Name") == "discover_tasks" {
+			polls.Add(1)
+		}
+		handler.ServeHTTP(w, r)
+	})
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &fixture{db, u, base, root.ID, private.ID, session, csrf, dsn}
+	return &fixture{polls, db, u, base, root.ID, private.ID, session, csrf, dsn}
 }
 
 type credentials struct{ Client, Access, Refresh string }
