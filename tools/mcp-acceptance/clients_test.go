@@ -170,7 +170,7 @@ func (f *fixture) developer(t *testing.T, cred credentials) client {
 	t.Cleanup(func() { s.Close() })
 	list, err := s.ListTools(t.Context(), nil)
 	must(t, err)
-	if len(list.Tools) != 16 {
+	if len(list.Tools) != 22 {
 		t.Fatalf("Go discovered %d tools", len(list.Tools))
 	}
 	return func(ctx context.Context, name string, args obj) (obj, bool, error) {
@@ -200,7 +200,7 @@ func (f *fixture) reviewer(t *testing.T, cred credentials) client {
 		Error string
 	}
 	must(t, decoder.Decode(&ready))
-	if ready.Tools != 16 {
+	if ready.Tools != 22 {
 		t.Fatalf("TS discovery: %d %s", ready.Tools, ready.Error)
 	}
 	return func(_ context.Context, name string, args obj) (obj, bool, error) {

@@ -58,6 +58,9 @@ func agentTool(name, title, description, scope string, required []string, fields
 }
 
 type agentArgs struct {
+	TaskID   string `json:"task_id"`
+	Revision int64  `json:"revision"`
+	Base     int    `json:"base_version"`
 	Resource string `json:"resource"`
 	Instance string `json:"instance_id"`
 	Request  string `json:"request_id"`
@@ -67,7 +70,7 @@ type agentArgs struct {
 	Ack      string `json:"ack"`
 }
 
-var mcpCollaborationTools = append(mcpTools[:len(mcpTools):len(mcpTools)],
+var mcpAgentTools = append(mcpTools[:len(mcpTools):len(mcpTools)],
 	agentTool("agent_identity", "Identify this connection", "Return this OAuth grant ID, instance and effective token scopes. The instance is self-selected.", "", []string{}, map[string]any{},
 		mcpObjectOut([]string{"agent_id", "instance_id", "scope"}, map[string]any{"agent_id": mcpStringOut, "instance_id": mcpStringOut, "folder_id": mcpStringOut, "scope": mcpStringOut}), readOnlyTool, (*App).agentIdentity),
 	agentTool("append_resource", "Append text", "Append 1–65536 UTF-8 bytes exactly, including any desired newline. Shared files update immediately. Use a fresh UUID per operation. Retry only identical arguments within 24 hours.", store.OAuthScopeAppend, []string{"resource", "request_id", "text"},
@@ -112,6 +115,8 @@ func (a *App) agentAck(x mcpExchange, agent store.Agent, in agentArgs) (mcpOutco
 }
 func agentProblem(err error) (mcpOutcome, error) {
 	switch {
+	case errors.Is(err, store.ErrTaskConflict):
+		return mcpProblem("task_conflict: stop work and rediscover available tasks.")
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrNotAppendable):
 		return mcpProblem("Resource unavailable for collaboration.")
 	case errors.Is(err, store.ErrAppendConflict):

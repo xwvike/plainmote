@@ -207,7 +207,10 @@ func (a *App) mcpCallTool(w http.ResponseWriter, x mcpExchange, req rpcRequest, 
 		a.mcpFail(w, req, http.StatusOK, rpcInvalidParams, "Unknown tool: "+clipText(params.Name, 100), nil)
 		return
 	}
-	if tool.scope != "" && !x.access.Has(tool.scope) {
+	for _, scope := range strings.Fields(tool.scope) {
+		if x.access.Has(scope) {
+			continue
+		}
 		// The client can ask its user for more: the challenge names the
 		// scope that would do, as the step-up flow expects.
 		wanted, _ := store.NormalizeOAuthScope(x.access.Scope + " " + tool.scope)
