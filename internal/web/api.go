@@ -34,6 +34,7 @@ const (
 // apiLimits brakes guessing and floods. Counts are per address, and per token
 // for an authenticated caller.
 type apiLimits struct {
+	shareWrites  *windowLimiter
 	authFailures *windowLimiter // bad tokens, per address
 	requests     *windowLimiter // calls, per token
 	apiShares    *windowLimiter // share links made via HTTP API, per token
@@ -57,6 +58,7 @@ type apiLimits struct {
 
 func newAPILimits() *apiLimits {
 	return &apiLimits{
+		shareWrites:     newWindowLimiter(60, time.Minute),
 		authFailures:    newWindowLimiter(30, time.Minute),
 		requests:        newWindowLimiter(300, time.Minute),
 		apiShares:       newWindowLimiter(60, time.Hour),

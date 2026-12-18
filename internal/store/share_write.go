@@ -4,6 +4,7 @@ import (
 	"context"
 	"path"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -87,4 +88,23 @@ func (d *Store) AppendShared(ctx context.Context, token, requestID string, data 
 		return AppendResult{}, err
 	}
 	return d.appendResource(ctx, s.resource.OwnerID, s.resource.ID, requestID, data, maxContent, s)
+}
+
+// EditShared replaces only the body, never the resource metadata or link terms.
+func (d *Store) EditShared(ctx context.Context, token string, base int, data []byte, maxContent int64, meta RequestMeta) (SaveResult, error) {
+	if int64(len(data)) > maxContent || len(data) > maxAppendDocument {
+		return SaveResult{}, ErrAppendLimit
+	}
+	if len(data) == 0 || !utf8.Valid(data) || !likelyText(string(data)) {
+		return SaveResult{}, ErrNotAppendable
+	}
+	s, err := d.shareTarget(ctx, token, "edit", meta)
+	if err != nil {
+		return SaveResult{}, err
+	}
+	r := s.resource
+	if base <= 0 || r.Version != base {
+		return SaveResult{}, ErrVersionConflict
+	}
+	return d.saveResource(ctx, r.OwnerID, r.ID, r, ResourceEdit{Name: r.Name, Filename: r.Filename, Content: data, ContentEncoding: defaultTextEncoding, BaseVersion: base, share: s}, true)
 }
