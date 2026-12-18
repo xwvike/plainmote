@@ -12,6 +12,10 @@ import (
 
 const MaxAppendBytes = 64 << 10
 
+// Bound the memory needed by a maintenance rewrite, even on deployments
+// configured for larger binary files.
+const maxAppendDocument = 10 << 20
+
 var (
 	ErrAppendConflict = errors.New("idempotency key already used for different content")
 	ErrAppendLimit    = errors.New("append exceeds size or record limit")
@@ -76,7 +80,7 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 			return err
 		}
 		size := head.Size + int64(len(data))
-		if size > maxContent {
+		if size > maxContent || size > maxAppendDocument {
 			return ErrAppendLimit
 		}
 		if size > limit.StorageBytes-usage.StorageBytes {

@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"plainmote/internal/blob"
 )
@@ -215,5 +218,52 @@ func TestMigrationRacesWithSeal(t *testing.T) {
 	current, err := db.ResourceForOwner(ctx, u.ID, r.ID)
 	if err != nil || !current.Sealed() {
 		t.Fatalf("sealed head changed: %v", err)
+	}
+}
+
+func TestLocalMigrationWithAppends(t *testing.T) {
+	db, u := localStorage(t, false)
+	ctx := context.Background()
+	r, err := db.CreateResource(ctx, u.ID, "text", "text.md", []byte("base"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(text string) {
+		if _, err := db.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), []byte(text), 1<<20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(" plus")
+	migrateBatch(t, db, "inline", true, 10, 1)
+	checkInlineRows(t, db, 1)
+	if _, got := readCurrent(t, db, u, r.ID); got != "base plus" {
+		t.Fatal(got)
+	}
+	add(" again")
+	save(t, db, u, r, "next")
+	add(strings.Repeat("X", MaxAppendBytes))
+	page, err := db.ReadIncrement(ctx, u.ID, r.ID, "", 4)
+	if err != nil || page.Text != "next" {
+		t.Fatal(page, err)
+	}
+	migrateBatch(t, db, "object", true, 10, 2)
+	migrateBatch(t, db, "object", false, 10, 0)
+	checkInlineRows(t, db, 0)
+	var n int
+	if err := db.db.QueryRow(ctx, "SELECT count(*) FROM content_appends").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("tail count %d %v", n, err)
+	}
+	if _, err := db.Prune(ctx, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	next, err := db.ReadIncrement(ctx, u.ID, r.ID, page.Cursor, MaxAppendBytes)
+	if err != nil || next.Text != strings.Repeat("X", MaxAppendBytes) {
+		t.Fatal("cursor invalidated", err)
+	}
+	if _, err := db.RestoreVersion(ctx, u.ID, r.ID, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, got := readCurrent(t, db, u, r.ID); got != "base plus again" {
+		t.Fatal(got)
 	}
 }

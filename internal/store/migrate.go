@@ -32,6 +32,8 @@ type bodyRef struct {
 	Size                                 int64
 	Version                              int
 	History                              bool
+	Tail                                 int64
+	ToObject                             bool
 }
 
 // MigrateBodies works on an initialized database in a maintenance window.
@@ -48,15 +50,15 @@ func (d *Store) MigrateBodies(ctx context.Context, m Migration) (MigrationReport
  UNION ALL
  SELECT resource_id,content_key,content_sha256,content_type,content_encoding,content_size,version,true,sealed_meta,append_bytes FROM resource_versions
  )
- SELECT b.id,r.owner_id,b.content_key,b.content_sha256,b.content_type,b.content_encoding,b.content_size,b.version,b.history
+ SELECT b.id,r.owner_id,b.content_key,b.content_sha256,b.content_type,b.content_encoding,b.content_size,b.version,b.history,b.append_bytes,NOT $1
  FROM bodies b JOIN resources r ON r.id=b.id
- WHERE b.append_bytes=0 AND CASE WHEN $1 THEN
+ WHERE CASE WHEN $1 THEN
  b.content_key<>'' AND b.content_key NOT LIKE 'pg:%'
  AND r.owner_id<>$2 AND r.expires_at IS NULL AND r.deleted_at IS NULL AND r.taken_down_at IS NULL
  AND r.sealed_key IS NULL AND b.sealed_meta IS NULL
  AND b.content_size BETWEEN 1 AND $3 AND b.content_encoding='utf-8'
  AND (lower(split_part(b.content_type,';',1)) LIKE 'text/%' OR lower(split_part(b.content_type,';',1)) IN ('application/json','application/yaml','application/toml','application/xml'))
- ELSE b.content_key LIKE 'pg:%' END
+ ELSE b.content_key LIKE 'pg:%' OR b.append_bytes>0 END
  ORDER BY b.id,b.version LIMIT $4`, m.To == "inline", AnonymousUserID, maxInlineBytes, m.Limit)
 	if err != nil {
 		return report, err
@@ -81,16 +83,26 @@ func (d *Store) MigrateBodies(ctx context.Context, m Migration) (MigrationReport
 }
 
 func (d *Store) checkedBody(ctx context.Context, key string, ref bodyRef) ([]byte, error) {
-	rc, _, err := d.openBody(ctx, key, nil)
+	tail := int64(0)
+	if key == ref.Key {
+		tail = ref.Tail
+	}
+	if ref.Size <= 0 || ref.Size > maxAppendDocument || ref.Tail == 0 && ref.Size > maxInlineBytes {
+		return nil, errors.New("invalid body size")
+	}
+	rc, _, err := d.openSnapshot(ctx, key, ref.Size, tail, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer rc.Close()
-	b, err := io.ReadAll(io.LimitReader(rc, maxInlineBytes+1))
+	var buf bytes.Buffer
+	buf.Grow(int(ref.Size) + 1)
+	_, err = io.Copy(&buf, io.LimitReader(rc, ref.Size+1))
+	b := buf.Bytes()
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(b)) != ref.Size || len(b) > maxInlineBytes || len(b) == 0 || ref.Hash != "" && contentSHA256(b) != ref.Hash {
+	if int64(len(b)) != ref.Size || ref.Hash != "" && contentSHA256(b) != ref.Hash {
 		return nil, errors.New("body size or checksum mismatch")
 	}
 	return b, nil
@@ -106,7 +118,7 @@ func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
 		return err
 	}
 	key := contentKey(ref.ID)
-	if inlineKey(ref.Key) {
+	if ref.ToObject {
 		// Register before PUT so a killed worker leaves a recoverable key.
 		// Claim the unexpired reservation in the same transaction as the switch.
 		if _, err := d.db.Exec(ctx, `INSERT INTO blob_garbage(key,since,not_before)
@@ -139,7 +151,7 @@ func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `SELECT true FROM resources WHERE id=$1 AND owner_id=$2
- AND ($3 OR (deleted_at IS NULL AND expires_at IS NULL AND sealed_key IS NULL AND taken_down_at IS NULL)) FOR UPDATE`, ref.ID, ref.Owner, inlineKey(ref.Key)).Scan(&ok); err != nil {
+ AND ($3 OR (deleted_at IS NULL AND expires_at IS NULL AND sealed_key IS NULL AND taken_down_at IS NULL)) FOR UPDATE`, ref.ID, ref.Owner, ref.ToObject).Scan(&ok); err != nil {
 			return err
 		}
 		if !inlineKey(key) {
@@ -154,12 +166,12 @@ func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
 		if err := publishBody(ctx, tx, key, body); err != nil {
 			return err
 		}
-		query := "UPDATE resources SET content_key=$1 WHERE id=$2"
+		query := "UPDATE resources SET content_key=$1,content_sha256=$10 WHERE id=$2"
 		if ref.History {
-			query = "UPDATE resource_versions SET content_key=$1 WHERE resource_id=$2"
+			query = "UPDATE resource_versions SET content_key=$1,content_sha256=$10 WHERE resource_id=$2"
 		}
-		tag, err := tx.Exec(ctx, query+` AND append_bytes=0 AND version=$3 AND content_key=$4 AND content_size=$5 AND content_sha256=$6 AND content_type=$7 AND content_encoding=$8`,
-			key, ref.ID, ref.Version, ref.Key, ref.Size, ref.Hash, ref.Type, ref.Encoding)
+		tag, err := tx.Exec(ctx, query+` AND append_bytes=$9 AND version=$3 AND content_key=$4 AND content_size=$5 AND content_sha256=$6 AND content_type=$7 AND content_encoding=$8`,
+			key, ref.ID, ref.Version, ref.Key, ref.Size, ref.Hash, ref.Type, ref.Encoding, ref.Tail, contentSHA256(body))
 		if err != nil {
 			return err
 		}
