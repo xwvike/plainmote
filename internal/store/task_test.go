@@ -230,3 +230,29 @@ func TestTaskFolderBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskRevoke(t *testing.T) {
+	d, u, r, a, b := taskSetup(t)
+	ctx := t.Context()
+	task, err := d.PublishTask(ctx, u.ID, r.ID, r.Version, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := d.ChangeLease(ctx, u.ID, r.ID, "claim", command(task), b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.RevokeOAuthGrant(ctx, u.ID, b.access.GrantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.CompleteTask(ctx, u.ID, r.ID, command(held), []byte("late"), 1024, b); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	tasks, err := d.DiscoverTasks(ctx, u.ID, a)
+	if err != nil || len(tasks) != 1 || tasks[0].Revision <= held.Revision {
+		t.Fatal(tasks, err)
+	}
+	if _, err = d.ChangeLease(ctx, u.ID, r.ID, "claim", command(tasks[0]), a); err != nil {
+		t.Fatal(err)
+	}
+}

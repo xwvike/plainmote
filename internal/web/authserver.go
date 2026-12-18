@@ -476,6 +476,7 @@ func (a *App) renderConsent(w http.ResponseWriter, r *http.Request, user User, r
 		return
 	}
 	data := a.basePage(r, user)
+	data.MCPCollaboration = a.cfg.MCPCollaboration
 	data.FolderOptions = buildFolderOptions(folders)
 	paths := map[string]string{}
 	for i, f := range data.FolderOptions {

@@ -48,6 +48,10 @@
           {{if .Request.Has "read"}}<li>{{tr $.Locale "oauth_can_read"}}</li>{{end}}
           {{if .Request.Has "append"}}<li>{{tr $.Locale "oauth_can_append"}}</li>{{end}}
           {{if .Request.Has "write"}}<li>{{tr $.Locale "oauth_can_write"}}</li>{{end}}
+          {{if $.MCPCollaboration}}
+          {{if .Request.Has "write"}}<li>{{tr $.Locale "oauth_publish_task"}}</li>{{end}}
+          {{if and (.Request.Has "read") (.Request.Has "append")}}<li>{{tr $.Locale "oauth_work_task"}}</li>{{end}}
+          {{end}}
           {{if .Request.Has "share"}}<li>{{tr $.Locale "oauth_can_share"}}</li>{{end}}
           </ul>
           <b>{{tr $.Locale "device_cannot"}}</b>

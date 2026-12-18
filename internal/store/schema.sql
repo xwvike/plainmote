@@ -747,3 +747,16 @@ DROP TRIGGER IF EXISTS invalidate_agent_task ON resources;
 CREATE TRIGGER invalidate_agent_task AFTER UPDATE OF folder_id,deleted_at,taken_down_at ON resources
 FOR EACH ROW WHEN (OLD.folder_id IS DISTINCT FROM NEW.folder_id OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at OR OLD.taken_down_at IS DISTINCT FROM NEW.taken_down_at)
 EXECUTE FUNCTION invalidate_agent_task();
+
+-- All revocation paths (including refresh-token reuse) delete the grant.
+CREATE INDEX IF NOT EXISTS agent_tasks_holder_idx ON agent_tasks(holder) WHERE deadline IS NOT NULL;
+CREATE OR REPLACE FUNCTION release_agent_leases() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ UPDATE agent_tasks SET holder=NULL,instance=NULL,deadline=NULL,revision=revision+1
+ WHERE holder=OLD.id AND deadline IS NOT NULL;
+ RETURN OLD;
+END;
+$$;
+DROP TRIGGER IF EXISTS release_agent_leases ON oauth_grants;
+CREATE TRIGGER release_agent_leases AFTER DELETE ON oauth_grants
+FOR EACH ROW EXECUTE FUNCTION release_agent_leases();
