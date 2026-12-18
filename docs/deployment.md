@@ -330,3 +330,7 @@ Set `PLAINMOTE_APPEND_COMPACTION=true` after upgrading all instances. This defau
 #### Downgrade
 
 Disable MCP collaboration, compaction, append API and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
+
+### MCP folder access
+
+Drain old instances before routing consent or resource moves to the new release. Project authorization codes and tokens use a separate lookup format that old servers cannot resolve. Older servers can still accept a consent form without enforcing the selected folder, and do not revoke project links when moving files. Before downgrading, review project-issued public links and revoke any that should no longer work. Disabling collaboration alone leaves ordinary MCP tools available. See [folder access](mcp.md#folder-access).
