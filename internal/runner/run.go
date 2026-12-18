@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"log"
 	"math/rand/v2"
 	"time"
 	"unicode/utf8"
@@ -33,7 +34,21 @@ func pause(ctx context.Context, d time.Duration) bool {
 func (c *Client) Run(ctx context.Context, handle Handler) error {
 	delay := time.Second
 	verified := false
+	var starts []time.Time
+	limited := func(ctx context.Context, text string) (string, error) {
+		starts = append(starts, time.Now())
+		log.Print("task started")
+		return handle(ctx, text)
+	}
 	for ctx.Err() == nil {
+		// Never reserve a task while waiting for the rolling model budget.
+		if len(starts) == 12 {
+			pause(ctx, time.Until(starts[0].Add(time.Hour)))
+			starts = starts[1:]
+			if ctx.Err() != nil {
+				break
+			}
+		}
 		start := time.Now()
 		var err error
 		if !verified {
@@ -45,7 +60,10 @@ func (c *Client) Run(ctx context.Context, handle Handler) error {
 			err = c.call(ctx, "discover_tasks", object{"wait_seconds": 8}, &batch)
 		}
 		if err == nil && len(batch.Tasks) > 0 {
-			err = c.work(ctx, batch.Tasks[0], handle, 2*time.Minute)
+			err = c.work(ctx, batch.Tasks[0], limited, 2*time.Minute)
+			if err == nil {
+				log.Print("task completed")
+			}
 		}
 		if ctx.Err() != nil {
 			break
@@ -54,6 +72,9 @@ func (c *Client) Run(ctx context.Context, handle Handler) error {
 			return err
 		}
 		if err != nil {
+			if delay == time.Second {
+				log.Print("task or connection unavailable, backing off")
+			}
 			pause(ctx, delay+rand.N(time.Second))
 			delay = min(delay*2, time.Minute)
 			continue
