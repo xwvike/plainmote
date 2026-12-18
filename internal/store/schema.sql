@@ -699,3 +699,18 @@ CREATE TABLE IF NOT EXISTS agent_offsets (
  PRIMARY KEY(grant_id,resource_id,instance_id)
 );
 CREATE INDEX IF NOT EXISTS agent_offsets_resource_idx ON agent_offsets(resource_id);
+
+-- NULL is an explicit account-wide grant. Deleting a project must revoke
+-- the grant and its tokens, never promote the grant to account-wide.
+ALTER TABLE oauth_grants ADD COLUMN IF NOT EXISTS folder_id UUID REFERENCES folders(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS oauth_grants_folder_idx ON oauth_grants(folder_id) WHERE folder_id IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION project_folders(account UUID, root_id UUID)
+RETURNS SETOF UUID LANGUAGE sql STABLE AS $$
+  WITH RECURSIVE tree AS (
+    SELECT id FROM folders WHERE owner_id=account AND id=root_id
+    UNION
+    SELECT f.id FROM folders f JOIN tree t ON f.parent_id=t.id WHERE f.owner_id=account
+  )
+  SELECT id FROM tree
+$$;

@@ -269,6 +269,7 @@ SELECT id, kind, name, client_uri, redirect_uris, created_at, fetched_at FROM oa
 // OAuthAuthorization is a consent as the account gave it: which client, for
 // what, and where the code goes.
 type OAuthAuthorization struct {
+	FolderID      string
 	UserID        string
 	Client        OAuthClient
 	Scope         string
@@ -280,7 +281,7 @@ type OAuthAuthorization struct {
 // CreateOAuthCode records a consent as a new grant and returns its one
 // authorization code. A suspended account gets nothing.
 func (d *Store) CreateOAuthCode(ctx context.Context, authz OAuthAuthorization, now time.Time) (string, error) {
-	if !validUUIDs(authz.UserID) {
+	if !validUUIDs(authz.UserID) || (authz.FolderID != "" && !validUUIDs(authz.FolderID)) {
 		return "", ErrNotFound
 	}
 	scope, ok := NormalizeOAuthScope(authz.Scope)
@@ -293,11 +294,12 @@ func (d *Store) CreateOAuthCode(ctx context.Context, authz OAuthAuthorization, n
 	}
 	expires := now.Add(OAuthCodeLifetime)
 	tag, err := d.db.Exec(ctx, `
-INSERT INTO oauth_grants(id, user_id, client_id, client_name, scope, resource, redirect_uri, code_hash, code_challenge, code_expires_at, created_at, expires_at)
-SELECT $1, u.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $10
+INSERT INTO oauth_grants(id, user_id, client_id, client_name, scope, resource, redirect_uri, code_hash, code_challenge, code_expires_at, created_at, expires_at, folder_id)
+SELECT $1, u.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $10, NULLIF($12,'')::uuid
 FROM users u WHERE u.id = $2 AND u.suspended_at IS NULL
+ AND ($12='' OR EXISTS (SELECT FROM folders WHERE id=NULLIF($12,'')::uuid AND owner_id=u.id))
 `, uuid.NewString(), authz.UserID, authz.Client.ID, authz.Client.Name, scope, authz.Resource, authz.RedirectURI,
-		hashToken(code), authz.CodeChallenge, expires, now)
+		hashToken(code), authz.CodeChallenge, expires, now, authz.FolderID)
 	if err != nil {
 		return "", fmt.Errorf("save grant: %w: %w", ErrInternal, err)
 	}
@@ -494,6 +496,7 @@ VALUES($1, $3, 'access', $4, $6, $7), ($2, $3, 'refresh', $5, $6, $8)
 // OAuthAccess is what an access token allows: one client, one resource, the
 // scope it was issued with.
 type OAuthAccess struct {
+	FolderID   string
 	tokenHash  string
 	GrantID    string
 	ClientID   string
@@ -516,13 +519,13 @@ func (d *Store) OAuthAccessUser(ctx context.Context, token, ip string, now time.
 	access := OAuthAccess{tokenHash: hashToken(token)}
 	var lastUsed pgtype.Timestamptz
 	err := d.db.QueryRow(ctx, `
-SELECT t.scope, g.id, g.client_id, g.client_name, g.resource, g.last_used_at,
+SELECT COALESCE(g.folder_id::text,''), t.scope, g.id, g.client_id, g.client_name, g.resource, g.last_used_at,
        u.id, COALESCE(u.github_id, ''), u.login, u.name, u.avatar_url
 FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
 JOIN users u ON u.id = g.user_id
 WHERE t.token_hash = $1 AND t.kind = 'access' AND t.expires_at > $2 AND u.suspended_at IS NULL
-`, hashToken(token), now).Scan(&access.Scope, &access.GrantID, &access.ClientID, &access.ClientName, &access.Resource,
+`, hashToken(token), now).Scan(&access.FolderID, &access.Scope, &access.GrantID, &access.ClientID, &access.ClientName, &access.Resource,
 		&lastUsed, &user.ID, &user.GitHubID, &user.Login, &user.Name, &user.AvatarURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, OAuthAccess{}, ErrNotFound
@@ -561,6 +564,7 @@ WHERE t.token_hash = $1 AND g.id = t.grant_id AND g.client_id = $2
 
 // OAuthGrant is one consent as the account's authorized apps list shows it.
 type OAuthGrant struct {
+	FolderID    string
 	ID          string
 	ClientID    string
 	ClientKind  string
@@ -583,7 +587,7 @@ func (d *Store) ListOAuthGrants(ctx context.Context, userID string, now time.Tim
 		return nil, ErrNotFound
 	}
 	rows, err := d.db.Query(ctx, `
-SELECT g.id, g.client_id, c.kind, g.client_name, g.scope, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at, g.last_used_ip
+SELECT COALESCE(g.folder_id::text,''),g.id, g.client_id, c.kind, g.client_name, g.scope, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at, g.last_used_ip
 FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
 WHERE g.user_id = $1 AND g.code_used_at IS NOT NULL AND g.expires_at > $2
 ORDER BY g.created_at DESC
@@ -596,7 +600,7 @@ ORDER BY g.created_at DESC
 	for rows.Next() {
 		var grant OAuthGrant
 		var lastUsed pgtype.Timestamptz
-		if err := rows.Scan(&grant.ID, &grant.ClientID, &grant.ClientKind, &grant.ClientName, &grant.Scope, &grant.RedirectURI,
+		if err := rows.Scan(&grant.FolderID, &grant.ID, &grant.ClientID, &grant.ClientKind, &grant.ClientName, &grant.Scope, &grant.RedirectURI,
 			&grant.CreatedAt, &grant.ExpiresAt, &lastUsed, &grant.LastUsedIP); err != nil {
 			return nil, fmt.Errorf("list grants: %w: %w", ErrInternal, err)
 		}
