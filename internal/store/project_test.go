@@ -315,3 +315,24 @@ func TestProjectParallelAcknowledgementsAndQuota(t *testing.T) {
 		t.Fatal("partial write")
 	}
 }
+
+func TestProjectCredentialsFailClosedOnOlderReaders(t *testing.T) {
+	d, u, _ := testDatabase(t)
+	ctx := context.Background()
+	folder, err := d.CreateFolder(ctx, u.ID, "", "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, a := projectGrant(t, d, u, folder.ID, "read")
+	var hidden bool
+	if err := d.db.QueryRow(ctx, `SELECT code_hash LIKE 'project:%' AND NOT EXISTS(
+ SELECT FROM oauth_tokens WHERE token_hash IN ($2,$3)) FROM oauth_grants WHERE id=$1`, a.GrantID, hashToken(tokens.AccessToken), hashToken(tokens.RefreshToken)).Scan(&hidden); err != nil || !hidden {
+		t.Fatal("legacy lookup matched", err)
+	}
+	if err := d.RevokeOAuthToken(ctx, tokens.RefreshToken, a.ClientID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.OAuthAccessUser(ctx, tokens.AccessToken, "", time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+}
