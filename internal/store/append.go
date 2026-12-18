@@ -116,6 +116,10 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, size)
 		}
 
+		// An append-only grant must never evict another resource's history.
+		if agent != nil && !agent.access.Has(OAuthScopeWrite) && usage.HistoryBytes > limit.StorageBytes-usage.StorageBytes-size {
+			return ErrAppendLimit
+		}
 		sealed, err := d.cipher.seal(digest)
 		if err != nil {
 			return err

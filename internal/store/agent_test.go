@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -160,6 +161,71 @@ func TestAgentProgress(t *testing.T) {
 	}
 	if !errors.Is(ack(a, fresh), ErrNotFound) {
 		t.Fatal("revoked")
+	}
+	var n int
+	if err := d.db.QueryRow(ctx, "SELECT count(*) FROM agent_offsets").Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestAgentHistoryAndRestart(t *testing.T) {
+	ctx := context.Background()
+	url, objects := testDatabaseURL(t), newMemoryBlobs()
+	open := func() *Store {
+		d, err := Open(ctx, url, bytes.Repeat([]byte{7}, 32), objects)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(d.Close)
+		return d
+	}
+	d := open()
+	u, err := d.UpsertUser(ctx, "100", "alice", "Alice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := d.CreateResource(ctx, u.ID, "file", "log.txt", []byte("original"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(t, d, u, r, "log")
+	a := testAgent(t, d, u, "read append")
+	setPlanLimits(t, d, 10, 11)
+	key := uuid.NewString()
+	add := func() (AppendResult, error) { return d.AppendAsAgent(ctx, u.ID, r.ID, key, []byte("entry"), 1024, a) }
+	if _, err := add(); !errors.Is(err, ErrAppendLimit) {
+		t.Fatal("evicted history", err)
+	}
+	if n, err := d.HistoryCount(ctx, u.ID, r.ID); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	setPlanLimits(t, d, 10, 1024)
+	if v, err := add(); err != nil || v.Replayed {
+		t.Fatal(v, err)
+	}
+	p, err := d.ReadAgentPage(ctx, u.ID, r.ID, a, 4, false)
+	if err != nil || p.Text != "loge" {
+		t.Fatal(err)
+	}
+	if _, err := d.AckAgentPage(ctx, u.ID, r.ID, a, p.Ack); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	d = open()
+	if v, err := add(); err != nil || !v.Replayed {
+		t.Fatal(v, err)
+	}
+	if page, err := d.ReadAgentPage(ctx, u.ID, r.ID, a, 4, false); err != nil || page.Text != "ntry" {
+		t.Fatal(page, err)
+	}
+	if _, err := d.TrashResource(ctx, u.ID, r.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.AckAgentPage(ctx, u.ID, r.ID, a, p.Ack); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err := d.PurgeResource(ctx, u.ID, r.ID); err != nil {
+		t.Fatal(err)
 	}
 	var n int
 	if err := d.db.QueryRow(ctx, "SELECT count(*) FROM agent_offsets").Scan(&n); err != nil || n != 0 {
