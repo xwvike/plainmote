@@ -92,3 +92,40 @@ func checkConditionalShares(t *testing.T, opts store.Options) {
 		t.Fatalf("both 304s must be counted in one row of the access history, found %d in %d", notModified, rows)
 	}
 }
+
+func TestShareAcrossStorageMigration(t *testing.T) {
+	db, u, r := testDatabaseWithOptions(t, store.Options{})
+	ctx := context.Background()
+	link, err := db.CreateShare(ctx, u.ID, r.ID, "poll", time.Hour, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := newTestApp(db)
+	fetch := func(tag string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "https://cfg.test"+shareAddress(link.Token, r.Filename), nil)
+		if tag != "" {
+			req.Header.Set("If-None-Match", tag)
+		}
+		res := httptest.NewRecorder()
+		app.handler.ServeHTTP(res, req)
+		return res
+	}
+	tag := fetch("").Header().Get("ETag")
+	if tag == "" {
+		t.Fatal("no ETag")
+	}
+	for _, to := range []string{"inline", "object"} {
+		if report, err := db.MigrateBodies(ctx, store.Migration{To: to, Apply: true, Limit: 1}); err != nil || report.Moved != 1 {
+			t.Fatalf("%+v %v", report, err)
+		}
+		if res := fetch(tag); res.Code != 304 || res.Body.Len() != 0 {
+			t.Fatalf("validator changed on %s: %d", to, res.Code)
+		}
+		if res := fetch(""); res.Code != 200 || res.Body.String() != "answer=42\n" {
+			t.Fatalf("body after %s: %d %q", to, res.Code, res.Body.String())
+		}
+	}
+	if res := fetch(tag); res.Code != 401 {
+		t.Fatalf("spent link returned %d", res.Code)
+	}
+}

@@ -6,9 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"plainmote/internal/blob"
 )
 
 type Migration struct {
@@ -95,6 +99,8 @@ func (d *Store) checkedBody(ctx context.Context, key string, ref bodyRef) ([]byt
 var errMigrationChanged = errors.New("body changed during migration, rescan before retrying")
 
 func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
 	body, err := d.checkedBody(ctx, ref.Key, ref)
 	if err != nil {
 		return err
@@ -165,4 +171,32 @@ func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
 	// A rollback leaves the reservation for the collector. A commit removes
 	// it and retires the old key through the standard trigger.
 	return err
+}
+
+// RunMigration deliberately bypasses server startup. In particular, even
+// opening a normal Store executes schema.sql, which would mutate a dry run.
+func RunMigration(ctx context.Context, databaseURL string, objects blob.Store, m Migration) (MigrationReport, error) {
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return MigrationReport{}, errors.New("invalid migration database configuration")
+	}
+	if !m.Apply {
+		cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return MigrationReport{}, err
+	}
+	defer pool.Close()
+	var ready bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('inline_bodies') IS NOT NULL AND
+ (SELECT count(*) FROM pg_trigger WHERE tgrelid IN ('resources'::regclass,'resource_versions'::regclass)
+ AND tgname IN ('queue_resource_replace','queue_version_replace') AND tgenabled IN ('O','A'))=2`).Scan(&ready); err != nil {
+		return MigrationReport{}, err
+	}
+	if !ready {
+		return MigrationReport{}, errors.New("initialize the inline-capable schema before migration")
+	}
+	d := Store{db: pool, blobs: objects}
+	return d.MigrateBodies(ctx, m)
 }

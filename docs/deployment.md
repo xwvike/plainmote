@@ -294,3 +294,18 @@ Run `pg_dump -Fc` at least daily and check each backup with `pg_restore --list`.
 Object storage remains the default. With PLAINMOTE_INLINE_TEXT enabled, the application can commit eligible bodies and metadata together on ordinary creates, content changes and version restores. Direct object uploads, encrypted content, quick shares and existing files are not migrated automatically. Quotas and history retention still apply. Check database disk, WAL and backup capacity first. Restrict access to the database and backups as they can contain plaintext.
 
 Back up the database and objects and upgrade all instances before enabling. Turning the flag off stops new inline writes and preserves reads on compatible builds. Older builds cannot read inline bodies. For rollback keep a compatible reader. If restoring pre-upgrade backups, restore matching objects and separately preserve and reconcile later writes.
+
+### Moving bodies in batches
+
+The command covers all accounts in the configured database. Back up the database and matching objects, verify the bucket and check disk space. Start the compatible application once to initialize its schema. Drain downloads and exports and stop all application instances during maintenance, leaving PostgreSQL and object storage available. Readers holding old keys can fail during a switch. The command itself skips schema initialization and the web server.
+
+```sh
+docker compose run --rm --no-deps plainmote migrate-storage --to inline --limit 25
+docker compose run --rm --no-deps plainmote migrate-storage --to inline --limit 25 --apply
+```
+
+The first command previews metadata for one batch without fetching bodies. The second commits one body at a time. The limit counts current and historical bodies separately and ranges from 1 to 1000 (default 100). Repeat until preview reports batch_candidates=0. A failure stops the batch. Earlier commits stand. Resolve the cause and rescan to resume, including after an interruption or uncertain commit.
+
+- inline selects eligible UTF-8 bodies including eligible direct uploads and history of active ordinary resources. Anonymous, quick, taken-down, trashed and encrypted resources are excluded. Apply checks size, available SHA-256 and encoding. Legacy bodies without a stored hash can only be checked for size and encoding. Normal collection retires old objects after restart.
+- object drains all referenced inline bodies including history and trash. Each object is read back and compared before switching. Disable PLAINMOTE_INLINE_TEXT on all instances before draining. Replace inline with object in both examples and repeat until no candidates remain. Check other schema compatibility separately before downgrading.
+- Moves preserve versions, timestamps, links and quotas. After restart verify downloads, history and storage reconciliation. See [local load results](storage-load.md) for the costs of frequent full rewrites.
