@@ -689,3 +689,13 @@ ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS instance_id UUID;
 ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS generation UUID;
 ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS start_byte BIGINT;
 CREATE INDEX IF NOT EXISTS append_authors_idx ON append_receipts(resource_id,generation,end_byte) WHERE agent_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS agent_offsets (
+ grant_id UUID NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+ resource_id UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+ instance_id UUID NOT NULL,
+ generation UUID NOT NULL,
+ position BIGINT NOT NULL CHECK(position>=0),
+ PRIMARY KEY(grant_id,resource_id,instance_id)
+);
+CREATE INDEX IF NOT EXISTS agent_offsets_resource_idx ON agent_offsets(resource_id);
