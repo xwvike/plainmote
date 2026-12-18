@@ -44,6 +44,8 @@ Authorization: Bearer pmt_…
 | `GET` | `/api/v1/resources/{id}` | `read` | Get resource details |
 | `PATCH` | `/api/v1/resources/{id}` | `write` | Update `name`, `filename`, or `tags` |
 | `DELETE` | `/api/v1/resources/{id}` | `write` | Move resource to trash & revoke its share links |
+| `POST` | `/api/v1/resources/{id}/appends` | `write` | Append raw UTF-8 text (optional) |
+| `GET` | `/api/v1/resources/{id}/increments` | `read` | Resume by cursor (optional) |
 | `GET` | `/api/v1/resources/{id}/content` | `read` | Read raw bytes (optional `?version=N`) |
 | `PUT` | `/api/v1/resources/{id}/content` | `write` | Save new version from raw body (optional `If-Match`) |
 | `GET` | `/api/v1/resources/{id}/versions` | `read` | List current and earlier versions |
@@ -104,3 +106,18 @@ curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" "$API/resources/$ID"
 ## Reading share links
 
 Fetching a share link needs no token — the URL itself is the credential. `GET` returns the raw bytes and `HEAD` returns headers only, with `ETag` / `Last-Modified` (`304 Not Modified`) support. Updating a resource immediately updates what every share link serves.
+
+## Append and resume (off by default)
+
+Upgrade every instance before enabling `PLAINMOTE_APPEND_API=true`. Only ordinary unencrypted UTF-8 text is eligible. Quick shares are excluded and public links stay read-only. A personal write token retains full write access. Do not distribute one as an append-only credential.
+
+- POST raw text, 1 to 65536 bytes. No newline is added. Use a fresh UUID in `Idempotency-Key` for each new append. Retry with the same resource, UUID and bytes within 24 hours. The response contains `version`, total bytes after the append in `end`, and `replayed`. Retries return the original result even after replacement. Different bytes under the same key return 409 idempotency_conflict. Do not retry after receipt expiry.
+- GET starts at the beginning. Each reader saves its own `cursor` after processing the response and passes it back as `?cursor=...`. The byte `limit` is 4 to 65536, default 32768. Responses include `text`, `version`, `cursor` and `more`. Pages may split records but preserve UTF-8 characters. An empty result at the end keeps the cursor valid. Replacement, restore or invalid cursors return 409 resync_required. Restart from the beginning.
+- Each append advances the version. Full replacements create history snapshots. Intermediate append revisions are not individually downloadable. The full SHA-256 may be empty pending consolidation. Use If-Match when replacing content to protect against concurrent appends.
+
+```sh
+KEY=$(uuidgen)
+curl -fsS -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $KEY" \
+  --data-binary @entry.txt "$API/resources/$ID/appends"
+curl -fsS -H "Authorization: Bearer $TOKEN" "$API/resources/$ID/increments?limit=4096"
+```

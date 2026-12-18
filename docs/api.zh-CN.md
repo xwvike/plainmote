@@ -44,6 +44,8 @@ Authorization: Bearer pmt_…
 | `GET` | `/api/v1/resources/{id}` | `read` | 资源详情 |
 | `PATCH` | `/api/v1/resources/{id}` | `write` | 修改 `name`、`filename` 或 `tags` |
 | `DELETE` | `/api/v1/resources/{id}` | `write` | 移入回收站并撤销全部分享链接 |
+| `POST` | `/api/v1/resources/{id}/appends` | `write` | 追加原始 UTF-8 文本（可选） |
+| `GET` | `/api/v1/resources/{id}/increments` | `read` | 按游标续读（可选） |
 | `GET` | `/api/v1/resources/{id}/content` | `read` | 读取原始字节内容（支持 `?version=N` 读取历史版本） |
 | `PUT` | `/api/v1/resources/{id}/content` | `write` | 提交原始字节保存为新版本（可选 `If-Match` 防冲突） |
 | `GET` | `/api/v1/resources/{id}/versions` | `read` | 查看当前版本与历史版本列表 |
@@ -104,3 +106,18 @@ curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" "$API/resources/$ID"
 ## 读取分享链接
 
 读取分享链接不需要令牌，地址本身就是凭证。`GET` 返回原始字节，`HEAD` 只返回响应头，支持 `ETag` 与 `Last-Modified`（`304 Not Modified`）。资源更新后，所有分享链接立即生效。
+
+## 追加与续读（默认关闭）
+
+在所有实例升级后设置 `PLAINMOTE_APPEND_API=true`。仅支持账号下的普通、未加密 UTF-8 文本，快速分享不支持。公开链接保持只读。个人写令牌仍有原来的完整写权限，请勿把它当作仅追加令牌分发。
+
+- POST 请求体为原始文本，1 到 65536 字节，保留原始换行。每次新请求使用唯一的 `Idempotency-Key` UUID。同一资源重试时复用该 UUID 和相同字节。成功返回 `version`、追加后总字节数 `end` 和 `replayed`。24 小时内重试返回原结果，即使文件已改写也不会重添文字。相同键不同内容返回 409 idempotency_conflict。回执到期清理后请勿重试旧请求。
+- GET 首次从头读取。每个读者独立保存响应的 `cursor`，下一次通过 `?cursor=...` 传回。`limit` 范围 4 到 65536 字节，默认 32768。响应含 `text`、`version`、`cursor` 和 `more`。先处理文本，再持久化游标。分页可能拆分一条消息，但不会拆开 UTF-8 字符。追上进度时文本为空，游标仍有效。全文替换、恢复或无效游标返回 409 resync_required，应从头重新同步。
+- 每次追加递增版本号。只有全文替换等操作才产生历史快照，中间的追加版本无法单独下载。完整内容的 SHA-256 在合并前可能为空。覆盖保存请使用 If-Match 防止丢失并发追加。
+
+```sh
+KEY=$(uuidgen)
+curl -fsS -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $KEY" \
+  --data-binary @entry.txt "$API/resources/$ID/appends"
+curl -fsS -H "Authorization: Bearer $TOKEN" "$API/resources/$ID/increments?limit=4096"
+```

@@ -28,6 +28,7 @@ type Config struct {
 	BlobSecretKey    string
 	PublicURL        string
 	AnonymousEnabled bool
+	AppendAPI        bool
 	// DevLogin enables a loopback-only local sign-in shortcut for development.
 	// Load refuses it unless PublicURL is an http:// loopback origin.
 	DevLogin       bool
@@ -162,6 +163,10 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.MaxContent = int64(maxContentMiB) << 20
+	cfg.AppendAPI, err = parseBool("PLAINMOTE_APPEND_API", false)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg.InlineText, err = parseBool("PLAINMOTE_INLINE_TEXT", false)
 	if err != nil {
 		return Config{}, err

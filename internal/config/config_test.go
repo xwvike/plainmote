@@ -243,3 +243,14 @@ func TestInlineTextRequiresOptIn(t *testing.T) {
 		}
 	}
 }
+
+func TestAppendAPIOptIn(t *testing.T) {
+	setRequiredEnvironment(t)
+	for _, s := range []string{"", "false", "true", "bad"} {
+		t.Setenv("PLAINMOTE_APPEND_API", s)
+		cfg, err := Load()
+		if (err != nil) != (s == "bad") || cfg.AppendAPI != (s == "true") {
+			t.Fatalf("flag %q: enabled=%v err=%v", s, cfg.AppendAPI, err)
+		}
+	}
+}

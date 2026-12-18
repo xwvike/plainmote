@@ -61,6 +61,7 @@ type Config struct {
 	CloudflareLocation bool
 	RegistrationMode   auth.RegistrationMode
 	AnonymousEnabled   bool
+	AppendAPI          bool
 	DevLogin           bool
 	LogRetention       time.Duration
 	Operator           string

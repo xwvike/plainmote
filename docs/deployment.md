@@ -157,6 +157,7 @@ Optional:
 | `PLAINMOTE_TRUSTED_PROXIES` | empty | Trusted proxy IPs or CIDRs, comma-separated (section 5) |
 | `PLAINMOTE_VISITOR_LOCATION` | empty | `cloudflare` records visitors' approximate location in the access history from Cloudflare's location headers (section 5) |
 | `PLAINMOTE_SESSION_TTL` | `720h` | Sign-in session lifetime |
+| `PLAINMOTE_APPEND_API` | `false` | Allow personal token append and incremental read requests. |
 | `PLAINMOTE_INLINE_TEXT` | `false` | Store newly written nonempty UTF-8 text up to 64 KiB in PostgreSQL. Read the rollback notes below first. |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | Size limit for one piece of content |
 | `PLAINMOTE_LOG_RETENTION` | `720h` | How long access history is kept; `0` keeps it forever |
@@ -309,3 +310,9 @@ The first command previews metadata for one batch without fetching bodies. The s
 - inline selects eligible UTF-8 bodies including eligible direct uploads and history of active ordinary resources. Anonymous, quick, taken-down, trashed and encrypted resources are excluded. Apply checks size, available SHA-256 and encoding. Legacy bodies without a stored hash can only be checked for size and encoding. Normal collection retires old objects after restart.
 - object drains all referenced inline bodies including history and trash. Each object is read back and compared before switching. Disable PLAINMOTE_INLINE_TEXT on all instances before draining. Replace inline with object in both examples and repeat until no candidates remain. Check other schema compatibility separately before downgrading.
 - Moves preserve versions, timestamps, links and quotas. After restart verify downloads, history and storage reconciliation. See [local load results](storage-load.md) for the costs of frequent full rewrites.
+
+### Append storage and rollback
+
+Appends use PostgreSQL independently of inline mode. Each file is bounded by the configured content limit or 10 MiB, whichever is lower. Unmerged tails including history and trash have limits of 50,000 entries or 32 MiB per account and 200,000 entries or 128 MiB globally. Limits return 413. Budget extra space for indexes, receipts, WAL and backups.
+
+Consolidation is manual. Disable both append and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.

@@ -490,6 +490,7 @@ func TestAPIAuthorizationMatrix(t *testing.T) {
 	}
 	client := newVersionClient(t, db, owner)
 	app := client.app
+	app.cfg.AppendAPI = true
 	reader := issueToken(t, db, owner, store.TokenScopeRead)
 	writer := issueToken(t, db, owner, store.TokenScopeWrite)
 	foreign := issueToken(t, db, other, store.TokenScopeWrite)
@@ -527,6 +528,10 @@ func TestAPIAuthorizationMatrix(t *testing.T) {
 			return strings.NewReader(`{"name":"Example"}`), map[string]string{"Content-Type": "application/json"}
 		}},
 		{name: "read", method: http.MethodGet, path: base + "/content"},
+		{name: "increments", method: http.MethodGet, path: base + "/increments"},
+		{name: "append", method: http.MethodPost, path: base + "/appends", write: true, body: func() (io.Reader, map[string]string) {
+			return strings.NewReader("tail"), map[string]string{"Idempotency-Key": "6431930c-f67f-43b4-8bde-03dc79af7eff"}
+		}},
 		{name: "versions", method: http.MethodGet, path: base + "/versions"},
 		{name: "links", method: http.MethodGet, path: base + "/links"},
 		{name: "create-link", method: http.MethodPost, path: base + "/links", write: true, body: func() (io.Reader, map[string]string) {
@@ -559,6 +564,8 @@ func TestAPIAuthorizationMatrix(t *testing.T) {
 	}
 
 	for _, e := range endpoints {
+		// Each endpoint exercises invalid credentials independently of the IP throttle.
+		app.limits.authFailures = newAPILimits().authFailures
 		for label, token := range map[string]string{"none": "", "garbage": "pmt_" + strings.Repeat("A", 43), "revoked": revoked} {
 			if got := call(e, token, false); got.Code != http.StatusUnauthorized {
 				t.Errorf("%s with %s: %d", e.name, label, got.Code)

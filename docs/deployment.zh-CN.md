@@ -157,6 +157,7 @@ Google 登录是可选的，可以和 GitHub 同时用，也可以单独用。�
 | `PLAINMOTE_TRUSTED_PROXIES` | 空 | 可信代理的 IP 或 CIDR，逗号分隔（见第 5 节） |
 | `PLAINMOTE_VISITOR_LOCATION` | 空 | 设为 `cloudflare` 时，按 Cloudflare 的位置请求头在访问记录中记下访问者的大致位置（见第 5 节） |
 | `PLAINMOTE_SESSION_TTL` | `720h` | 登录会话有效期 |
+| `PLAINMOTE_APPEND_API` | `false` | 允许个人令牌追加和增量读取。 |
 | `PLAINMOTE_INLINE_TEXT` | `false` | 将新写入的非空 UTF-8 小文本（最多 64 KiB）存入 PostgreSQL。开启前阅读下方回滚说明。 |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | 单份内容的大小上限 |
 | `PLAINMOTE_LOG_RETENTION` | `720h` | 访问记录保留时长，`0` 表示一直保留 |
@@ -309,3 +310,9 @@ docker compose run --rm --no-deps plainmote migrate-storage --to inline --limit 
 - inline 选择在用普通资源及其历史中符合条件的 UTF-8 文本，包括符合条件的既有直传正文。跳过匿名、快速分享、下架、回收站和加密资源。执行时验证大小、已有 SHA-256 和编码。没有旧摘要的内容只能校验大小与编码。旧对象由服务恢复后按正常流程回收。
 - object 将所有仍引用 PostgreSQL 正文的当前和历史版本迁回对象存储，包含回收站。写入新键并回读比对后再提交。回迁前将所有实例的 PLAINMOTE_INLINE_TEXT 设为 false。替换两条示例命令中的 inline 为 object，执行至候选数为零，确认无误后再考虑降级。其他数据库变更的兼容性仍需单独检查。
 - 迁移保留版本、时间、分享和配额。恢复服务后检查分享、历史下载和存储对账。参考[本地压测](storage-load.md)评估高频整份改写的成本。
+
+### 追加数据与回迁
+
+追加正文始终存入 PostgreSQL，与小文本开关独立。每个文件上限为配置的内容上限与 10 MiB 中较小者。未合并的追加记录（含历史和回收站）每个账号最多 5 万条、32 MiB，全库最多 20 万条、128 MiB。达到限制返回 413。还需为索引、回执、WAL 和备份留出磁盘空间。
+
+目前使用维护命令手动合并。关闭所有实例的追加和小文本开关，排空请求并停服，用兼容的新镜像执行上面的 `--to object` 批次直到预览为零。该操作也会把 S3 基础对象及追加记录合成完整对象，清理已合并记录，保留游标。未合并前旧版只能看到基础内容，禁止直接降级。备份要包含数据库中的追加数据和对应对象。

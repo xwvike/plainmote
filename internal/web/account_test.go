@@ -79,6 +79,9 @@ func TestExportHoldsTheWholeAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.AppendResource(ctx, user.ID, note.ID, "499d7ed6-bfa1-4da8-87d3-2420509da7f5", []byte("more\n"), 1024); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.RecordAccess(ctx, store.AccessEvent{
 		OwnerID: user.ID, ResourceID: resource.ID, LinkID: share.ID, Outcome: store.OutcomeSuccess, Status: 200,
 	}, store.RequestMeta{
@@ -146,7 +149,7 @@ func TestExportHoldsTheWholeAccount(t *testing.T) {
 	if !bytes.Equal(files["files/"+clip.ID+"/photo.png"], picture) || !bytes.Equal(files["files/"+clip.ID+"/versions/v1/movie.mp4"], video) {
 		t.Fatal("each version is exported under the name it had while it was current")
 	}
-	if body := string(files["files/"+note.ID+"/Notes.txt"]); body != "remember this\n" {
+	if body := string(files["files/"+note.ID+"/Notes.txt"]); body != "remember this\nmore\n" {
 		t.Fatalf("the editor resource did not receive a .txt filename: %q", body)
 	}
 	var logs []exportAccessLog

@@ -158,6 +158,12 @@ func (a *App) handleAPI(w http.ResponseWriter, r *http.Request) {
 			if a.apiWritable(w, token) {
 				a.apiDeleteResource(w, r, user, token, rest[0])
 			}
+		case a.cfg.AppendAPI && len(rest) == 2 && rest[1] == "appends" && r.Method == http.MethodPost:
+			if a.apiWritable(w, token) {
+				a.apiAppend(w, r, user, rest[0])
+			}
+		case a.cfg.AppendAPI && len(rest) == 2 && rest[1] == "increments" && r.Method == http.MethodGet:
+			a.apiIncrement(w, r, user, rest[0])
 		case len(rest) == 2 && rest[1] == "content" && r.Method == http.MethodGet:
 			a.apiReadContent(w, r, user, rest[0])
 		case len(rest) == 2 && rest[1] == "content" && r.Method == http.MethodPut:
