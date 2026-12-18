@@ -74,8 +74,8 @@ func (d *Store) openBody(ctx context.Context, key string, span *byteSpan) (io.Re
 // Inclusive byte offsets, as in blob.Store.OpenRange.
 type byteSpan struct{ start, end int64 }
 
-func (d *Store) readBody(ctx context.Context, key string) ([]byte, error) {
-	reader, _, err := d.openBody(ctx, key, nil)
+func (d *Store) readBody(ctx context.Context, key string, size, tail int64) ([]byte, error) {
+	reader, _, err := d.openSnapshot(ctx, key, size, tail, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -84,25 +84,25 @@ func (d *Store) readBody(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (d *Store) OpenContent(ctx context.Context, resource Resource) (io.ReadCloser, int64, error) {
-	return d.openBody(ctx, resource.ContentKey, nil)
+	return d.openSnapshot(ctx, resource.ContentKey, resource.ContentSize, resource.AppendBytes, nil)
 }
 
 func (d *Store) OpenContentRange(ctx context.Context, resource Resource, start, end int64) (io.ReadCloser, int64, error) {
-	return d.openBody(ctx, resource.ContentKey, &byteSpan{start, end})
+	return d.openSnapshot(ctx, resource.ContentKey, resource.ContentSize, resource.AppendBytes, &byteSpan{start, end})
 }
 
 func (d *Store) ReadContent(ctx context.Context, resource Resource) ([]byte, error) {
-	return d.readBody(ctx, resource.ContentKey)
+	return d.readBody(ctx, resource.ContentKey, resource.ContentSize, resource.AppendBytes)
 }
 
 func (d *Store) OpenVersion(ctx context.Context, v Version) (io.ReadCloser, int64, error) {
-	return d.openBody(ctx, v.ContentKey, nil)
+	return d.openSnapshot(ctx, v.ContentKey, v.ContentSize, v.AppendBytes, nil)
 }
 
 func (d *Store) OpenVersionRange(ctx context.Context, v Version, start, end int64) (io.ReadCloser, int64, error) {
-	return d.openBody(ctx, v.ContentKey, &byteSpan{start, end})
+	return d.openSnapshot(ctx, v.ContentKey, v.ContentSize, v.AppendBytes, &byteSpan{start, end})
 }
 
 func (d *Store) ReadVersion(ctx context.Context, v Version) ([]byte, error) {
-	return d.readBody(ctx, v.ContentKey)
+	return d.readBody(ctx, v.ContentKey, v.ContentSize, v.AppendBytes)
 }

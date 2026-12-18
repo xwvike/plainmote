@@ -57,6 +57,7 @@ func contentSHA256(content []byte) string {
 // currentContent is a resource's content as it stands under its row lock.
 type currentContent struct {
 	Key          string
+	AppendBytes  int64
 	Size         int64
 	Type         string
 	Encoding     string
@@ -78,12 +79,12 @@ type currentContent struct {
 func lockContentTx(ctx context.Context, tx pgx.Tx, ownerID, id string) (currentContent, error) {
 	var current currentContent
 	err := tx.QueryRow(ctx, `
-SELECT content_key, content_size, content_type, content_encoding, content_sha256,
+SELECT content_key, append_bytes, content_size, content_type, content_encoding, content_sha256,
        version, COALESCE(version_at, updated_at), COALESCE(restored_from, 0), name, filename, COALESCE(folder_id::text, ''), sealed_meta,
        sealed_key IS NOT NULL, expires_at IS NOT NULL
 FROM resources WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL
 FOR UPDATE
-`, id, ownerID).Scan(&current.Key, &current.Size, &current.Type, &current.Encoding, &current.SHA256,
+`, id, ownerID).Scan(&current.Key, &current.AppendBytes, &current.Size, &current.Type, &current.Encoding, &current.SHA256,
 		&current.Version, &current.VersionAt, &current.RestoredFrom, &current.Name, &current.Filename, &current.FolderID, &current.SealedMeta,
 		&current.Sealed, &current.QuickShare)
 	if err != nil {
@@ -102,11 +103,11 @@ func retireTx(ctx context.Context, tx pgx.Tx, id string, current currentContent,
 	_, err := tx.Exec(ctx, `
 INSERT INTO resource_versions(
   resource_id, version, content_key, content_size, content_type, content_encoding,
-  content_sha256, restored_from, saved_at, replaced_at, filename, sealed_meta
+  content_sha256, restored_from, saved_at, replaced_at, filename, sealed_meta, append_bytes
 )
-VALUES($1, $2, $3, $4, $5, $6, $7, NULLIF($8, 0), $9, $10, $11, $12)
+VALUES($1, $2, $3, $4, $5, $6, $7, NULLIF($8, 0), $9, $10, $11, $12, $13)
 `, id, current.Version, current.Key, current.Size, current.Type, current.Encoding,
-		current.SHA256, current.RestoredFrom, current.VersionAt, now, current.Filename, current.SealedMeta)
+		current.SHA256, current.RestoredFrom, current.VersionAt, now, current.Filename, current.SealedMeta, current.AppendBytes)
 	if err != nil {
 		return fmt.Errorf("keep version %d: %w: %w", current.Version, ErrInternal, err)
 	}
@@ -292,12 +293,12 @@ AND (not_before IS NULL OR not_before <= $2)`, deleted, now)
 	}
 }
 
-const versionColumns = `v.resource_id, v.version, v.content_key, v.content_size, v.content_type, v.content_encoding,
+const versionColumns = `v.resource_id, v.version, v.content_key, v.append_bytes, v.content_size, v.content_type, v.content_encoding,
        v.content_sha256, COALESCE(v.restored_from, 0), v.saved_at, v.replaced_at, v.filename, v.sealed_meta`
 
 func scanVersion(row rowScanner) (Version, error) {
 	var v Version
-	err := row.Scan(&v.ResourceID, &v.Number, &v.ContentKey, &v.ContentSize, &v.ContentType, &v.ContentEncoding,
+	err := row.Scan(&v.ResourceID, &v.Number, &v.ContentKey, &v.AppendBytes, &v.ContentSize, &v.ContentType, &v.ContentEncoding,
 		&v.ContentSHA256, &v.RestoredFrom, &v.SavedAt, &v.ReplacedAt, &v.Filename, &v.SealedMeta)
 	return v, err
 }
@@ -418,7 +419,7 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 		}
 		// Sealing or unsealing replaces every key without advancing version numbers.
 		// Do not publish a body prepared under a different encryption state.
-		if sourceKey != source.ContentKey || current.Key != resource.ContentKey || current.Filename != resource.Filename || current.Sealed != resource.Sealed() {
+		if sourceKey != source.ContentKey || current.Version != resource.Version || current.Key != resource.ContentKey || current.Filename != resource.Filename || current.Sealed != resource.Sealed() {
 			return &VersionConflict{Current: current.Version, At: current.VersionAt}
 		}
 		if usage.StorageBytes+source.ContentSize > limit.StorageBytes {

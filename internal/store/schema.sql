@@ -538,6 +538,31 @@ CREATE TABLE IF NOT EXISTS inline_bodies (
   body BYTEA NOT NULL CHECK (octet_length(body) BETWEEN 1 AND 65536)
 );
 
+-- A content key owns one immutable base and an ordered tail. A full save
+-- transfers both to history, while a new key starts with an empty tail.
+ALTER TABLE resources ADD COLUMN IF NOT EXISTS append_bytes BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE resource_versions ADD COLUMN IF NOT EXISTS append_bytes BIGINT NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS content_appends (
+  content_key TEXT NOT NULL,
+  start_byte BIGINT NOT NULL CHECK (start_byte >= 0),
+  revision INTEGER NOT NULL,
+  body BYTEA NOT NULL CHECK (octet_length(body) BETWEEN 1 AND 65536),
+  PRIMARY KEY(content_key, start_byte)
+);
+
+CREATE OR REPLACE FUNCTION reset_append_bytes() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.append_bytes := 0;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS reset_head_tail ON resources;
+CREATE TRIGGER reset_head_tail BEFORE UPDATE OF content_key ON resources
+FOR EACH ROW WHEN (OLD.content_key <> NEW.content_key) EXECUTE FUNCTION reset_append_bytes();
+DROP TRIGGER IF EXISTS reset_version_tail ON resource_versions;
+CREATE TRIGGER reset_version_tail BEFORE UPDATE OF content_key ON resource_versions
+FOR EACH ROW WHEN (OLD.content_key <> NEW.content_key) EXECUTE FUNCTION reset_append_bytes();
+
 -- Keep the deletion intent across crashes, including deletes by FK cascade.
 -- A regular save has already filed the previous head as a historical version.
 CREATE OR REPLACE FUNCTION queue_retired_content() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -547,6 +572,9 @@ BEGIN
                AND version = OLD.version AND content_key = OLD.content_key) THEN
       RETURN NULL;
     END IF;
+  END IF;
+  IF OLD.append_bytes > 0 THEN
+    DELETE FROM content_appends WHERE content_key = OLD.content_key;
   END IF;
   IF OLD.content_key LIKE 'pg:%' THEN
     DELETE FROM inline_bodies WHERE key = OLD.content_key;

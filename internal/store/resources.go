@@ -207,7 +207,7 @@ VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, 1, $9, $10, NULLIF($11, '')::uuid
 // Resource is whole wherever it comes from: a field added to one query and
 // not another - whether it is taken down, say - would otherwise read as its
 // zero value somewhere, and be trusted there.
-const resourceColumns = `r.id, r.owner_id, r.name, r.filename, r.content_key, r.content_size, r.content_type,
+const resourceColumns = `r.id, r.owner_id, r.name, r.filename, r.content_key, r.append_bytes, r.content_size, r.content_type,
        r.content_encoding, r.created_at, r.updated_at,
        r.version, COALESCE(r.version_at, r.updated_at), COALESCE(r.restored_from, 0), r.content_sha256,
        r.taken_down_at IS NOT NULL, r.takedown_reason, r.expires_at, r.sealed_key, r.sealed_meta, r.tags, r.deleted_at,
@@ -229,7 +229,7 @@ const trashedResource = `r.deleted_at IS NOT NULL AND ` + unexpiredResource
 func scanResource(row rowScanner, extra ...any) (Resource, error) {
 	var r Resource
 	err := row.Scan(append([]any{
-		&r.ID, &r.OwnerID, &r.Name, &r.Filename, &r.ContentKey, &r.ContentSize, &r.ContentType,
+		&r.ID, &r.OwnerID, &r.Name, &r.Filename, &r.ContentKey, &r.AppendBytes, &r.ContentSize, &r.ContentType,
 		&r.ContentEncoding, &r.CreatedAt, &r.UpdatedAt,
 		&r.Version, &r.VersionAt, &r.RestoredFrom, &r.ContentSHA256,
 		&r.TakenDown, &r.TakedownReason, &r.ExpiresAt, &r.SealedKey, &r.SealedMeta, &r.Tags, &r.DeletedAt, &r.FolderID,
@@ -635,7 +635,7 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 			return errSealedInBrowser
 		}
 		if checkSnapshot && (locked.Name != current.Name || locked.Filename != current.Filename ||
-			locked.Key != current.ContentKey || locked.Type != current.ContentType || locked.Encoding != current.ContentEncoding) {
+			locked.Version != current.Version || locked.Key != current.ContentKey || locked.Type != current.ContentType || locked.Encoding != current.ContentEncoding) {
 			return errMetadataChanged
 		}
 		// Enforce same-folder filename uniqueness when renaming (while still
@@ -659,7 +659,7 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 
 		next := locked
 		next.Type, next.Encoding = input.ContentType, input.Encoding
-		if locked.SHA256 == "" && !replaceContent {
+		if locked.SHA256 == "" && !replaceContent && locked.Version == current.Version {
 			next.SHA256 = storedSHA
 		}
 		if replaceContent {

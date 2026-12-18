@@ -184,13 +184,6 @@ func TestSafeContentTypeRejectsExecutableUpstreamTypes(t *testing.T) {
 	}
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // TextLike decides whether the editor may show a resource at all, so the line
 // it draws has to be exact: anything it lets through will be round-tripped
 // through a form.

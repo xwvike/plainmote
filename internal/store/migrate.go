@@ -44,13 +44,13 @@ func (d *Store) MigrateBodies(ctx context.Context, m Migration) (MigrationReport
 	// Rollback must also include trash, renamed bodies and old versions.
 	rows, err := d.db.Query(ctx, `
  WITH bodies AS (
- SELECT id,content_key,content_sha256,content_type,content_encoding,content_size,version,false AS history,sealed_meta FROM resources
+ SELECT id,content_key,content_sha256,content_type,content_encoding,content_size,version,false AS history,sealed_meta,append_bytes FROM resources
  UNION ALL
- SELECT resource_id,content_key,content_sha256,content_type,content_encoding,content_size,version,true,sealed_meta FROM resource_versions
+ SELECT resource_id,content_key,content_sha256,content_type,content_encoding,content_size,version,true,sealed_meta,append_bytes FROM resource_versions
  )
  SELECT b.id,r.owner_id,b.content_key,b.content_sha256,b.content_type,b.content_encoding,b.content_size,b.version,b.history
  FROM bodies b JOIN resources r ON r.id=b.id
- WHERE CASE WHEN $1 THEN
+ WHERE b.append_bytes=0 AND CASE WHEN $1 THEN
  b.content_key<>'' AND b.content_key NOT LIKE 'pg:%'
  AND r.owner_id<>$2 AND r.expires_at IS NULL AND r.deleted_at IS NULL AND r.taken_down_at IS NULL
  AND r.sealed_key IS NULL AND b.sealed_meta IS NULL
@@ -158,7 +158,7 @@ func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
 		if ref.History {
 			query = "UPDATE resource_versions SET content_key=$1 WHERE resource_id=$2"
 		}
-		tag, err := tx.Exec(ctx, query+` AND version=$3 AND content_key=$4 AND content_size=$5 AND content_sha256=$6 AND content_type=$7 AND content_encoding=$8`,
+		tag, err := tx.Exec(ctx, query+` AND append_bytes=0 AND version=$3 AND content_key=$4 AND content_size=$5 AND content_sha256=$6 AND content_type=$7 AND content_encoding=$8`,
 			key, ref.ID, ref.Version, ref.Key, ref.Size, ref.Hash, ref.Type, ref.Encoding)
 		if err != nil {
 			return err

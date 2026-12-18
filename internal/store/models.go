@@ -24,6 +24,7 @@ type Resource struct {
 	Name        string
 	Filename    string
 	ContentKey  string
+	AppendBytes int64
 	ContentSize int64
 	ContentType string
 	// ContentEncoding is empty for opaque resources and the canonical source
@@ -94,6 +95,7 @@ type Version struct {
 	ResourceID      string
 	Number          int
 	ContentKey      string
+	AppendBytes     int64
 	ContentSize     int64
 	ContentType     string
 	ContentEncoding string
