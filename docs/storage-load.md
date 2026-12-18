@@ -19,3 +19,22 @@ Four workers share an account, each with a separate Markdown file. Each run veri
 | 64 KiB | PostgreSQL | 3521 | 0.87 / 1.95 | 385 | 10.03 / 12.35 |
 
 After the 64 KiB burst the inline table, indexes and TOAST occupied about 13.4 MiB for 2.75 MiB of live bodies (four heads plus ten versions each). This is allocated space before accounting for later reuse. It excludes WAL, other tables and backups. The 1 KiB run occupied about 320 KiB. Use bounded batches and monitor database disk headroom. Whole-body replacement still incurs write amplification. These short runs measure storage calls, not public network latency, steady-state load or production capacity.
+
+## Single-file append bursts
+
+Baseline d936105. Start the same local stack as above. Keep PostgreSQL otherwise idle because WAL positions cover the whole cluster.
+
+```sh
+PLAINMOTE_TEST_DATABASE_URL='postgres://plainmote:plainmote@127.0.0.1:54329/plainmote?sslmode=disable' \
+PLAINMOTE_TEST_RUSTFS=1 PLAINMOTE_APPEND_LOAD=1 go test -count=3 -v ./internal/store -run '^TestLocalAppendLoad$'
+```
+
+Four writers share one RustFS-backed Markdown file. The test disconnects the object client for writes, 4 KiB incremental catch-up and 200 empty polls, then checks the entire file against commit order. Three-run medians, timings in ms, allocated relation sizes including indexes and TOAST in KiB.
+
+| Message | Count | Writes/s | Write p50 / p95 | Page p95 | Empty p95 | WAL MiB | Tail KiB | Receipts KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 64 B | 1024 | 492 | 7.86 / 9.53 | 0.45 | 0.18 | 2.01 | 400 | 488 |
+| 1 KiB | 1024 | 496 | 7.83 / 8.96 | 0.38 | 0.21 | 2.95 | 1360 | 488 |
+| 8 KiB | 256 | 450 | 8.41 / 10.70 | 0.43 | 0.19 | 2.68 | 2304 | 192 |
+
+A 64 KiB burst of short messages allocated 888 KiB across just two relations. Bound both rows and bytes. Reclaiming the tail leaves receipts until expiration. Compaction also generates WAL and usually frees space for database reuse, without shrinking the filesystem immediately. These are local bursts with sequential measurement phases. They cannot predict VPS throughput or WAL retention.
