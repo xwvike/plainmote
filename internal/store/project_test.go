@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -265,5 +266,52 @@ func TestProjectMoveDuringSave(t *testing.T) {
 	}
 	if _, got := readCurrent(t, d, u, r.ID); got != "answer=42\n" {
 		t.Fatal("write escaped folder")
+	}
+}
+
+func TestProjectParallelAcknowledgementsAndQuota(t *testing.T) {
+	d, u, out := testDatabase(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	root, err := d.CreateFolder(ctx, u.ID, "", "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, access := projectGrant(t, d, u, root.ID, "write append")
+	scoped := access.ProjectContext(ctx)
+	r, err := d.CreateResource(scoped, u.ID, "log", "log.txt", []byte("log"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := access.Agent("")
+	p, err := d.ReadAgentPage(ctx, u.ID, r.ID, a, 64, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			if n, err := d.AckAgentPage(ctx, u.ID, r.ID, a, p.Ack); err != nil || n != 3 {
+				t.Error(n, err)
+			}
+		})
+	}
+	wg.Wait()
+	save(t, d, u, out, "current")
+	setPlanLimits(t, d, 10, 20)
+	if _, err := d.CreateResource(scoped, u.ID, "extra", "more.txt", []byte("x"), ""); !IsRefusal(err) {
+		t.Fatal("create", err)
+	}
+	if _, err := d.SaveResource(scoped, u.ID, r.ID, ResourceEdit{Name: r.Name, Filename: r.Filename, Content: []byte("new"), BaseVersion: 1}); !IsRefusal(err) {
+		t.Fatal("save", err)
+	}
+	if _, err := d.AppendAsAgent(ctx, u.ID, r.ID, uuid.NewString(), []byte("x"), 1024, a); !errors.Is(err, ErrAppendLimit) {
+		t.Fatal("append", err)
+	}
+	if v, err := d.VersionForOwner(ctx, u.ID, out.ID, 1); err != nil || v.ContentSize != 10 {
+		t.Fatal("private history evicted", err)
+	}
+	if h, got := readCurrent(t, d, u, r.ID); got != "log" || h.Version != 1 {
+		t.Fatal("partial write")
 	}
 }
