@@ -107,9 +107,26 @@ curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" "$API/resources/$ID"
 
 读取分享链接不需要令牌，地址本身就是凭证。`GET` 返回原始字节，`HEAD` 只返回响应头，支持 `ETag` 与 `Last-Modified`（`304 Not Modified`）。资源更新后，所有分享链接立即生效。
 
+## 通过分享地址写入文本
+
+新链接默认只读。在分享设置中选择权限，地址保持不变，所有已持有该地址的人都会获得相同权限。普通、未加密的 UTF-8 文本需要使用可识别的文本扩展名或无扩展名。快速分享和二进制文件只读。更换为非文本文件后，恢复文本需要重新授权。只读个人令牌列出链接时不会获得可写地址。
+
+浏览器和 curl 读取文本时始终得到原文。可写链接还会返回响应头 `X-PlainMote-Permission` 和 `X-PlainMote-Revision`。写入使用 curl 等非浏览器客户端，无需额外凭证。每次读取和成功写入各消耗一次使用次数，追加回执重放不重复扣次。每个 IP 和每条链接每分钟最多尝试写入 60 次。
+
+- 可追加允许 `curl --data-binary @entry.txt "$URL"`，POST 原样追加 1 到 65536 字节，不自动换行。无请求键的每次提交都视为新追加。重试请在 24 小时内复用相同链接、UUID 和字节，换内容复用同一键返回 409。
+- 可编辑还允许 `curl -T note.md "$URL"`，PUT 用非空文本覆盖全文。直接上传会覆盖读取之后的更改。多人使用时请按下面的示例带上原始 ETag。返回 412 时保留草稿，另存最新原文并合并后再提交。文件总大小不能超过配置上限和 10 MiB 中较小者。
+
+```sh
+KEY=$(uuidgen)
+curl -fsS -H "Idempotency-Key: $KEY" --data-binary @entry.txt "$URL"
+curl -fsS --etag-save note.etag -o note.md "$URL" &&
+  "${EDITOR:-vi}" note.md &&
+  curl -fsS -H "If-Match: $(cat note.etag)" -T note.md "$URL"
+```
+
 ## 追加与续读（默认关闭）
 
-在所有实例升级后设置 `PLAINMOTE_APPEND_API=true`。仅支持账号下的普通、未加密 UTF-8 文本，快速分享不支持。公开链接保持只读。个人写令牌仍有原来的完整写权限，请勿把它当作仅追加令牌分发。
+在所有实例升级后设置 `PLAINMOTE_APPEND_API=true`。仅支持账号下的普通、未加密 UTF-8 文本，快速分享不支持。此开关不影响独立的分享链接权限。个人写令牌仍有原来的完整写权限，请勿把它当作仅追加令牌分发。
 
 - POST 请求体为原始文本，1 到 65536 字节，保留原始换行。每次新请求使用唯一的 `Idempotency-Key` UUID。同一资源重试时复用该 UUID 和相同字节。成功返回 `version`、追加后总字节数 `end` 和 `replayed`。24 小时内重试返回原结果，即使文件已改写也不会重添文字。相同键不同内容返回 409 idempotency_conflict。回执到期清理后请勿重试旧请求。
 - GET 首次从头读取。每个读者独立保存响应的 `cursor`，下一次通过 `?cursor=...` 传回。`limit` 范围 4 到 65536 字节，默认 32768。响应含 `text`、`version`、`cursor` 和 `more`。先处理文本，再持久化游标。分页可能拆分一条消息，但不会拆开 UTF-8 字符。追上进度时文本为空，游标仍有效。全文替换、恢复或无效游标返回 409 resync_required，应从头重新同步。

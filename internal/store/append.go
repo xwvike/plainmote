@@ -33,6 +33,10 @@ type AppendResult struct {
 // quota accounting under the existing user -> resource lock order. Each
 // caller supplies a stable request UUID. Retries return the original revision.
 func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64) (AppendResult, error) {
+	return d.appendResource(ctx, owner, id, requestID, data, maxContent, nil)
+}
+
+func (d *Store) appendResource(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64, share *shareWrite) (AppendResult, error) {
 	if !validUUIDs(owner, id) || owner == AnonymousUserID {
 		return AppendResult{}, ErrNotFound
 	}
@@ -70,6 +74,12 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 		if head.QuickShare || head.Sealed || head.Key == "" || head.Encoding != defaultTextEncoding || !TextLike(head.Type) {
 			return ErrNotAppendable
 		}
+		if share != nil {
+			if err := share.lock(ctx, tx); err != nil {
+				return err
+			}
+			digest += ":share:" + share.id
+		}
 		var previous string
 		err = tx.QueryRow(ctx, "SELECT digest,revision,end_byte FROM append_receipts WHERE resource_id=$1 AND request_id=$2", id, request).Scan(&previous, &result.Version, &result.End)
 		if err == nil {
@@ -98,6 +108,14 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, size)
 		}
 
+		if share != nil {
+			if usage.HistoryBytes > limit.StorageBytes-usage.StorageBytes-size {
+				return ErrAppendLimit
+			}
+			if err := share.spend(ctx, tx, head.Version+1); err != nil {
+				return err
+			}
+		}
 		sealed, err := d.cipher.seal(digest)
 		if err != nil {
 			return err

@@ -380,20 +380,30 @@
             {{end}}
           </span>
         </label>
-        <dl class="fg">
+        <dl class="fg share-settings">
           {{if .FocusShare.Link.CreatedByApp}}<dt>{{tr .Locale "share_created_by"}}</dt><dd>{{.FocusShare.Link.CreatedByApp}} · {{tr .Locale "mcp_app_kind"}}</dd>{{end}}
           <dt>{{tr .Locale "note"}}</dt>
           <dd><input type="text" name="name" value="{{.FocusShare.Link.Name}}" placeholder="{{tr .Locale "note_optional"}}"></dd>
+          {{if .Resource.ShareWritable}}
+          <dt>{{tr .Locale "share_permission"}}</dt>
+          <dd class="scale-field">
+            <span class="scale" role="radiogroup" aria-label="{{tr .Locale "share_permission"}}">
+              <label><input type="radio" name="permission" value="read"{{if eq .FocusShare.Link.Permission "read"}} checked{{end}}><i></i><span>{{tr .Locale "share_read"}}</span></label>
+              <label><input type="radio" name="permission" value="append"{{if eq .FocusShare.Link.Permission "append"}} checked{{end}}><i></i><span>{{tr .Locale "share_append"}}</span></label>
+              <label><input type="radio" name="permission" value="edit"{{if eq .FocusShare.Link.Permission "edit"}} checked{{end}}><i></i><span>{{tr .Locale "share_edit"}}</span></label>
+            </span>
+          </dd>
+          {{end}}
           <dt>{{tr .Locale "lifetime"}}</dt>
           {{/* The same scale as the quick share box: stops on a rule, the
                chosen one a grain of sand. Radios, so it posts with scripts
                off. The custom stop reads the box beside the scale. */}}
           <dd class="scale-field">
             <span class="scale" role="radiogroup" aria-label="{{tr .Locale "lifetime"}}">
-              {{range lifetimes}}<label><input type="radio" name="ttl" value="{{.Value}}"{{if eq $.FocusShare.TTLChoice .Value}} checked{{end}}><i></i><span>{{lifetimeText $.Locale .Value}}</span></label>
+              {{range lifetimes}}<label><input type="radio" name="ttl" value="{{.Value}}"{{if eq $.FocusShare.TTLChoice .Value}} checked{{end}}><i></i><span data-short="{{.Value}}">{{lifetimeText $.Locale .Value}}</span></label>
               {{end}}
-              <label><input type="radio" name="ttl" value="never"{{if eq .FocusShare.TTLChoice "never"}} checked{{end}}><i></i><span>{{tr .Locale "never_expires"}}</span></label>
-              <label><input type="radio" name="ttl" value="custom"{{if eq .FocusShare.TTLChoice "custom"}} checked{{end}}><i></i><span>{{tr .Locale "custom"}}</span></label>
+              <label><input type="radio" name="ttl" value="never"{{if eq .FocusShare.TTLChoice "never"}} checked{{end}}><i></i><span data-short="∞">{{tr .Locale "never_expires"}}</span></label>
+              <label><input type="radio" name="ttl" value="custom"{{if eq .FocusShare.TTLChoice "custom"}} checked{{end}}><i></i><span data-short="…">{{tr .Locale "custom"}}</span></label>
             </span>
             {{/* Only for the custom stop. The stylesheet sets it aside while
                  another stop is chosen, which needs no script; the script
@@ -404,10 +414,10 @@
           <dt>{{tr .Locale "use_limit"}}</dt>
           <dd class="scale-field">
             <span class="scale count" role="radiogroup" aria-label="{{tr .Locale "use_limit"}}">
-              <label><input type="radio" name="uses" value="1"{{if eq .FocusShare.Link.MaxUses 1}} checked{{end}}><i></i><span>{{tr .Locale "once"}}</span></label>
-              <label><input type="radio" name="uses" value="2"{{if eq .FocusShare.Link.MaxUses 2}} checked{{end}}><i></i><span>2 {{tr .Locale "times"}}</span></label>
-              <label><input type="radio" name="uses" value="10"{{if eq .FocusShare.Link.MaxUses 10}} checked{{end}}><i></i><span>10 {{tr .Locale "times"}}</span></label>
-              <label><input type="radio" name="uses" value="0"{{if eq .FocusShare.Link.MaxUses 0}} checked{{end}}><i></i><span>{{tr .Locale "unlimited"}}</span></label>
+              <label><input type="radio" name="uses" value="1"{{if eq .FocusShare.Link.MaxUses 1}} checked{{end}}><i></i><span data-short="1">{{tr .Locale "once"}}</span></label>
+              <label><input type="radio" name="uses" value="2"{{if eq .FocusShare.Link.MaxUses 2}} checked{{end}}><i></i><span data-short="2">2 {{tr .Locale "times"}}</span></label>
+              <label><input type="radio" name="uses" value="10"{{if eq .FocusShare.Link.MaxUses 10}} checked{{end}}><i></i><span data-short="10">10 {{tr .Locale "times"}}</span></label>
+              <label><input type="radio" name="uses" value="0"{{if eq .FocusShare.Link.MaxUses 0}} checked{{end}}><i></i><span data-short="∞">{{tr .Locale "unlimited"}}</span></label>
             </span>
           </dd>
         </dl>

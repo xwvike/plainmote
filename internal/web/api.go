@@ -34,6 +34,7 @@ const (
 // apiLimits brakes guessing and floods. Counts are per address, and per token
 // for an authenticated caller.
 type apiLimits struct {
+	shareWrites  *windowLimiter
 	authFailures *windowLimiter // bad tokens, per address
 	requests     *windowLimiter // calls, per token
 	apiShares    *windowLimiter // share links made via HTTP API, per token
@@ -57,6 +58,7 @@ type apiLimits struct {
 
 func newAPILimits() *apiLimits {
 	return &apiLimits{
+		shareWrites:     newWindowLimiter(60, time.Minute),
 		authFailures:    newWindowLimiter(30, time.Minute),
 		requests:        newWindowLimiter(300, time.Minute),
 		apiShares:       newWindowLimiter(60, time.Hour),
@@ -173,7 +175,7 @@ func (a *App) handleAPI(w http.ResponseWriter, r *http.Request) {
 		case len(rest) == 2 && rest[1] == "versions" && r.Method == http.MethodGet:
 			a.apiListVersions(w, r, user, rest[0])
 		case len(rest) == 2 && rest[1] == "links" && r.Method == http.MethodGet:
-			a.apiListLinks(w, r, user, rest[0])
+			a.apiListLinks(w, r, user, rest[0], token.CanWrite())
 		case len(rest) == 2 && rest[1] == "links" && r.Method == http.MethodPost:
 			if a.apiWritable(w, token) {
 				a.apiCreateLink(w, r, user, token, rest[0])
@@ -561,6 +563,7 @@ func (a *App) apiListVersions(w http.ResponseWriter, r *http.Request, user User,
 }
 
 type apiLink struct {
+	Permission string     `json:"permission"`
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	URL        string     `json:"url,omitempty"`
@@ -576,7 +579,7 @@ type apiLink struct {
 }
 
 func (a *App) apiLinkView(r *http.Request, resource Resource, link Link) apiLink {
-	view := apiLink{
+	view := apiLink{Permission: link.Permission,
 		ID: link.ID, Name: link.Name, MaxUses: link.MaxUses, UsedCount: link.UsedCount,
 		CreatedAt: link.CreatedAt, ExpiresAt: link.ExpiresAt, LastUsedAt: link.LastUsedAt,
 	}
@@ -602,7 +605,7 @@ func (a *App) apiLinkView(r *http.Request, resource Resource, link Link) apiLink
 }
 
 // apiListLinks lists a resource's active share links.
-func (a *App) apiListLinks(w http.ResponseWriter, r *http.Request, user User, id string) {
+func (a *App) apiListLinks(w http.ResponseWriter, r *http.Request, user User, id string, canWrite bool) {
 	ctx := r.Context()
 	resource, err := a.db.ResourceForOwner(ctx, user.ID, id)
 	if err != nil {
@@ -616,6 +619,9 @@ func (a *App) apiListLinks(w http.ResponseWriter, r *http.Request, user User, id
 	}
 	views := make([]apiLink, 0, len(live))
 	for _, link := range live {
+		if !canWrite && link.Permission != "read" {
+			link.Token = ""
+		}
 		views = append(views, a.apiLinkView(r, resource, link))
 	}
 	a.writeAPI(w, http.StatusOK, map[string]any{"links": views})

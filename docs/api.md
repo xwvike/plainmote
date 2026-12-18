@@ -107,9 +107,26 @@ curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" "$API/resources/$ID"
 
 Fetching a share link needs no token — the URL itself is the credential. `GET` returns the raw bytes and `HEAD` returns headers only, with `ETag` / `Last-Modified` (`304 Not Modified`) support. Updating a resource immediately updates what every share link serves.
 
+## Writing text through a share URL
+
+Links default to read-only. Changing access in share settings keeps the address and affects all existing recipients. Only regular unencrypted UTF-8 text with a recognized text extension or no extension qualifies. Quick shares and binary files stay read-only. Replacing text with binary content removes write access even after restoring text. Read-only personal tokens cannot list writable URLs.
+
+Browsers and curl always get the original text. Writable responses include `X-PlainMote-Permission` and `X-PlainMote-Revision`. Use a non-browser client such as curl to write. Reads and successful writes each spend one use. Append receipt replays spend none. Each IP and link allows 60 write attempts per minute.
+
+- Append permits `curl --data-binary @entry.txt "$URL"`. POST adds 1–65536 bytes without adding a newline. Each unkeyed request appends again. Retry within 24 hours with the same URL, UUID and bytes. Different bytes under the same key return 409.
+- Edit also permits `curl -T note.md "$URL"`. PUT replaces the entire body with nonempty text. Unconditional uploads can overwrite intervening changes. Use the original ETag as shown below for shared editing. On 412 keep your draft, fetch a separate copy and merge. The document limit is the smaller of the configured limit and 10 MiB.
+
+```sh
+KEY=$(uuidgen)
+curl -fsS -H "Idempotency-Key: $KEY" --data-binary @entry.txt "$URL"
+curl -fsS --etag-save note.etag -o note.md "$URL" &&
+  "${EDITOR:-vi}" note.md &&
+  curl -fsS -H "If-Match: $(cat note.etag)" -T note.md "$URL"
+```
+
 ## Append and resume (off by default)
 
-Upgrade every instance before enabling `PLAINMOTE_APPEND_API=true`. Only ordinary unencrypted UTF-8 text is eligible. Quick shares are excluded and public links stay read-only. A personal write token retains full write access. Do not distribute one as an append-only credential.
+Upgrade every instance before enabling `PLAINMOTE_APPEND_API=true`. Only ordinary unencrypted UTF-8 text is eligible. Quick shares are excluded. Link permissions are independent of this switch. A personal write token retains full write access. Do not distribute one as an append-only credential.
 
 - POST raw text, 1 to 65536 bytes. No newline is added. Use a fresh UUID in `Idempotency-Key` for each new append. Retry with the same resource, UUID and bytes within 24 hours. The response contains `version`, total bytes after the append in `end`, and `replayed`. Retries return the original result even after replacement. Different bytes under the same key return 409 idempotency_conflict. Do not retry after receipt expiry.
 - GET starts at the beginning. Each reader saves its own `cursor` after processing the response and passes it back as `?cursor=...`. The byte `limit` is 4 to 65536, default 32768. Responses include `text`, `version`, `cursor` and `more`. Pages may split records but preserve UTF-8 characters. An empty result at the end keeps the cursor valid. Replacement, restore or invalid cursors return 409 resync_required. Restart from the beginning.

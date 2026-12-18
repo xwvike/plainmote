@@ -913,7 +913,11 @@ func (a *App) handleShare(w http.ResponseWriter, r *http.Request, user User, ses
 			a.refuseShareUpdate(w, r, user, resourceID, shareID, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if err := a.db.UpdateShare(r.Context(), user.ID, resourceID, shareID, strings.TrimSpace(r.FormValue("name")), ttl, maxUses); err != nil {
+		if err := a.db.UpdateSharePermission(r.Context(), user.ID, resourceID, shareID, strings.TrimSpace(r.FormValue("name")), ttl, maxUses, r.PostFormValue("permission")); err != nil {
+			if errors.Is(err, store.ErrNotAppendable) {
+				writePlainError(w, 400, "invalid share permission")
+				return
+			}
 			text, status := a.writeErrorText("update share", err)
 			a.refuseShareUpdate(w, r, user, resourceID, shareID, text, status)
 			return
@@ -973,6 +977,9 @@ func (a *App) refuseShareUpdate(w http.ResponseWriter, r *http.Request, user Use
 				continue
 			}
 			view.Link.Name = r.FormValue("name")
+			if perm := r.PostFormValue("permission"); resource.ShareWritable() && (perm == "read" || perm == "append" || perm == "edit") {
+				view.Link.Permission = perm
+			}
 			view.TTLChoice, view.TTLCustom = r.FormValue("ttl"), r.FormValue("ttl_custom")
 			if usesErr == nil {
 				view.Link.MaxUses = uses

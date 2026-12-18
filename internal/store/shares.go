@@ -15,6 +15,7 @@ import (
 const maxShareTTL = 365 * 24 * time.Hour
 
 type Link struct {
+	Permission string
 	ID         string
 	ResourceID string
 	Name       string
@@ -97,23 +98,26 @@ func (d *Store) insertLink(ctx context.Context, q storeQuerier, link *Link, now 
 	if link.ID == "" {
 		link.ID = uuid.NewString()
 	}
+	if link.Permission == "" {
+		link.Permission = "read"
+	}
 	link.Token = token
 	link.CreatedAt = now
 	link.TermsAt = now
 	_, err = q.Exec(ctx, `
 INSERT INTO links(
   id, resource_id, name, token_ciphertext, token_hash, max_uses, used_count,
-  expires_at, revoked_at, last_used_at, created_at, sealed_key, owner_key, created_by_app
+  expires_at, revoked_at, last_used_at, created_at, sealed_key, owner_key, created_by_app, permission
 )
-VALUES($1, $2, $3, $4, $5, $6, 0, $7, NULL, NULL, $8, $9, $10, $11)
-`, link.ID, link.ResourceID, link.Name, ciphertext, hashToken(token), link.MaxUses, link.ExpiresAt, now, link.SealedKey, link.OwnerKey, link.CreatedByApp)
+VALUES($1, $2, $3, $4, $5, $6, 0, $7, NULL, NULL, $8, $9, $10, $11, $12)
+`, link.ID, link.ResourceID, link.Name, ciphertext, hashToken(token), link.MaxUses, link.ExpiresAt, now, link.SealedKey, link.OwnerKey, link.CreatedByApp, link.Permission)
 	if err != nil {
 		return fmt.Errorf("create link: %w", err)
 	}
 	return nil
 }
 
-const linkColumns = `id, resource_id, name, token_ciphertext, max_uses, used_count, expires_at, revoked_at, last_used_at, created_at, COALESCE(terms_at, created_at), sealed_key, owner_key, created_by_app`
+const linkColumns = `id, resource_id, name, token_ciphertext, max_uses, used_count, expires_at, revoked_at, last_used_at, created_at, COALESCE(terms_at, created_at), sealed_key, owner_key, created_by_app, permission`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -131,7 +135,7 @@ func (d *Store) scanLink(row rowScanner) (Link, error) {
 	var expires, revoked, lastUsed pgtype.Timestamptz
 	if err := row.Scan(
 		&link.ID, &link.ResourceID, &link.Name, &ciphertext, &link.MaxUses,
-		&link.UsedCount, &expires, &revoked, &lastUsed, &link.CreatedAt, &link.TermsAt, &link.SealedKey, &link.OwnerKey, &link.CreatedByApp,
+		&link.UsedCount, &expires, &revoked, &lastUsed, &link.CreatedAt, &link.TermsAt, &link.SealedKey, &link.OwnerKey, &link.CreatedByApp, &link.Permission,
 	); err != nil {
 		return Link{}, err
 	}
@@ -190,6 +194,14 @@ func (d *Store) CreateShare(ctx context.Context, ownerID, resourceID, name strin
 // CreateAppShare makes a link as CreateShare does, recording the MCP app
 // that asked for it so its owner can tell it apart.
 func (d *Store) CreateAppShare(ctx context.Context, ownerID, resourceID, name string, ttl time.Duration, maxUses int, app string) (Link, error) {
+	return d.createShare(ctx, ownerID, resourceID, name, ttl, maxUses, app, "read")
+}
+
+func (d *Store) CreateShareWithPermission(ctx context.Context, ownerID, resourceID, name string, ttl time.Duration, maxUses int, permission string) (Link, error) {
+	return d.createShare(ctx, ownerID, resourceID, name, ttl, maxUses, "", permission)
+}
+
+func (d *Store) createShare(ctx context.Context, ownerID, resourceID, name string, ttl time.Duration, maxUses int, app, permission string) (Link, error) {
 	if !validUUIDs(ownerID, resourceID) {
 		return Link{}, ErrNotFound
 	}
@@ -199,62 +211,64 @@ func (d *Store) CreateAppShare(ctx context.Context, ownerID, resourceID, name st
 	now := time.Now().UTC()
 	link := Link{ResourceID: resourceID, Name: name, MaxUses: maxUses, ExpiresAt: shareExpiry(now, ttl), CreatedByApp: oauthText(app)}
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
-		var takenDown, quick, sealed bool
-		if err := tx.QueryRow(ctx, `
-SELECT taken_down_at IS NOT NULL, expires_at IS NOT NULL, sealed_key IS NOT NULL
-FROM resources
-WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > $3)
-FOR UPDATE
-`, resourceID, ownerID, now).Scan(&takenDown, &quick, &sealed); err != nil {
-			return translateNotFound(err)
+		head, err := lockContentTx(ctx, tx, ownerID, resourceID)
+		if err != nil {
+			return err
 		}
-		// Its link needs a key only the browser can make.
-		if sealed {
+		if head.Sealed {
 			return errSealedNeedsKey
 		}
-		if takenDown {
+		if head.TakenDown {
 			return ErrTakenDown
 		}
-		// A quick share has the one link it was made with; another would outlive
-		// what it points at.
-		if quick {
+		if head.QuickShare {
 			return errQuickShareReadOnly
 		}
+		if err := head.checkPermission(ownerID, permission); err != nil {
+			return err
+		}
+		link.Permission = permission
 		return d.insertLink(ctx, tx, &link, now)
 	})
 	return link, err
 }
 
 func (d *Store) UpdateShare(ctx context.Context, ownerID, resourceID, linkID, name string, ttl time.Duration, maxUses int) error {
-	if err := d.assertOwnsResource(ctx, ownerID, resourceID); err != nil {
-		return err
-	}
-	var quick bool
-	if err := d.db.QueryRow(ctx, `SELECT expires_at IS NOT NULL FROM resources WHERE id = $1`, resourceID).Scan(&quick); err != nil {
-		return translateNotFound(err)
-	}
-	if quick {
-		return errQuickShareReadOnly
+	return d.UpdateSharePermission(ctx, ownerID, resourceID, linkID, name, ttl, maxUses, "")
+}
+
+func (d *Store) UpdateSharePermission(ctx context.Context, ownerID, resourceID, linkID, name string, ttl time.Duration, maxUses int, permission string) error {
+	if !validUUIDs(ownerID, resourceID, linkID) {
+		return ErrNotFound
 	}
 	if err := validateShareTerms(ttl, maxUses); err != nil {
 		return err
 	}
-	if !validUUIDs(linkID) {
-		return ErrNotFound
-	}
-	now := time.Now().UTC()
-	tag, err := d.db.Exec(ctx, `
+	return d.withTx(ctx, func(tx pgx.Tx) error {
+		head, err := lockContentTx(ctx, tx, ownerID, resourceID)
+		if err != nil {
+			return err
+		}
+		if head.QuickShare {
+			return errQuickShareReadOnly
+		}
+		if err := head.checkPermission(ownerID, permission); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		tag, err := tx.Exec(ctx, `
 UPDATE links
-SET name = $1, max_uses = $2, expires_at = $3, used_count = 0, terms_at = $4
+SET name = $1, max_uses = $2, expires_at = $3, used_count = 0, terms_at = $4, permission = COALESCE(NULLIF($7,''),permission)
 WHERE id = $5 AND resource_id = $6 AND revoked_at IS NULL
-`, name, maxUses, shareExpiry(now, ttl), now, linkID, resourceID)
-	if err != nil {
-		return fmt.Errorf("update share: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+`, name, maxUses, shareExpiry(now, ttl), now, linkID, resourceID, permission)
+		if err != nil {
+			return fmt.Errorf("update share: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (d *Store) RevokeLink(ctx context.Context, ownerID, resourceID, linkID string) error {
@@ -415,8 +429,8 @@ WHERE l.token_hash = $2
   AND l.revoked_at IS NULL
   AND (l.expires_at IS NULL OR l.expires_at > $1)
   AND (l.max_uses = 0 OR l.used_count < l.max_uses)
-RETURNING l.id, l.resource_id, l.name, l.sealed_key
-`, now, hash).Scan(&linkID, &resourceID, &linkName, &result.LinkSealedKey)
+RETURNING l.id, l.resource_id, l.name, l.sealed_key, l.permission
+`, now, hash).Scan(&linkID, &resourceID, &linkName, &result.LinkSealedKey, &result.Permission)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return d.recordRefusalTx(ctx, tx, hash, meta, now, &result)
 		}

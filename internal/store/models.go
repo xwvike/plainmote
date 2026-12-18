@@ -183,11 +183,12 @@ type Location struct {
 }
 
 type ConsumeResult struct {
-	Allowed  bool
-	Resource Resource
-	LinkID   string
-	LinkName string
-	Reason   string
+	Permission string
+	Allowed    bool
+	Resource   Resource
+	LinkID     string
+	LinkName   string
+	Reason     string
 	// AccessID is the log row an allowed use was recorded under, for the
 	// delivery to correct once it knows how it ended. Empty for an answered
 	// use, which has nothing left to go wrong.

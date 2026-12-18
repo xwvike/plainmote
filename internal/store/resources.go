@@ -493,6 +493,7 @@ func escapeLikePattern(value string) string {
 // that would replace newer content than that is refused with a
 // VersionConflict. Zero skips the check.
 type ResourceEdit struct {
+	share            *shareWrite
 	Name             string
 	Filename         string
 	Content          []byte
@@ -586,6 +587,10 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		return SaveResult{}, err
 	}
 
+	if edit.share != nil && (!writableText(input.Filename, input.ContentType, input.Encoding) || input.Name != current.Name || input.Filename != current.Filename) {
+		return SaveResult{}, ErrNotAppendable
+	}
+
 	// The same bytes again are not a new version. The editor always posts its
 	// text, so without this every rename would file a copy of the content.
 	nextSHA := ""
@@ -634,8 +639,16 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		if locked.Sealed {
 			return errSealedInBrowser
 		}
+		if edit.share != nil {
+			if err := edit.share.lock(ctx, tx); err != nil {
+				return err
+			}
+		}
 		if checkSnapshot && (locked.Name != current.Name || locked.Filename != current.Filename ||
 			locked.Version != current.Version || locked.Key != current.ContentKey || locked.Type != current.ContentType || locked.Encoding != current.ContentEncoding) {
+			if edit.share != nil {
+				return ErrVersionConflict
+			}
 			return errMetadataChanged
 		}
 		// Enforce same-folder filename uniqueness when renaming (while still
@@ -660,6 +673,25 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 			return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
 		}
 
+		if edit.share != nil {
+			version := locked.Version
+			extra := int64(0)
+			if replaceContent {
+				version++
+				extra = nextSize
+			}
+			if usage.StorageBytes+usage.HistoryBytes+locked.Size+extra > limit.StorageBytes {
+				return ErrAppendLimit
+			}
+			if err := edit.share.spend(ctx, tx, version); err != nil {
+				return err
+			}
+			// A repeated PUT must not change the validator or create history.
+			if !replaceContent {
+				result.Version = locked.Version
+				return nil
+			}
+		}
 		next := locked
 		next.Type, next.Encoding = input.ContentType, input.Encoding
 		if locked.SHA256 == "" && !replaceContent && locked.Version == current.Version {
@@ -692,6 +724,9 @@ WHERE id = $12 AND owner_id = $13
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
+		}
+		if err := downgradeNonTextLinks(ctx, tx, id, input.Filename, next.Type, next.Encoding); err != nil {
+			return err
 		}
 		result.Version = next.Version
 		trimmed, err := trimHistoryTx(ctx, tx, ownerID, id, limit.StorageBytes)

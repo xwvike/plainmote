@@ -91,8 +91,12 @@ func embeddedCrossSite(r *http.Request) bool {
 
 func (a *App) handlePublic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Accept")
+	if r.Method == http.MethodPost || r.Method == http.MethodPut {
+		a.writeSharedText(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
+		w.Header().Set("Allow", "GET, HEAD, POST, PUT")
 		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
@@ -146,6 +150,10 @@ func (a *App) handlePublic(w http.ResponseWriter, r *http.Request) {
 	// From here the use is spent and recorded as delivered; each way the
 	// delivery can still end without sending the content corrects that row.
 	resource := result.Resource
+	if resource.ShareWritable() && (result.Permission == "append" || result.Permission == "edit") {
+		w.Header().Set("X-PlainMote-Permission", result.Permission)
+		w.Header().Set("X-PlainMote-Revision", strconv.Itoa(resource.Version))
+	}
 	contentType, etag, answer := deliveryAnswer(r, resource)
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Last-Modified", resource.UpdatedAt.UTC().Format(http.TimeFormat))
