@@ -50,3 +50,5 @@ The same command now also simulates six minutes of inactivity, merges to RustFS,
 | 256 × 8 KiB | 414 | 11.37 | 2.73 | 43.79 | 87 | 8.27 |
 
 The small-message case exercises the row threshold alone, the largest exercises the byte threshold alone. The initial body is only five bytes. A large existing base increases the cost of fetching, rewriting and verifying the whole object. The extra counter and indexes add write cost. Keep concurrency at one and avoid archiving active files on every burst.
+
+Run the same command with `-run '^TestLocalAppendLargeBase$'` for a 9.75 MiB existing object and four 64 KiB appends. Three local merges of the 10 MiB result took 119–129 ms (median 124 ms) with median cumulative Go allocation of 20.97 MiB. Full bytes were verified after garbage collection. Production network latency, peak resident memory and concurrent application traffic remain unmeasured.

@@ -142,3 +142,39 @@ func TestLocalAppendLoad(t *testing.T) {
 		})
 	}
 }
+
+// Exercise the worst permitted rewrite with most bytes already in S3.
+func TestLocalAppendLargeBase(t *testing.T) {
+	if os.Getenv("PLAINMOTE_APPEND_LOAD") != "1" {
+		t.Skip("opt in on local development stack")
+	}
+	db, u := localStorage(t, false)
+	ctx := context.Background()
+	const tail = 256 << 10
+	base := bytes.Repeat([]byte("a"), maxAppendDocument-tail)
+	r, err := db.CreateResource(ctx, u.ID, "log", "log.md", base, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := bytes.Repeat([]byte("b"), MaxAppendBytes)
+	for range tail / MaxAppendBytes {
+		if _, err := db.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), chunk, maxAppendDocument); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ageTail(t, db, r, "6 minutes")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	sweep(t, db, tail)
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+	t.Logf("10 MiB merge=%v allocated=%d", elapsed, after.TotalAlloc-before.TotalAlloc)
+	if _, err := db.Prune(ctx, 0, time.Now().Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	head, got := readCurrent(t, db, u, r.ID)
+	if head.AppendBytes != 0 || got != string(base)+string(bytes.Repeat(chunk, tail/MaxAppendBytes)) {
+		t.Fatal("large merge differs")
+	}
+}

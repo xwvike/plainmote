@@ -66,6 +66,15 @@ func Run() error {
 	defer db.Close()
 
 	go prune(ctx, db, cfg.LogRetention)
+	if cfg.AppendCompaction {
+		workerCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			compact(workerCtx, db.CompactAppends)
+		}()
+		defer func() { cancel(); <-done }()
+	}
 
 	site := web.New(web.Config{
 		PublicURL:          cfg.PublicURL,
@@ -179,5 +188,32 @@ func serve(ctx context.Context, address string, handler http.Handler) error {
 		return server.Shutdown(shutdownCtx)
 	case err := <-serverErr:
 		return fmt.Errorf("serve HTTP: %w", err)
+	}
+}
+
+// Use a timer after each pass to avoid catch-up bursts on slow upstreams.
+func compact(ctx context.Context, pass func(context.Context) (int64, error)) {
+	timer := time.NewTimer(time.Minute)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			start := time.Now()
+			n, err := pass(ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "append compaction failed: %v\n", err)
+				timer.Reset(5 * time.Minute)
+				continue
+			}
+			if n > 0 {
+				fmt.Fprintf(os.Stderr, "append compaction: merged %d bytes in %s\n", n, time.Since(start).Round(time.Millisecond))
+			}
+			timer.Reset(time.Minute)
+		}
 	}
 }

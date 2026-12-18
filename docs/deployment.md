@@ -158,6 +158,7 @@ Optional:
 | `PLAINMOTE_VISITOR_LOCATION` | empty | `cloudflare` records visitors' approximate location in the access history from Cloudflare's location headers (section 5) |
 | `PLAINMOTE_SESSION_TTL` | `720h` | Sign-in session lifetime |
 | `PLAINMOTE_APPEND_API` | `false` | Allow personal token append and incremental read requests. |
+| `PLAINMOTE_APPEND_COMPACTION` | `false` | Merge idle append tails in the background. |
 | `PLAINMOTE_INLINE_TEXT` | `false` | Store newly written nonempty UTF-8 text up to 64 KiB in PostgreSQL. Read the rollback notes below first. |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | Size limit for one piece of content |
 | `PLAINMOTE_LOG_RETENTION` | `720h` | How long access history is kept; `0` keeps it forever |
@@ -315,4 +316,16 @@ The first command previews metadata for one batch without fetching bodies. The s
 
 Appends use PostgreSQL independently of inline mode. Each file is bounded by the configured content limit or 10 MiB, whichever is lower. Unmerged tails including history and trash have limits of 50,000 entries or 32 MiB per account and 200,000 entries or 128 MiB globally. Limits return 413. Budget extra space for indexes, receipts, WAL and backups.
 
-Consolidation is manual. Disable both append and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
+Up to 200,000 receipts are retained globally across merges. New appends at capacity return 413, while existing requests can still replay. Hourly pruning removes receipts older than 24 hours. Monitor `SELECT entries FROM append_receipt_usage` and `SELECT entries,bytes FROM append_usage WHERE scope=''`.
+
+#### Optional background compaction
+
+Set `PLAINMOTE_APPEND_COMPACTION=true` after upgrading all instances. This defaults off independently of the append API. The worker targets a single host with 2 GiB of RAM and 20 GiB of disk. See [local measurements](storage-load.md).
+
+- Claim at most one head or history snapshot per minute across instances. Merge after five idle minutes at 512 entries or 256 KiB, or after 24 idle hours for smaller tails. Skip trash, suspended accounts, takedowns, sealed files and quick shares. Trash still counts. Continuous writers may hit capacity and need to pause.
+- With inline mode enabled, eligible results up to 64 KiB stay in PostgreSQL. Otherwise rewrite the complete object and verify by reading it back. Recheck state and revision before publishing. Conflicts leave newer writes intact. Links, timestamps, revisions and cursors stay valid. In-flight reads have two minutes to resume through the old key.
+- Each pass has a 45 second context and a 500 ms publication lock timeout. On error the instance waits five minutes. Check service logs for `append compaction`. Turn the flag off and restart to stop scheduling. Monitor disk, WAL and backups even after merges. Database space may only become available for reuse internally.
+
+#### Downgrade
+
+Disable compaction, append and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
