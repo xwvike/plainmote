@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"time"
 	"unicode/utf8"
@@ -45,7 +46,9 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 	if len(data) == 0 || !utf8.Valid(data) || !likelyText(string(data)) {
 		return AppendResult{}, refusal("expected nonempty UTF-8 text")
 	}
-	digest := contentSHA256(data)
+	// Receipts survive sealing and history deletion. Protect even short,
+	// guessable messages against offline comparison with a database dump.
+	digest := "receipt:" + uuid.MustParse(id).String() + ":" + request.String() + ":" + contentSHA256(data)
 	var result AppendResult
 	var dropped []string
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
@@ -70,7 +73,15 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 		var previous string
 		err = tx.QueryRow(ctx, "SELECT digest,revision,end_byte FROM append_receipts WHERE resource_id=$1 AND request_id=$2", id, request).Scan(&previous, &result.Version, &result.End)
 		if err == nil {
-			if previous != digest {
+			raw, err := base64.RawURLEncoding.DecodeString(previous)
+			if err != nil {
+				return err
+			}
+			original, err := d.cipher.open(raw)
+			if err != nil {
+				return err
+			}
+			if original != digest {
 				return ErrAppendConflict
 			}
 			result.Replayed = true
@@ -87,11 +98,15 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, size)
 		}
 
+		sealed, err := d.cipher.seal(digest)
+		if err != nil {
+			return err
+		}
 		result = AppendResult{Version: head.Version + 1, End: size}
 		if _, err = tx.Exec(ctx, "INSERT INTO content_appends(content_key,start_byte,revision,body,owner_id) VALUES($1,$2,$3,$4,$5)", head.Key, head.Size, result.Version, data, owner); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, "INSERT INTO append_receipts(resource_id,request_id,digest,revision,end_byte) VALUES($1,$2,$3,$4,$5)", id, request, digest, result.Version, size); err != nil {
+		if _, err = tx.Exec(ctx, "INSERT INTO append_receipts(resource_id,request_id,digest,revision,end_byte) VALUES($1,$2,$3,$4,$5)", id, request, base64.RawURLEncoding.EncodeToString(sealed), result.Version, size); err != nil {
 			return err
 		}
 		now := time.Now().UTC()

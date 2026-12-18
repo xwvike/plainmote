@@ -177,6 +177,10 @@ func TestAppendBlockedAfterSeal(t *testing.T) {
 	if err := add(); err != nil {
 		t.Fatal(err)
 	}
+	var stored string
+	if err := db.db.QueryRow(ctx, "SELECT digest FROM append_receipts WHERE resource_id=$1", r.ID).Scan(&stored); err != nil || stored == contentSHA256([]byte("plaintext")) {
+		t.Fatal("unprotected receipt", err)
+	}
 	if _, err := db.SealResource(ctx, u.ID, r.ID, 2, sealedPart(1), nil, wrappedKey(1)); err != nil {
 		t.Fatal(err)
 	}
