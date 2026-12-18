@@ -1,3 +1,11 @@
+{{define "share-permission"}}
+<select name="permission" aria-label="{{tr .Locale "share_permission"}}">
+  <option value="read">{{tr .Locale "read_only"}}</option>
+  <option value="append"{{if eq .Permission "append"}} selected{{end}}>{{tr .Locale "share_append"}}</option>
+  <option value="edit"{{if eq .Permission "edit"}} selected{{end}}>{{tr .Locale "share_edit"}}</option>
+</select>
+{{end}}
+
 {{/* A link to an encrypted resource, as its owner sees it: the address
      without its key until sealed.js - once unlocked - unwraps the key and
      adds it, or, for a link opened by a code, unwraps the code and shows it
@@ -33,6 +41,7 @@
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         {{if .ModalMode}}<input type="hidden" name="modal" value="{{.ModalMode}}">{{end}}
         <input type="hidden" name="action" value="create">
+        {{if .Resource.ShareWritable}}{{template "share-permission" (permissionField .Locale "read")}}{{end}}
         <button type="submit" class="sm">{{tr .Locale "new_share"}}</button>
       </form>{{end}}
     </span>
@@ -53,7 +62,7 @@
         {{/* A link an MCP app made says so, named in full on hover and in its
              settings: the owner should be able to tell which links they
              made and which an app made for them. */}}
-        <span class="lbl ends{{if not .Link.Name}} mut{{end}}" data-marquee>{{if .Link.CreatedByApp}}<b class="via" title="{{tr $.Locale "share_created_by"}} {{.Link.CreatedByApp}}">MCP</b>{{end}}{{or .Link.Name (tr $.Locale "untitled_share")}}</span>
+        <span class="lbl ends{{if not .Link.Name}} mut{{end}}" data-marquee>{{if $.Resource.ShareWritable}}{{if eq .Link.Permission "append"}}<b class="via">{{tr $.Locale "share_append"}}</b>{{else if eq .Link.Permission "edit"}}<b class="via">{{tr $.Locale "share_edit"}}</b>{{end}}{{end}}{{if .Link.CreatedByApp}}<b class="via" title="{{tr $.Locale "share_created_by"}} {{.Link.CreatedByApp}}">MCP</b>{{end}}{{or .Link.Name (tr $.Locale "untitled_share")}}</span>
         {{if .Link.Unreadable}}
         {{/* Still live for whoever holds the address - delivery never decrypts -
              so it stays in the list and stays revocable. */}}

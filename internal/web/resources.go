@@ -543,6 +543,9 @@ func (a *App) handleResource(w http.ResponseWriter, r *http.Request, user User, 
 // to stderr behind one sentence. Nothing is shown merely because nobody
 // marked it internal.
 func (a *App) writeErrorText(what string, err error) (string, int) {
+	if errors.Is(err, store.ErrNotAppendable) {
+		return "此文件不支持可写分享。", http.StatusBadRequest
+	}
 	if store.IsRefusal(err) {
 		return err.Error(), http.StatusBadRequest
 	}
@@ -896,7 +899,7 @@ func (a *App) handleShare(w http.ResponseWriter, r *http.Request, user User, ses
 		}
 		// Pressing 分享 mints the link straight away: the dialog it opens is
 		// meant to already hold something you can send.
-		if _, err := a.db.CreateShare(r.Context(), user.ID, resourceID, strings.TrimSpace(r.FormValue("name")), defaultShareTTL, defaultShareUses); err != nil {
+		if _, err := a.db.CreateShareWithPermission(r.Context(), user.ID, resourceID, strings.TrimSpace(r.FormValue("name")), defaultShareTTL, defaultShareUses, r.PostFormValue("permission")); err != nil {
 			refused("create share", err)
 			return
 		}
@@ -913,7 +916,7 @@ func (a *App) handleShare(w http.ResponseWriter, r *http.Request, user User, ses
 			a.refuseShareUpdate(w, r, user, resourceID, shareID, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if err := a.db.UpdateShare(r.Context(), user.ID, resourceID, shareID, strings.TrimSpace(r.FormValue("name")), ttl, maxUses); err != nil {
+		if err := a.db.UpdateSharePermission(r.Context(), user.ID, resourceID, shareID, strings.TrimSpace(r.FormValue("name")), ttl, maxUses, r.PostFormValue("permission")); err != nil {
 			text, status := a.writeErrorText("update share", err)
 			a.refuseShareUpdate(w, r, user, resourceID, shareID, text, status)
 			return
@@ -973,6 +976,9 @@ func (a *App) refuseShareUpdate(w http.ResponseWriter, r *http.Request, user Use
 				continue
 			}
 			view.Link.Name = r.FormValue("name")
+			if perm := r.PostFormValue("permission"); resource.ShareWritable() && (perm == "read" || perm == "append" || perm == "edit") {
+				view.Link.Permission = perm
+			}
 			view.TTLChoice, view.TTLCustom = r.FormValue("ttl"), r.FormValue("ttl_custom")
 			if usesErr == nil {
 				view.Link.MaxUses = uses
