@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"testing"
 	"time"
+
+	"plainmote/internal/blob"
 )
 
 func save(t *testing.T, db *Store, user User, resource Resource, body string) SaveResult {
@@ -381,5 +384,43 @@ func TestDeliveriesRecordTheirVersion(t *testing.T) {
 	logs, _ = db.ListAccess(ctx, user.ID, resource.ID, "", 10)
 	if logs[1].Version != 1 || logs[1].VersionAvailable {
 		t.Fatalf("a deleted version is still named but no longer opens: %+v", logs[1])
+	}
+}
+
+// A seal replaces the historical key without changing its version number.
+// Interleave it after the old bytes have been fetched but before publication.
+type sealDuringRead struct {
+	blob.Store
+	seal func()
+}
+
+func (s *sealDuringRead) Open(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	rc, n, err := s.Store.Open(ctx, key)
+	if err == nil && s.seal != nil {
+		seal := s.seal
+		s.seal = nil
+		seal()
+	}
+	return rc, n, err
+}
+
+func TestRestoreRejectsRewrappedVersion(t *testing.T) {
+	db, u, r := testDatabase(t)
+	ctx := context.Background()
+	save(t, db, u, r, "new\n")
+	db.blobs = &sealDuringRead{Store: db.blobs, seal: func() {
+		if _, err := db.SealResource(ctx, u.ID, r.ID, 2, sealedPart(1), map[int]SealedPart{1: sealedPart(2)}, wrappedKey(1)); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	if _, err := db.RestoreVersion(ctx, u.ID, r.ID, 1); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("expected conflict, got %v", err)
+	}
+	current, err := db.ResourceForOwner(ctx, u.ID, r.ID)
+	if err != nil || !current.Sealed() || current.Version != 2 {
+		t.Fatalf("sealed head changed: %v", err)
+	}
+	if got, err := db.ReadContent(ctx, current); err != nil || !bytes.Equal(got, sealedPart(1).Content) {
+		t.Fatalf("sealed content replaced: %v", err)
 	}
 }

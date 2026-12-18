@@ -411,10 +411,15 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 		}
 		// Gone between the read above and the lock: deleted, or trimmed by a
 		// save that needed the room.
-		var still int
-		if err := tx.QueryRow(ctx, `SELECT version FROM resource_versions WHERE resource_id = $1 AND version = $2 FOR UPDATE`,
-			resourceID, number).Scan(&still); err != nil {
+		var sourceKey string
+		if err := tx.QueryRow(ctx, `SELECT content_key FROM resource_versions WHERE resource_id = $1 AND version = $2 FOR UPDATE`,
+			resourceID, number).Scan(&sourceKey); err != nil {
 			return translateNotFound(err)
+		}
+		// Sealing or unsealing replaces every key without advancing version numbers.
+		// Do not publish a body prepared under a different encryption state.
+		if sourceKey != source.ContentKey || current.Key != resource.ContentKey || current.Filename != resource.Filename || current.Sealed != resource.Sealed() {
+			return &VersionConflict{Current: current.Version, At: current.VersionAt}
 		}
 		if usage.StorageBytes+source.ContentSize > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, source.ContentSize)
