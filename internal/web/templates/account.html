@@ -197,7 +197,7 @@
           <div class="dev-list apps">
             <div class="hd"><span>{{tr .Locale "mcp_app"}}</span><span>{{tr .Locale "mcp_authorized"}}</span><span>{{tr .Locale "cli_last_used"}}</span><span>{{tr .Locale "cli_expires"}}</span><span></span></div>
             {{range .OAuthGrants}}
-            <div><span class="nm"><b data-marquee>{{or .ClientName (tr $.Locale "oauth_unnamed")}}</b><span data-marquee>{{grantSource $.Locale .}} · {{.Scope}}</span></span><span class="tm" data-marquee>{{formatMinute .CreatedAt}}</span><span class="tm" data-marquee>{{with .LastUsedAt}}{{formatMinute .}}{{else}}—{{end}}{{if .LastUsedIP}} · {{.LastUsedIP}}{{end}}</span><span class="tm" data-marquee>{{formatMinute .ExpiresAt}}</span><span class="act"><a class="txt danger" href="/account/devices?revoke_app={{.ID}}" data-dialog>{{tr $.Locale "revoke"}}</a></span></div>
+            <div><span class="nm"><b data-marquee>{{or .ClientName (tr $.Locale "oauth_unnamed")}}</b><span data-marquee>{{if .FolderID}}{{.FolderPath}}{{else}}{{tr $.Locale "oauth_account"}}{{end}} · {{.Scope}} · {{grantSource $.Locale .}}</span></span><span class="tm" data-marquee>{{formatMinute .CreatedAt}}</span><span class="tm" data-marquee>{{with .LastUsedAt}}{{formatMinute .}}{{else}}—{{end}}{{if .LastUsedIP}} · {{.LastUsedIP}}{{end}}</span><span class="tm" data-marquee>{{formatMinute .ExpiresAt}}</span><span class="act"><a class="txt danger" href="/account/devices?revoke_app={{.ID}}" data-dialog>{{tr $.Locale "revoke"}}</a></span></div>
             {{end}}
           </div>
         </div>
@@ -382,6 +382,7 @@
       <a class="x" href="/account/devices" data-close aria-label="{{tr .Locale "close"}}">&times;</a>
     </header>
     <div class="body">
+      <p class="ro">{{if .RevokeGrant.FolderID}}{{.RevokeGrant.FolderPath}}{{else}}{{tr .Locale "oauth_account"}}{{end}} · {{.RevokeGrant.Scope}}</p>
       <p class="ro">{{tr .Locale "mcp_revoke_body"}}</p>
     </div>
     <footer>

@@ -2104,7 +2104,8 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 .device-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; margin-top: 16px; }
 .device-acts button { height: 34px; }
 .device-note { margin-top: 12px; }
-.oauth-form { display: grid; width: 100%; }
+.oauth-form { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr); }
+.oauth-form select { width: 100%; min-width: 0; margin: 6px 0; }
 .oauth-form .scope ul { margin-top: 2px; }
 .oauth-warn { width: 100%; margin-top: 12px; text-align: left; border-color: color-mix(in oklab, var(--warn) 30%, transparent); background: color-mix(in oklab, var(--warn) 9%, var(--panel)); color: var(--ink2); }
 

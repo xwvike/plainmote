@@ -35,6 +35,13 @@
         <input type="hidden" name="scope" value="{{.Request.Scope}}">
         <input type="hidden" name="resource" value="{{.Request.Resource}}">
         {{if .Request.State}}<input type="hidden" name="state" value="{{.Request.State}}">{{end}}
+        <label for="project">{{tr $.Locale "oauth_project"}}</label>
+        <select id="project" name="project" required>
+          <option value="" selected disabled>{{tr $.Locale "oauth_choose"}}</option>
+          {{range $.FolderOptions}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
+          <option value="account">{{tr $.Locale "oauth_account"}}</option>
+        </select>
+        <p class="hint">{{tr $.Locale "oauth_tree"}}</p>
         <div class="scope">
           <b>{{tr $.Locale "device_can"}}</b>
           <ul>
@@ -48,7 +55,7 @@
           {{if .Request.Has "read"}}<p class="hint">{{tr $.Locale "oauth_data_note"}}</p>{{end}}
         </div>
         <div class="device-acts">
-          <button type="submit" name="decision" value="deny">{{tr $.Locale "device_deny"}}</button>
+          <button type="submit" name="decision" value="deny" formnovalidate>{{tr $.Locale "device_deny"}}</button>
           <button type="submit" name="decision" value="allow" class="pri">{{tr $.Locale "device_allow"}}</button>
         </div>
       </form>

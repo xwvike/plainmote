@@ -564,6 +564,7 @@ WHERE t.token_hash = $1 AND g.id = t.grant_id AND g.client_id = $2
 
 // OAuthGrant is one consent as the account's authorized apps list shows it.
 type OAuthGrant struct {
+	FolderPath  string
 	FolderID    string
 	ID          string
 	ClientID    string
@@ -587,7 +588,13 @@ func (d *Store) ListOAuthGrants(ctx context.Context, userID string, now time.Tim
 		return nil, ErrNotFound
 	}
 	rows, err := d.db.Query(ctx, `
-SELECT COALESCE(g.folder_id::text,''),g.id, g.client_id, c.kind, g.client_name, g.scope, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at, g.last_used_ip
+SELECT COALESCE(g.folder_id::text,''),COALESCE((
+ WITH RECURSIVE path AS (
+ SELECT id,parent_id,name,1 AS depth FROM folders WHERE owner_id=g.user_id AND id=g.folder_id
+ UNION ALL SELECT f.id,f.parent_id,f.name,p.depth+1 FROM folders f JOIN path p ON p.parent_id=f.id
+ WHERE f.owner_id=g.user_id AND p.depth<10
+ ) SELECT '/'||string_agg(name,'/' ORDER BY depth DESC) FROM path
+),''),g.id, g.client_id, c.kind, g.client_name, g.scope, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at, g.last_used_ip
 FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
 WHERE g.user_id = $1 AND g.code_used_at IS NOT NULL AND g.expires_at > $2
 ORDER BY g.created_at DESC
@@ -600,7 +607,7 @@ ORDER BY g.created_at DESC
 	for rows.Next() {
 		var grant OAuthGrant
 		var lastUsed pgtype.Timestamptz
-		if err := rows.Scan(&grant.FolderID, &grant.ID, &grant.ClientID, &grant.ClientKind, &grant.ClientName, &grant.Scope, &grant.RedirectURI,
+		if err := rows.Scan(&grant.FolderID, &grant.FolderPath, &grant.ID, &grant.ClientID, &grant.ClientKind, &grant.ClientName, &grant.Scope, &grant.RedirectURI,
 			&grant.CreatedAt, &grant.ExpiresAt, &lastUsed, &grant.LastUsedIP); err != nil {
 			return nil, fmt.Errorf("list grants: %w: %w", ErrInternal, err)
 		}

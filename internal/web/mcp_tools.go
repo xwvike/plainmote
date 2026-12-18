@@ -217,7 +217,11 @@ func (a *App) mcpCallTool(w http.ResponseWriter, x mcpExchange, req rpcRequest, 
 			"This app was not given the "+tool.scope+" permission that "+tool.Name+" needs. Its user can allow it by connecting the app again.", nil)
 		return
 	}
+	x.r = x.r.WithContext(x.access.ProjectContext(x.r.Context()))
 	outcome, err := tool.run(a, x, params.Arguments)
+	if errors.Is(err, store.ErrNotFound) {
+		outcome, err = mcpProblem("Resource unavailable.")
+	}
 	if err != nil {
 		// Only the tool and the error: never its arguments, which can hold
 		// the content being saved.

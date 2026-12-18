@@ -69,7 +69,7 @@ type agentArgs struct {
 
 var mcpCollaborationTools = append(mcpTools[:len(mcpTools):len(mcpTools)],
 	agentTool("agent_identity", "Identify this connection", "Return this OAuth grant ID, instance and effective token scopes. The instance is self-selected.", "", []string{}, map[string]any{},
-		mcpObjectOut([]string{"agent_id", "instance_id", "scope"}, map[string]any{"agent_id": mcpStringOut, "instance_id": mcpStringOut, "scope": mcpStringOut}), readOnlyTool, (*App).agentIdentity),
+		mcpObjectOut([]string{"agent_id", "instance_id", "scope"}, map[string]any{"agent_id": mcpStringOut, "instance_id": mcpStringOut, "folder_id": mcpStringOut, "scope": mcpStringOut}), readOnlyTool, (*App).agentIdentity),
 	agentTool("append_resource", "Append text", "Append 1–65536 UTF-8 bytes exactly, including any desired newline. Shared files update immediately. Use a fresh UUID per operation. Retry only identical arguments within 24 hours.", store.OAuthScopeAppend, []string{"resource", "request_id", "text"},
 		map[string]any{"resource": agentFile, "request_id": mcpStringOut, "text": mcpStringOut},
 		mcpObjectOut([]string{"agent_id", "instance_id", "version", "replayed"}, map[string]any{"agent_id": mcpStringOut, "instance_id": mcpStringOut, "version": mcpIntegerOut, "replayed": mcpBooleanOut}),
@@ -83,7 +83,7 @@ var mcpCollaborationTools = append(mcpTools[:len(mcpTools):len(mcpTools)],
 )
 
 func (a *App) agentIdentity(x mcpExchange, agent store.Agent, _ agentArgs) (mcpOutcome, error) {
-	return mcpOutcome{structured: map[string]any{"agent_id": x.access.GrantID, "instance_id": agent.Instance, "scope": x.access.Scope}}, nil
+	return mcpOutcome{structured: map[string]any{"agent_id": x.access.GrantID, "instance_id": agent.Instance, "folder_id": x.access.FolderID, "scope": x.access.Scope}}, nil
 }
 func (a *App) agentAppend(x mcpExchange, agent store.Agent, in agentArgs) (mcpOutcome, error) {
 	result, err := a.db.AppendAsAgent(x.r.Context(), x.user.ID, in.Resource, in.Request, []byte(in.Text), a.cfg.MaxContent, agent)

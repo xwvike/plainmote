@@ -169,6 +169,7 @@ func TestMCPAuthorization(t *testing.T) {
 	for key, values := range query {
 		consent[key] = values
 	}
+	consent.Set("project", "account")
 	consent.Set("decision", "allow")
 	if forged := client.do(http.MethodPost, oauthAuthorizePath, consent); forged.Code != http.StatusForbidden {
 		t.Fatalf("a consent without the CSRF token: %d", forged.Code)
@@ -441,6 +442,7 @@ func TestAppendOnlyConsent(t *testing.T) {
 	if !strings.Contains(page, "Append text") || strings.Contains(page, "List and read") || strings.Contains(page, "Save new content") || strings.Contains(page, "Create and revoke") {
 		t.Fatal("wrong grant description")
 	}
+	q.Set("project", "account")
 	q.Set("decision", "allow")
 	q.Set("csrf", c.csrf)
 	back, _ := url.Parse(c.do("POST", oauthAuthorizePath, q).Header().Get("Location"))

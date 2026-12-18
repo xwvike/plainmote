@@ -405,8 +405,20 @@ func (a *App) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		a.replyTo(w, r, request, url.Values{"error": {"access_denied"}}, http.StatusSeeOther)
 		return
 	}
+	// Only the signed-in owner selects the boundary. Never accept a
+	// client-selected folder from the authorization URL, or silently widen
+	// missing or stale consent to the entire account.
+	selection := r.PostForm["project"]
+	if len(selection) != 1 || selection[0] == "" {
+		a.renderAuthorizeError(w, r, "oauth_bad_request")
+		return
+	}
+	folder := selection[0]
+	if folder == "account" {
+		folder = ""
+	}
 	code, err := a.db.CreateOAuthCode(r.Context(), store.OAuthAuthorization{
-		UserID: user.ID, Client: request.Client, Scope: request.Scope,
+		UserID: user.ID, FolderID: folder, Client: request.Client, Scope: request.Scope,
 		Resource: request.Resource, RedirectURI: request.RedirectURI, CodeChallenge: request.Challenge,
 	}, time.Now().UTC())
 	if errors.Is(err, store.ErrNotFound) {
@@ -458,7 +470,18 @@ func (a *App) renderConsent(w http.ResponseWriter, r *http.Request, user User, r
 			consent.RedirectShow = parsed.Scheme + ":"
 		}
 	}
+	folders, err := a.db.ListAllFolders(r.Context(), user.ID)
+	if err != nil {
+		a.serverError(w, "oauth folders", err)
+		return
+	}
 	data := a.basePage(r, user)
+	data.FolderOptions = buildFolderOptions(folders)
+	paths := map[string]string{}
+	for i, f := range data.FolderOptions {
+		paths[f.ID] = paths[f.ParentID] + "/" + f.Name
+		data.FolderOptions[i].Label = paths[f.ID]
+	}
 	data.Active = ""
 	data.OAuth = &consent
 	a.renderTemplate(w, r, http.StatusOK, "authorize.html", data)
