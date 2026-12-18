@@ -718,3 +718,32 @@ $$;
 -- Only links issued through a project grant follow the project boundary.
 ALTER TABLE links ADD COLUMN IF NOT EXISTS project_id UUID;
 CREATE INDEX IF NOT EXISTS links_project_idx ON links(project_id) WHERE project_id IS NOT NULL AND revoked_at IS NULL;
+
+-- One explicit assignment per document. Keep the last transition for retries.
+CREATE TABLE IF NOT EXISTS agent_tasks (
+ resource_id UUID PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,
+ project_id UUID NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+ task_id UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
+ base_version INTEGER NOT NULL,
+ revision BIGINT NOT NULL DEFAULT 1,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+ holder UUID,
+ instance UUID,
+ deadline TIMESTAMPTZ,
+ last_action TEXT,
+ last_request UUID,
+ done BOOLEAN NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS agent_tasks_ready_idx ON agent_tasks(project_id,created_at,resource_id) WHERE NOT done;
+
+-- Moving a file back or restoring it must not resurrect an old assignment.
+CREATE OR REPLACE FUNCTION invalidate_agent_task() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ DELETE FROM agent_tasks WHERE resource_id=OLD.id;
+ RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS invalidate_agent_task ON resources;
+CREATE TRIGGER invalidate_agent_task AFTER UPDATE OF folder_id,deleted_at,taken_down_at ON resources
+FOR EACH ROW WHEN (OLD.folder_id IS DISTINCT FROM NEW.folder_id OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at OR OLD.taken_down_at IS DISTINCT FROM NEW.taken_down_at)
+EXECUTE FUNCTION invalidate_agent_task();
