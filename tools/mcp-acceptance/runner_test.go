@@ -162,3 +162,43 @@ func TestLiveRunner(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerShutdownRelease(t *testing.T) {
+	f := start(t)
+	dev := f.developer(t, f.grant(t, "Publisher", "read write append", f.project))
+	c := loginRunner(t, f)
+	file := dev.call(t, "create_resource", obj{"filename": "stop.txt", "content": "stop\n"})
+	dev.call(t, "publish_task", obj{"resource": file["id"], "base_version": 1})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- c.Run(ctx, func(ctx context.Context, _ string) (string, error) {
+			close(started)
+			<-ctx.Done()
+			return "late answer", nil
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no claim")
+	}
+	if len(dev.discover(t)) != 0 {
+		t.Fatal("unclaimed")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != context.Canceled {
+			t.Fatal(err)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("shutdown timeout")
+	}
+	if len(dev.discover(t)) != 1 || dev.call(t, "read_resource", obj{"resource": file["id"]})["version"] != float64(1) {
+		t.Fatal("task was not returned intact")
+	}
+	dev.pick(t)
+}
