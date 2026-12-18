@@ -743,7 +743,8 @@ a[aria-busy="true"], form[aria-busy="true"] { cursor: progress; }
 .fg > dd { margin: 0; }
 .fg.share-settings { grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; }
 .share-settings .scale-field { min-width: 0; container-type: inline-size; }
-.share-settings .scale { height: 32px; align-items: center; max-width: 100%; grid-auto-columns: max-content; overflow-x: auto; scrollbar-width: thin; }
+/* Center the whole track, keeping each label's axis at the same offset. */
+.share-settings .scale { height: 32px; grid-template-rows: 28px; align-content: center; max-width: 100%; grid-auto-columns: max-content; overflow-x: auto; scrollbar-width: thin; }
 .share-settings .scale > label { min-width: 36px; }
 .share-settings .scale-field:not(:has([value="custom"]:checked)) > [data-ttl-custom] { display: none; }
 @container (max-width: 490px) {
