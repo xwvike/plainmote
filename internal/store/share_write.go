@@ -1,0 +1,90 @@
+package store
+
+import (
+	"context"
+	"path"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+func writableText(filename, typ, encoding string) bool {
+	return encoding == defaultTextEncoding && TextLike(typ) && (path.Ext(filename) == "" || TextFilename(filename))
+}
+
+func (r Resource) ShareWritable() bool {
+	return r.OwnerID != AnonymousUserID && !r.Trashed() && !r.Sealed() && !r.QuickShare() && !r.TakenDown && r.ContentKey != "" && writableText(r.Filename, r.ContentType, r.ContentEncoding)
+}
+
+func (h currentContent) checkPermission(owner, permission string) error {
+	switch permission {
+	case "", "read":
+		return nil
+	case "append", "edit":
+		if owner != AnonymousUserID && !h.TakenDown && !h.Sealed && !h.QuickShare && h.Key != "" && writableText(h.Filename, h.Type, h.Encoding) {
+			return nil
+		}
+	}
+	return ErrNotAppendable
+}
+
+type shareWrite struct {
+	id, hash, action string
+	meta             RequestMeta
+	resource         Resource
+}
+
+// Check before preparing objects, then repeat under the account and resource
+// locks. Only a receipt replay may succeed after spending the last use.
+const writeTarget = `SELECT ` + resourceColumns + `,l.id FROM links l
+ JOIN resources r ON r.id=l.resource_id JOIN users u ON u.id=r.owner_id
+ WHERE l.token_hash=$1 AND (l.permission='edit' OR (l.permission='append' AND $2='append'))
+ AND l.revoked_at IS NULL AND (l.expires_at IS NULL OR l.expires_at>clock_timestamp())
+ AND u.suspended_at IS NULL`
+
+func (d *Store) shareTarget(ctx context.Context, token, action string, meta RequestMeta) (*shareWrite, error) {
+	s := &shareWrite{hash: hashToken(token), action: action, meta: meta}
+	r, err := scanResource(d.db.QueryRow(ctx, writeTarget+" AND ($2='append' OR l.max_uses=0 OR l.used_count<l.max_uses)", s.hash, action), &s.id)
+	if err != nil {
+		return nil, translateNotFound(err)
+	}
+	if !r.ShareWritable() {
+		return nil, ErrNotFound
+	}
+	s.resource = r
+	return s, nil
+}
+
+func (s *shareWrite) lock(ctx context.Context, tx pgx.Tx) error {
+	var id string
+	r, err := scanResource(tx.QueryRow(ctx, writeTarget+" FOR UPDATE OF l", s.hash, s.action), &id)
+	if err != nil {
+		return translateNotFound(err)
+	}
+	if id != s.id || r.ID != s.resource.ID || r.OwnerID != s.resource.OwnerID || !r.ShareWritable() {
+		return ErrNotFound
+	}
+	s.resource = r
+	return nil
+}
+
+func (s *shareWrite) spend(ctx context.Context, tx pgx.Tx, version int) error {
+	var name string
+	err := tx.QueryRow(ctx, `UPDATE links SET used_count=used_count+1,last_used_at=clock_timestamp()
+ WHERE id=$1 AND (max_uses=0 OR used_count<max_uses)
+ AND (expires_at IS NULL OR expires_at>clock_timestamp()) RETURNING name`, s.id).Scan(&name)
+	if err != nil {
+		return translateNotFound(err)
+	}
+	r := s.resource
+	return insertAccessTx(ctx, tx, AccessEvent{ID: uuid.NewString(), OwnerID: r.OwnerID, ResourceID: r.ID, ResourceName: r.Name, ResourceFile: r.Filename, LinkID: s.id, LinkName: name, Outcome: OutcomeSuccess, Status: httpStatusOK, Detail: "share " + s.action, Version: version, Answered: true}, s.meta, time.Now().UTC())
+}
+
+func (d *Store) AppendShared(ctx context.Context, token, requestID string, data []byte, maxContent int64, meta RequestMeta) (AppendResult, error) {
+	s, err := d.shareTarget(ctx, token, "append", meta)
+	if err != nil {
+		return AppendResult{}, err
+	}
+	return d.appendResource(ctx, s.resource.OwnerID, s.resource.ID, requestID, data, maxContent, s)
+}

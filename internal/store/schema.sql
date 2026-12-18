@@ -223,6 +223,8 @@ CREATE TABLE IF NOT EXISTS links (
   -- when they began with the link. Expiry is counted from here.
   terms_at TIMESTAMPTZ
 );
+ALTER TABLE links ADD COLUMN IF NOT EXISTS permission TEXT NOT NULL DEFAULT 'read'
+  CHECK (permission IN ('read','append','edit'));
 ALTER TABLE links ADD COLUMN IF NOT EXISTS terms_at TIMESTAMPTZ;
 -- A link to an encrypted resource: sealed_key is the content key wrapped by
 -- the link key, which only the address after # carries; owner_key is that
