@@ -1,0 +1,168 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type Migration struct {
+	To    string
+	Apply bool
+	Limit int
+}
+
+type MigrationReport struct {
+	Candidates int
+	Bytes      int64
+	Moved      int
+}
+
+type bodyRef struct {
+	ID, Owner, Key, Hash, Type, Encoding string
+	Size                                 int64
+	Version                              int
+	History                              bool
+}
+
+// MigrateBodies works on an initialized database in a maintenance window.
+// Dry runs inspect metadata only. A new invocation skips committed moves.
+func (d *Store) MigrateBodies(ctx context.Context, m Migration) (MigrationReport, error) {
+	var report MigrationReport
+	if (m.To != "inline" && m.To != "object") || m.Limit < 1 || m.Limit > 1000 {
+		return report, errors.New("expected destination inline or object and limit 1..1000")
+	}
+	// Rollback must also include trash, renamed bodies and old versions.
+	rows, err := d.db.Query(ctx, `
+ WITH bodies AS (
+ SELECT id,content_key,content_sha256,content_type,content_encoding,content_size,version,false AS history,sealed_meta FROM resources
+ UNION ALL
+ SELECT resource_id,content_key,content_sha256,content_type,content_encoding,content_size,version,true,sealed_meta FROM resource_versions
+ )
+ SELECT b.id,r.owner_id,b.content_key,b.content_sha256,b.content_type,b.content_encoding,b.content_size,b.version,b.history
+ FROM bodies b JOIN resources r ON r.id=b.id
+ WHERE CASE WHEN $1 THEN
+ b.content_key<>'' AND b.content_key NOT LIKE 'pg:%'
+ AND r.owner_id<>$2 AND r.expires_at IS NULL AND r.deleted_at IS NULL AND r.taken_down_at IS NULL
+ AND r.sealed_key IS NULL AND b.sealed_meta IS NULL
+ AND b.content_size BETWEEN 1 AND $3 AND b.content_encoding='utf-8'
+ AND (lower(split_part(b.content_type,';',1)) LIKE 'text/%' OR lower(split_part(b.content_type,';',1)) IN ('application/json','application/yaml','application/toml','application/xml'))
+ ELSE b.content_key LIKE 'pg:%' END
+ ORDER BY b.id,b.version LIMIT $4`, m.To == "inline", AnonymousUserID, maxInlineBytes, m.Limit)
+	if err != nil {
+		return report, err
+	}
+	refs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[bodyRef])
+	if err != nil {
+		return report, err
+	}
+	report.Candidates = len(refs)
+	for _, ref := range refs {
+		report.Bytes += ref.Size
+	}
+	if m.Apply {
+		for _, ref := range refs {
+			if err := d.moveBody(ctx, ref); err != nil {
+				return report, fmt.Errorf("resource %s version %d: %w", ref.ID, ref.Version, err)
+			}
+			report.Moved++
+		}
+	}
+	return report, nil
+}
+
+func (d *Store) checkedBody(ctx context.Context, key string, ref bodyRef) ([]byte, error) {
+	rc, _, err := d.openBody(ctx, key, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(io.LimitReader(rc, maxInlineBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) != ref.Size || len(b) > maxInlineBytes || len(b) == 0 || ref.Hash != "" && contentSHA256(b) != ref.Hash {
+		return nil, errors.New("body size or checksum mismatch")
+	}
+	return b, nil
+}
+
+var errMigrationChanged = errors.New("body changed during migration, rescan before retrying")
+
+func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
+	body, err := d.checkedBody(ctx, ref.Key, ref)
+	if err != nil {
+		return err
+	}
+	key := contentKey(ref.ID)
+	if inlineKey(ref.Key) {
+		// Register before PUT so a killed worker leaves a recoverable key.
+		// Claim the unexpired reservation in the same transaction as the switch.
+		if _, err := d.db.Exec(ctx, `INSERT INTO blob_garbage(key,since,not_before)
+ VALUES ($1,now(),now()+interval '1 hour')`, key); err != nil {
+			return err
+		}
+		// Verify the complete object before retiring the database copy.
+		if err = d.blobs.Put(ctx, key, bytes.NewReader(body), ref.Size); err != nil {
+			d.dropObjects(ctx, []string{key})
+			return err
+		}
+		got, err := d.checkedBody(ctx, key, ref)
+		if err != nil || !bytes.Equal(got, body) {
+			d.dropObjects(ctx, []string{key})
+			if err != nil {
+				return err
+			}
+			return errors.New("object readback differs")
+		}
+	} else {
+		if !TextLike(ref.Type) || ref.Encoding != defaultTextEncoding || !utf8.Valid(body) {
+			return errors.New("invalid UTF-8 text candidate")
+		}
+		key = inlinePrefix + key
+	}
+	err = d.withTx(ctx, func(tx pgx.Tx) error {
+		// Follow the same lock order as saves and uncertain-commit cleanup.
+		var ok bool
+		if err := tx.QueryRow(ctx, "SELECT true FROM users WHERE id=$1 FOR UPDATE", ref.Owner).Scan(&ok); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `SELECT true FROM resources WHERE id=$1 AND owner_id=$2
+ AND ($3 OR (deleted_at IS NULL AND expires_at IS NULL AND sealed_key IS NULL AND taken_down_at IS NULL)) FOR UPDATE`, ref.ID, ref.Owner, inlineKey(ref.Key)).Scan(&ok); err != nil {
+			return err
+		}
+		if !inlineKey(key) {
+			tag, err := tx.Exec(ctx, "DELETE FROM blob_garbage WHERE key=$1 AND not_before>clock_timestamp()", key)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return errors.New("object reservation expired")
+			}
+		}
+		if err := publishBody(ctx, tx, key, body); err != nil {
+			return err
+		}
+		query := "UPDATE resources SET content_key=$1 WHERE id=$2"
+		if ref.History {
+			query = "UPDATE resource_versions SET content_key=$1 WHERE resource_id=$2"
+		}
+		tag, err := tx.Exec(ctx, query+` AND version=$3 AND content_key=$4 AND content_size=$5 AND content_sha256=$6 AND content_type=$7 AND content_encoding=$8`,
+			key, ref.ID, ref.Version, ref.Key, ref.Size, ref.Hash, ref.Type, ref.Encoding)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errMigrationChanged
+		}
+		return nil
+	})
+	// A rollback leaves the reservation for the collector. A commit removes
+	// it and retires the old key through the standard trigger.
+	return err
+}
