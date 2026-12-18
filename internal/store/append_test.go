@@ -188,3 +188,104 @@ func TestAppendBlockedAfterSeal(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+func TestAppendLiveReadersAndReopen(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	url, blobs := testDatabaseURL(t), newMemoryBlobs()
+	open := func() *Store {
+		db, err := Open(ctx, url, bytes.Repeat([]byte{7}, 32), blobs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(db.Close)
+		return db
+	}
+	first, second := open(), open()
+	u, err := first.UpsertUser(ctx, "100", "alice", "Alice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := first.CreateResource(ctx, u.ID, "Log", "log.md", []byte("日志\n"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := second.ReadIncrement(ctx, u.ID, r.ID, "", 64)
+	if err != nil || page.More || page.Text != "日志\n" {
+		t.Fatal(page, err)
+	}
+
+	const writers, rounds = 4, 12
+	type record struct {
+		key, text string
+		result    AppendResult
+	}
+	records := make(chan record, writers*rounds)
+	var wg sync.WaitGroup
+	for i := range writers {
+		db := []*Store{first, second}[i%2]
+		wg.Go(func() {
+			for j := range rounds {
+				item := record{key: uuid.NewString(), text: fmt.Sprintf("%d/%d📝\n", i, j)}
+				a, err := db.AppendResource(ctx, u.ID, r.ID, item.key, []byte(item.text), 4096)
+				if err != nil || a.Replayed {
+					t.Error(a, err)
+					return
+				}
+				item.result = a
+				records <- item
+			}
+		})
+	}
+	// Read partway through a record while writes are in flight, then
+	// disconnect both instances before finishing the stream.
+	var got bytes.Buffer
+	for got.Len() < 17 {
+		next, err := second.ReadIncrement(ctx, u.ID, r.ID, page.Cursor, 5)
+		if err != nil || next.Version < page.Version {
+			cancel()
+			wg.Wait()
+			t.Fatal(next, err)
+		}
+		got.WriteString(next.Text)
+		page = next
+	}
+	wg.Wait()
+	close(records)
+	first.Close()
+	second.Close()
+	if t.Failed() {
+		return
+	}
+
+	reopened := open()
+	ordered := make([]string, writers*rounds)
+	for item := range records {
+		a, err := reopened.AppendResource(ctx, u.ID, r.ID, item.key, []byte(item.text), 4096)
+		if err != nil || !a.Replayed || a.Version != item.result.Version || a.End != item.result.End {
+			t.Fatal("receipt changed after reopening", a, err)
+		}
+		ordered[a.Version-2] = item.text
+	}
+	var want bytes.Buffer
+	for _, text := range ordered {
+		if text == "" {
+			t.Fatal("missing revision")
+		}
+		want.WriteString(text)
+	}
+	for {
+		page, err = reopened.ReadIncrement(ctx, u.ID, r.ID, page.Cursor, 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got.WriteString(page.Text)
+		if !page.More {
+			break
+		}
+	}
+	head, full := readCurrent(t, reopened, u, r.ID)
+	if got.String() != want.String() || full != "日志\n"+want.String() || head.Version != 1+len(ordered) || page.Version != head.Version {
+		t.Fatalf("inconsistent stream at v%d: %q vs %q", head.Version, got.String(), want.String())
+	}
+}
