@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 	"unicode"
@@ -758,27 +757,4 @@ DELETE FROM resources WHERE id = $1 AND owner_id = $2 RETURNING content_key
 
 func contentKey(resourceID string) string {
 	return resourceID + "/" + uuid.NewString()
-}
-
-func (d *Store) OpenContent(ctx context.Context, resource Resource) (io.ReadCloser, int64, error) {
-	if resource.ContentKey == "" {
-		return io.NopCloser(strings.NewReader("")), 0, nil
-	}
-	return d.blobs.Open(ctx, resource.ContentKey)
-}
-
-func (d *Store) OpenContentRange(ctx context.Context, resource Resource, start, end int64) (io.ReadCloser, int64, error) {
-	if resource.ContentKey == "" {
-		return io.NopCloser(strings.NewReader("")), 0, nil
-	}
-	return d.blobs.OpenRange(ctx, resource.ContentKey, start, end)
-}
-
-func (d *Store) ReadContent(ctx context.Context, resource Resource) ([]byte, error) {
-	reader, _, err := d.OpenContent(ctx, resource)
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	return io.ReadAll(reader)
 }

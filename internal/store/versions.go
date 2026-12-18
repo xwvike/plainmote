@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"time"
 
@@ -356,23 +355,6 @@ WHERE v.resource_id = $1 AND r.owner_id = $2 AND r.deleted_at IS NULL AND v.vers
 		return Version{}, translateNotFound(err)
 	}
 	return v, nil
-}
-
-func (d *Store) OpenVersion(ctx context.Context, v Version) (io.ReadCloser, int64, error) {
-	return d.blobs.Open(ctx, v.ContentKey)
-}
-
-func (d *Store) OpenVersionRange(ctx context.Context, v Version, start, end int64) (io.ReadCloser, int64, error) {
-	return d.blobs.OpenRange(ctx, v.ContentKey, start, end)
-}
-
-func (d *Store) ReadVersion(ctx context.Context, v Version) ([]byte, error) {
-	reader, _, err := d.OpenVersion(ctx, v)
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	return io.ReadAll(reader)
 }
 
 // RestoreVersion makes an earlier version's content current again, as a new
