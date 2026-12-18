@@ -58,6 +58,7 @@ func agentTool(name, title, description, scope string, required []string, fields
 }
 
 type agentArgs struct {
+	Wait     int    `json:"wait_seconds"`
 	TaskID   string `json:"task_id"`
 	Revision int64  `json:"revision"`
 	Base     int    `json:"base_version"`

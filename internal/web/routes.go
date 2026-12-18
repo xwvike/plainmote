@@ -20,6 +20,7 @@ import (
 )
 
 type App struct {
+	taskWait     taskWaiters
 	auditStorage sync.Mutex
 	cfg          Config
 	db           *store.Store
