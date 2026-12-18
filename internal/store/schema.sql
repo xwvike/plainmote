@@ -663,3 +663,11 @@ FOR EACH ROW WHEN (OLD.content_key <> '' AND OLD.content_key <> NEW.content_key)
 DROP TRIGGER IF EXISTS queue_version_replace ON resource_versions;
 CREATE TRIGGER queue_version_replace AFTER UPDATE OF content_key ON resource_versions
 FOR EACH ROW WHEN (OLD.content_key <> '' AND OLD.content_key <> NEW.content_key) EXECUTE FUNCTION queue_retired_content();
+
+-- Short-lived routing for reads which already selected the old snapshot.
+-- Never stores a second copy of the content.
+CREATE TABLE IF NOT EXISTS compacted_keys (
+  old_key TEXT PRIMARY KEY,
+  new_key TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL
+);

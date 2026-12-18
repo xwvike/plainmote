@@ -178,6 +178,19 @@ func (d *Store) moveBody(ctx context.Context, ref bodyRef) error {
 		if tag.RowsAffected() != 1 {
 			return errMigrationChanged
 		}
+		if ref.Tail > 0 {
+			// Route already authorized, in-flight reads to identical bytes.
+			// Flatten earlier mappings without extending their lifetime.
+			if _, err := tx.Exec(ctx, "UPDATE compacted_keys SET new_key=$1 WHERE new_key=$2", key, ref.Key); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO compacted_keys VALUES ($1,$2,clock_timestamp()+interval '2 minutes')`, ref.Key, key); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE blob_garbage SET not_before=clock_timestamp()+interval '2 minutes' WHERE key=$1`, ref.Key); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	// A rollback leaves the reservation for the collector. A commit removes

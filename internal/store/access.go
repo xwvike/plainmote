@@ -389,6 +389,10 @@ func (d *Store) Prune(ctx context.Context, retention time.Duration, now time.Tim
 		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, int64(pruneLockKey))
 	}()
 
+	if _, err = conn.Exec(ctx, "DELETE FROM compacted_keys WHERE expires_at <= $1", now); err != nil {
+		return result, fmt.Errorf("prune compacted keys: %w", err)
+	}
+
 	if retention > 0 {
 		result.AccessLogs, err = deleteInBatches(ctx, conn, `
 DELETE FROM access_logs

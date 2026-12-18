@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+
+	"github.com/jackc/pgx/v5"
+	"plainmote/internal/blob"
 )
 
 var errTailMissing = errors.New("append range is incomplete")
@@ -27,7 +30,7 @@ func (d *Store) openSnapshot(ctx context.Context, key string, size, tail int64, 
 		return nil, 0, errTailMissing
 	}
 	if end <= base {
-		return d.openBody(ctx, key, span)
+		return d.openPrefix(ctx, key, span, base)
 	}
 	suffix := &tailReader{db: d, ctx: ctx, key: key, pos: max(start, base), end: end}
 	if start >= base {
@@ -37,7 +40,7 @@ func (d *Store) openSnapshot(ctx context.Context, key string, size, tail int64, 
 	if start > 0 {
 		prefix = &byteSpan{start, base - 1}
 	}
-	rc, n, err := d.openBody(ctx, key, prefix)
+	rc, n, err := d.openPrefix(ctx, key, prefix, base)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -49,6 +52,32 @@ func (d *Store) openSnapshot(ctx context.Context, key string, size, tail int64, 
 		io.Reader
 		io.Closer
 	}{io.MultiReader(rc, suffix), rc}, end - start, nil
+}
+
+// Resolve only a verified replacement of this exact key. Looking up the
+// latest resource instead could splice unrelated edits into a download.
+func (d *Store) compactedKey(ctx context.Context, key string) (string, error) {
+	var next string
+	err := d.db.QueryRow(ctx, "SELECT new_key FROM compacted_keys WHERE old_key=$1 AND expires_at>clock_timestamp()", key).Scan(&next)
+	return next, err
+}
+
+func (d *Store) openPrefix(ctx context.Context, key string, span *byteSpan, base int64) (io.ReadCloser, int64, error) {
+	rc, n, err := d.openBody(ctx, key, span)
+	if !errors.Is(err, blob.ErrNotFound) {
+		return rc, n, err
+	}
+	next, lookup := d.compactedKey(ctx, key)
+	if errors.Is(lookup, pgx.ErrNoRows) {
+		return nil, 0, err
+	}
+	if lookup != nil {
+		return nil, 0, lookup
+	}
+	if span == nil {
+		span = &byteSpan{0, base - 1}
+	}
+	return d.openBody(ctx, next, span)
 }
 
 type tailReader struct {
@@ -96,7 +125,28 @@ func (r *tailReader) Read(p []byte) (int, error) {
 			return 0, err
 		}
 		if pos != end {
-			return 0, errTailMissing
+			if pos != r.pos {
+				return 0, errTailMissing
+			}
+			next, err := r.db.compactedKey(r.ctx, r.key)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return 0, errTailMissing
+			}
+			if err != nil {
+				return 0, err
+			}
+			rc, n, err := r.db.openBody(r.ctx, next, &byteSpan{pos, end - 1})
+			if err != nil {
+				return 0, err
+			}
+			defer rc.Close()
+			if n != end-pos {
+				return 0, errTailMissing
+			}
+			buf = buf[:n]
+			if _, err := io.ReadFull(rc, buf); err != nil {
+				return 0, err
+			}
 		}
 		r.buf = buf
 	}

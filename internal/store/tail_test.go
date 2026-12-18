@@ -5,6 +5,9 @@ import (
 	"context"
 	"io"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestTailSnapshot(t *testing.T) {
@@ -52,5 +55,45 @@ func TestTailSnapshot(t *testing.T) {
 	var n int
 	if err := db.db.QueryRow(ctx, "SELECT count(*) FROM content_appends").Scan(&n); err != nil || n != 0 {
 		t.Fatalf("orphan records %d %v", n, err)
+	}
+}
+
+func TestTailReaderDuringCompaction(t *testing.T) {
+	db, u, r := testDatabase(t)
+	ctx := context.Background()
+	migrateBatch(t, db, "inline", true, 1, 1)
+	part := bytes.Repeat([]byte("x"), MaxAppendBytes)
+	for range 2 {
+		if _, err := db.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), part, 1<<20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	head, want := readCurrent(t, db, u, r.ID)
+	rc, _, err := db.OpenContent(ctx, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	buf := make([]byte, 100)
+	if _, err := io.ReadFull(rc, buf); err != nil {
+		t.Fatal(err)
+	}
+	migrateBatch(t, db, "object", true, 1, 1)
+	if _, err := db.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), []byte("new"), 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	migrateBatch(t, db, "object", true, 1, 1)
+	rest, err := io.ReadAll(rc)
+	if err != nil || string(buf)+string(rest) != want {
+		t.Fatal("in-flight read changed", err)
+	}
+	if got, err := db.ReadContent(ctx, head); err != nil || string(got) != want {
+		t.Fatal("snapshot changed", err)
+	}
+	if _, err := db.Prune(ctx, 0, time.Now().Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ReadContent(ctx, head); err == nil {
+		t.Fatal("stale mapping retained")
 	}
 }
