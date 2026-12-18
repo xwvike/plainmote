@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -131,17 +130,11 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		Version: 1, VersionAt: now, FolderID: folderID,
 	}
 
-	// The body is written before the transaction opens. Object storage has no
-	// transaction to join, and pulling its round trip inside one would hold the
-	// account lock and a pooled connection for the length of an S3 call. The
-	// failure this ordering leaves behind is an object no row points at, which
-	// the cleanup below removes; the other order leaves a row pointing at an
-	// object that does not exist.
-	resource.ContentKey = contentKey(resource.ID)
 	resource.ContentSize = int64(len(input.Content))
 	resource.ContentSHA256 = contentSHA256(input.Content)
-	if err := d.blobs.Put(ctx, resource.ContentKey, bytes.NewReader(input.Content), resource.ContentSize); err != nil {
-		return Resource{}, fmt.Errorf("store resource body: %w: %w", ErrInternal, err)
+	resource.ContentKey, err = d.prepareBody(ctx, resource.ID, input.ContentType, input.Encoding, input.Content)
+	if err != nil {
+		return Resource{}, err
 	}
 
 	var dropped []string
@@ -184,6 +177,9 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		}
 		if usage.StorageBytes+resource.ContentSize > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, resource.ContentSize)
+		}
+		if err := publishBody(ctx, tx, resource.ContentKey, input.Content); err != nil {
+			return err
 		}
 		_, err = tx.Exec(ctx, `
 INSERT INTO resources(id, owner_id, name, filename, content_key, content_size, content_type, content_encoding,
@@ -611,10 +607,10 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 	// transaction, so no S3 round trip happens under the account lock.
 	nextKey, nextSize := "", int64(0)
 	if replaceContent {
-		nextKey = contentKey(id)
 		nextSize = int64(len(input.Content))
-		if err := d.blobs.Put(ctx, nextKey, bytes.NewReader(input.Content), nextSize); err != nil {
-			return SaveResult{}, fmt.Errorf("store resource body: %w: %w", ErrInternal, err)
+		nextKey, err = d.prepareBody(ctx, id, input.ContentType, input.Encoding, input.Content)
+		if err != nil {
+			return SaveResult{}, err
 		}
 	}
 
@@ -667,6 +663,9 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 			next.SHA256 = storedSHA
 		}
 		if replaceContent {
+			if err := publishBody(ctx, tx, nextKey, input.Content); err != nil {
+				return err
+			}
 			if err := retireTx(ctx, tx, id, locked, now); err != nil {
 				return err
 			}

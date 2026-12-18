@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"os"
 	"testing"
 
 	"plainmote/internal/auth"
@@ -18,8 +19,13 @@ func (f upstreamFunc) Fetch(ctx context.Context, rawURL string) ([]byte, string,
 
 func testDatabase(t *testing.T) (*store.Store, User, Resource) {
 	t.Helper()
+	return testDatabaseWithOptions(t, store.Options{InlineText: os.Getenv("PLAINMOTE_TEST_INLINE_TEXT") == "1"})
+}
+
+func testDatabaseWithOptions(t *testing.T, opts store.Options) (*store.Store, User, Resource) {
+	t.Helper()
 	ctx := context.Background()
-	db, err := store.Open(ctx, testDatabaseURL(t), bytes.Repeat([]byte{7}, 32), newMemoryBlobs())
+	db, err := store.OpenWithOptions(ctx, testDatabaseURL(t), bytes.Repeat([]byte{7}, 32), newMemoryBlobs(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}

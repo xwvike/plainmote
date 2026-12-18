@@ -531,6 +531,13 @@ CREATE INDEX IF NOT EXISTS staged_uploads_expiry_idx ON staged_uploads(expires_a
 CREATE INDEX IF NOT EXISTS resources_content_key_idx ON resources(content_key);
 CREATE INDEX IF NOT EXISTS resource_versions_content_key_idx ON resource_versions(content_key);
 
+-- Immutable bodies referenced by either a head or a historical version.
+-- Keep bytes out of resource listings and never publish these keys to S3.
+CREATE TABLE IF NOT EXISTS inline_bodies (
+  key TEXT PRIMARY KEY CHECK (key LIKE 'pg:%'),
+  body BYTEA NOT NULL CHECK (octet_length(body) BETWEEN 1 AND 65536)
+);
+
 -- Keep the deletion intent across crashes, including deletes by FK cascade.
 -- A regular save has already filed the previous head as a historical version.
 CREATE OR REPLACE FUNCTION queue_retired_content() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -540,6 +547,10 @@ BEGIN
                AND version = OLD.version AND content_key = OLD.content_key) THEN
       RETURN NULL;
     END IF;
+  END IF;
+  IF OLD.content_key LIKE 'pg:%' THEN
+    DELETE FROM inline_bodies WHERE key = OLD.content_key;
+    RETURN NULL;
   END IF;
   INSERT INTO blob_garbage(key, since) VALUES (OLD.content_key, now())
   ON CONFLICT (key) DO UPDATE SET since = EXCLUDED.since;

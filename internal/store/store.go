@@ -18,9 +18,10 @@ import (
 var ErrNotFound = errors.New("store: not found")
 
 type Store struct {
-	db     *pgxpool.Pool
-	blobs  blob.Store
-	cipher *tokenCipher
+	db         *pgxpool.Pool
+	blobs      blob.Store
+	inlineText bool
+	cipher     *tokenCipher
 
 	// The last prune that finished, for the operator's overview.
 	pruneMu   sync.Mutex
@@ -28,7 +29,16 @@ type Store struct {
 	pruneLast PruneResult
 }
 
+type Options struct {
+	// InlineText enables new PostgreSQL writes. Existing bodies always remain readable.
+	InlineText bool
+}
+
 func Open(ctx context.Context, databaseURL string, key []byte, blobs blob.Store) (*Store, error) {
+	return OpenWithOptions(ctx, databaseURL, key, blobs, Options{})
+}
+
+func OpenWithOptions(ctx context.Context, databaseURL string, key []byte, blobs blob.Store, opts Options) (*Store, error) {
 	if strings.TrimSpace(databaseURL) == "" {
 		return nil, errors.New("database URL must not be empty")
 	}
@@ -51,7 +61,7 @@ func Open(ctx context.Context, databaseURL string, key []byte, blobs blob.Store)
 		pool.Close()
 		return nil, fmt.Errorf("connect PostgreSQL: %w", err)
 	}
-	store := &Store{db: pool, blobs: blobs, cipher: cipher}
+	store := &Store{db: pool, blobs: blobs, cipher: cipher, inlineText: opts.InlineText}
 	if err := store.initializeSchema(ctx); err != nil {
 		pool.Close()
 		return nil, err

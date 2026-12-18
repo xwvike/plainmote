@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"plainmote/internal/store"
 )
 
 // TestSharesAnswerConditionalRequests is a program polling a link: it keeps
@@ -13,7 +15,12 @@ import (
 // saved. Every answer, 304 included, is a counted and recorded use, and a link
 // that has ended is refused rather than told "not modified".
 func TestSharesAnswerConditionalRequests(t *testing.T) {
-	db, user, resource := testDatabase(t)
+	t.Run("object", func(t *testing.T) { checkConditionalShares(t, store.Options{}) })
+	t.Run("inline", func(t *testing.T) { checkConditionalShares(t, store.Options{InlineText: true}) })
+}
+
+func checkConditionalShares(t *testing.T, opts store.Options) {
+	db, user, resource := testDatabaseWithOptions(t, opts)
 	ctx := context.Background()
 	app := newTestApp(db)
 	link, err := db.CreateShare(ctx, user.ID, resource.ID, "agent", time.Hour, 5)

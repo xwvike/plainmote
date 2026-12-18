@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -175,7 +174,7 @@ func (d *Store) dropObjects(ctx context.Context, keys []string) {
 	defer cancel()
 	var deleted, failed []string
 	for _, key := range keys {
-		if key == "" {
+		if key == "" || inlineKey(key) {
 			continue
 		}
 		if err := d.blobs.Delete(cleanupCtx, key); err != nil {
@@ -215,7 +214,7 @@ func (d *Store) dropPublishedOnError(ctx context.Context, ownerID string, rolled
 	defer cancel()
 	_, err := d.db.Exec(recordCtx, `
 INSERT INTO blob_garbage(key, since, wait_owner)
-SELECT DISTINCT k, now(), $2::uuid FROM unnest($1::text[]) AS k WHERE k <> ''
+SELECT DISTINCT k, now(), $2::uuid FROM unnest($1::text[]) AS k WHERE k <> '' AND k NOT LIKE 'pg:%'
 ON CONFLICT (key) DO UPDATE SET wait_owner = EXCLUDED.wait_owner
 `, keys, ownerID)
 	if err != nil {
@@ -389,9 +388,9 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 	}
 	// A copy, not the same key: the history row keeps its own object, and one
 	// object shared by two rows would need counting before either could go.
-	key := contentKey(resourceID)
-	if err := d.blobs.Put(ctx, key, bytes.NewReader(body), int64(len(body))); err != nil {
-		return SaveResult{}, fmt.Errorf("store restored body: %w: %w", ErrInternal, err)
+	key, err := d.prepareBody(ctx, resourceID, contentType, encoding, body)
+	if err != nil {
+		return SaveResult{}, err
 	}
 	sha := source.ContentSHA256
 	if sha == "" {
@@ -419,6 +418,9 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 		}
 		if usage.StorageBytes+source.ContentSize > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, source.ContentSize)
+		}
+		if err := publishBody(ctx, tx, key, body); err != nil {
+			return err
 		}
 		if err := retireTx(ctx, tx, resourceID, current, now); err != nil {
 			return err

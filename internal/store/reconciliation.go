@@ -38,7 +38,7 @@ SELECT DISTINCT ON (key COLLATE "C") key, size FROM (
  UNION ALL SELECT content_key, content_size FROM resource_versions
  UNION ALL SELECT staging_key, -1 FROM staged_uploads
  UNION ALL SELECT key, -1 FROM blob_garbage
-) refs WHERE key <> '' ORDER BY key COLLATE "C", size DESC`)
+) refs WHERE key <> '' AND key NOT LIKE 'pg:%' ORDER BY key COLLATE "C", size DESC`)
 	if err != nil {
 		return result, err
 	}
