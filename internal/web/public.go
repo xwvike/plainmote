@@ -91,12 +91,8 @@ func embeddedCrossSite(r *http.Request) bool {
 
 func (a *App) handlePublic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Accept")
-	if r.Method == http.MethodPost || r.Method == http.MethodPut {
-		a.writeSharedText(w, r)
-		return
-	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD, POST, PUT")
+		w.Header().Set("Allow", "GET, HEAD")
 		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
@@ -150,11 +146,6 @@ func (a *App) handlePublic(w http.ResponseWriter, r *http.Request) {
 	// From here the use is spent and recorded as delivered; each way the
 	// delivery can still end without sending the content corrects that row.
 	resource := result.Resource
-	writable := resource.ShareWritable() && (result.Permission == "append" || result.Permission == "edit")
-	if writable {
-		w.Header().Set("X-PlainMote-Permission", result.Permission)
-		w.Header().Set("X-PlainMote-Version", strconv.Itoa(resource.Version))
-	}
 	contentType, etag, answer := deliveryAnswer(r, resource)
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Last-Modified", resource.UpdatedAt.UTC().Format(http.TimeFormat))
@@ -191,23 +182,6 @@ func (a *App) handlePublic(w http.ResponseWriter, r *http.Request) {
 		size += int64(len(prefix))
 	}
 	defer body.Close()
-	if r.Method == http.MethodGet && wantsMediaPlayer(r) && !result.Exhausted && writable && size <= min(a.cfg.MaxContent, int64(10<<20)) {
-		data, err := io.ReadAll(io.LimitReader(body, size+1))
-		if err != nil || int64(len(data)) != size {
-			a.amendAccess(r, result, store.OutcomeSuccess, 500, "incomplete shared text", false)
-			writePlainError(w, 500, "could not read text")
-			return
-		}
-		w.Header().Del("ETag")
-		w.Header().Del("Last-Modified")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-		content := string(data)
-		a.renderTemplate(w, r, http.StatusOK, "shared-text.html", pageData{Resource: resource, ContentText: content, ContentEOL: store.DetectEOL(content), SharePermission: result.Permission})
-		return
-	}
 	w.Header().Set("Content-Type", contentType)
 	disposition := contentDisposition(deliveryFilename(resource, resource.ContentType))
 	if !shownInline(contentType) || r.URL.Query().Get("download") == "1" {

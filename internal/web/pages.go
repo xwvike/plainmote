@@ -117,7 +117,6 @@ func (a *App) templateSet() *template.Template {
 			}
 			return "?"
 		},
-		"permissionField": func(locale, permission string) any { return struct{ Locale, Permission string }{locale, permission} },
 		"sealedLink": func(data pageData, entry linkView, class string) sealedLinkView {
 			return sealedLinkView{Locale: data.Locale, Entry: entry, Class: class}
 		},

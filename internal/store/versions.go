@@ -443,9 +443,6 @@ WHERE id = $10 AND owner_id = $11
 			result.Version, now, number, filename, resourceID, ownerID, source.SealedMeta); err != nil {
 			return fmt.Errorf("restore version: %w: %w", ErrInternal, err)
 		}
-		if err := downgradeNonTextLinks(ctx, tx, resourceID, filename, contentType, encoding); err != nil {
-			return err
-		}
 		dropped, err = trimHistoryTx(ctx, tx, ownerID, resourceID, limit.StorageBytes)
 		return err
 	})

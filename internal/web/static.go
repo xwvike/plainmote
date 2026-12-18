@@ -15,14 +15,13 @@ import (
 // webAssets contains the templates and browser assets shipped with the Web
 // service. The explicit staticTypes list below remains the public boundary.
 //
-//go:embed templates/*.html static/style.css static/noscript.css static/media.css static/media.js static/shared-text.js static/logo.png static/favicon.ico static/icon-192.png static/apple-touch-icon.png static/editor.js static/home-editor.js static/completions.js static/markdown.js static/preview.js static/upload.js static/direct-upload.js static/resource.js static/html.js static/text.js static/parts.js static/settings-nav.js static/copy.js static/time.js static/ui.js static/marquee.js static/dunes.js static/speculation.json static/e2ee.js static/e2ee-share.js static/e2ee-open.js static/keys.js static/vault.js static/lock.js static/keyring.js static/seal.js static/unlock.js static/sealed.js static/sealed-view.js static/diff.js static/sealed-names.js static/tag-filter.js static/file-browser.js static/modal-bridge.js static/zip.js static/export.js static/vendor/codemirror.js
+//go:embed templates/*.html static/style.css static/noscript.css static/media.css static/media.js static/logo.png static/favicon.ico static/icon-192.png static/apple-touch-icon.png static/editor.js static/home-editor.js static/completions.js static/markdown.js static/preview.js static/upload.js static/direct-upload.js static/resource.js static/html.js static/text.js static/parts.js static/settings-nav.js static/copy.js static/time.js static/ui.js static/marquee.js static/dunes.js static/speculation.json static/e2ee.js static/e2ee-share.js static/e2ee-open.js static/keys.js static/vault.js static/lock.js static/keyring.js static/seal.js static/unlock.js static/sealed.js static/sealed-view.js static/diff.js static/sealed-names.js static/tag-filter.js static/file-browser.js static/modal-bridge.js static/zip.js static/export.js static/vendor/codemirror.js
 var webAssets embed.FS
 
 var staticTypes = map[string]string{
 	"style.css":            "text/css; charset=utf-8",
 	"noscript.css":         "text/css; charset=utf-8",
 	"media.css":            "text/css; charset=utf-8",
-	"shared-text.js":       "text/javascript; charset=utf-8",
 	"media.js":             "text/javascript; charset=utf-8",
 	"logo.png":             "image/png",
 	"favicon.ico":          "image/x-icon",

@@ -314,8 +314,6 @@ The first command previews metadata for one batch without fetching bodies. The s
 
 ### Append storage and rollback
 
-Startup adds `links.permission` with a default of `read`. Back up PostgreSQL and the matching object data first. Upgrade all readers before granting write access. The personal token API switch does not disable writable links. Before rolling back, stop traffic, record active grants, downgrade writable links to read-only and follow the body migration instructions below. Older releases may expose share URLs to read-only tokens. Issue fresh links before granting write access again.
-
 Appends use PostgreSQL independently of inline mode. Each file is bounded by the configured content limit or 10 MiB, whichever is lower. Unmerged tails including history and trash have limits of 50,000 entries or 32 MiB per account and 200,000 entries or 128 MiB globally. Limits return 413. Budget extra space for indexes, receipts, WAL and backups.
 
 Up to 200,000 receipts are retained globally across merges. New appends at capacity return 413, while existing requests can still replay. Hourly pruning removes receipts older than 24 hours. Monitor `SELECT entries FROM append_receipt_usage` and `SELECT entries,bytes FROM append_usage WHERE scope=''`.

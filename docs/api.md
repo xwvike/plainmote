@@ -107,27 +107,9 @@ curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" "$API/resources/$ID"
 
 Fetching a share link needs no token — the URL itself is the credential. `GET` returns the raw bytes and `HEAD` returns headers only, with `ETag` / `Last-Modified` (`304 Not Modified`) support. Updating a resource immediately updates what every share link serves.
 
-## Writable share links
-
-Existing and new links default to read-only. Owners choose permissions in the share panel. Changing permissions preserves `/d/{token}/{filename}` and affects everyone who already has the URL. Prefer separate links for different recipients. Listing links with a read-only personal token omits writable URLs.
-
-Only ordinary unencrypted UTF-8 text with a recognized text suffix or no extension qualifies. Quick shares, images, audio, video, archives and PDFs stay read-only. Replacing a document with binary content removes write access even after a later text restore.
-
-- **Read** allows retrieval and download. Browsers get controls for writable links. Use `?raw=1` for the original bytes. Writable responses include `X-PlainMote-Permission` and `X-PlainMote-Version`.
-- **Append** also allows POST to the same URL with 1 to 65536 bytes. No newline is added. Use a new UUID per append. Retry within 24 hours using the same URL, UUID and bytes. Replays do not duplicate the content. Reusing the key with different bytes returns 409. Appends advance the version. A full replacement archives the previous document including its appended text.
-- **Edit** also allows PUT with the version from the last read. On 409, read again and merge changes. Writers cannot rename the file, change permissions or access other resources through this link.
-- Send nonempty UTF-8 plain text. Documents are capped at the smaller of the configured limit and 10 MiB. Each address and link allows 60 write attempts per minute. Reads (including HEAD and 304) and successful writes each spend one use. Receipt replays spend none. Opening and writing in a browser needs at least two uses. The final read delivers raw content.
-
-```sh
-# SHARE holds the writable URL. VERSION comes from the latest read.
-KEY=$(uuidgen)
-curl -fsS -H "Idempotency-Key: $KEY" -H 'Content-Type: text/plain' --data-binary @entry.txt "$SHARE"
-curl -fsS -X PUT -H "X-PlainMote-Version: $VERSION" -H 'Content-Type: text/plain' --data-binary @document.txt "$SHARE"
-```
-
 ## Append and resume (off by default)
 
-Upgrade every instance before enabling `PLAINMOTE_APPEND_API=true`. Only ordinary unencrypted UTF-8 text is eligible. Quick shares are excluded. Share link permissions are independent of this switch. A personal write token retains full write access. Do not distribute one as an append-only credential.
+Upgrade every instance before enabling `PLAINMOTE_APPEND_API=true`. Only ordinary unencrypted UTF-8 text is eligible. Quick shares are excluded and public links stay read-only. A personal write token retains full write access. Do not distribute one as an append-only credential.
 
 - POST raw text, 1 to 65536 bytes. No newline is added. Use a fresh UUID in `Idempotency-Key` for each new append. Retry with the same resource, UUID and bytes within 24 hours. The response contains `version`, total bytes after the append in `end`, and `replayed`. Retries return the original result even after replacement. Different bytes under the same key return 409 idempotency_conflict. Do not retry after receipt expiry.
 - GET starts at the beginning. Each reader saves its own `cursor` after processing the response and passes it back as `?cursor=...`. The byte `limit` is 4 to 65536, default 32768. Responses include `text`, `version`, `cursor` and `more`. Pages may split records but preserve UTF-8 characters. An empty result at the end keeps the cursor valid. Replacement, restore or invalid cursors return 409 resync_required. Restart from the beginning.

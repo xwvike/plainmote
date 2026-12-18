@@ -2257,14 +2257,3 @@ ol.steps > li > p::before { content: counter(step) "."; display: inline-block; m
   .dev-list.trash .act { grid-column: 1 / -1; grid-row: auto; text-align: left; padding-top: 4px; }
   .dev-list.trash .row-acts { justify-content: flex-start; flex-wrap: wrap; gap: 6px 14px; }
 }
-
-/* Link permissions and the standalone text share. */
-[data-share-panel] form:has(select[name="permission"]) { display: flex; align-items: center; gap: 6px; }
-select[name="permission"] { width: auto; max-width: 100%; }
-.shared-text { width: min(900px, 96%); margin: 2vh auto; display: flex; flex-direction: column; height: 96vh; height: 96dvh; }
-.shared-text strong { overflow-wrap: anywhere; }
-.shared-text textarea { resize: none; font-size: 14px; }
-.shared-text #document { flex: 1; min-height: 0; border: 0; border-radius: 0; padding: 16px; }
-.shared-text #draft { margin: 0 12px 10px; width: calc(100% - 24px); }
-.shared-text .pt:last-child { border-top: 1px solid var(--line); border-bottom: none; background: var(--head); }
-.shared-text output { flex: 1; font-size: 13px; color: var(--ink2); }
