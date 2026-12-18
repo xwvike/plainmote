@@ -185,10 +185,15 @@ var mcpReadTools = []*mcpTool{
 	},
 }
 
-func mcpToolList() []*mcpTool { return mcpTools }
+func (a *App) mcpToolList() []*mcpTool {
+	if a.cfg.MCPCollaboration {
+		return mcpCollaborationTools
+	}
+	return mcpTools
+}
 
-func mcpToolNamed(name string) *mcpTool {
-	for _, tool := range mcpTools {
+func (a *App) mcpToolNamed(name string) *mcpTool {
+	for _, tool := range a.mcpToolList() {
 		if tool.Name == name {
 			return tool
 		}
@@ -197,12 +202,12 @@ func mcpToolNamed(name string) *mcpTool {
 }
 
 func (a *App) mcpCallTool(w http.ResponseWriter, x mcpExchange, req rpcRequest, params rpcParams) {
-	tool := mcpToolNamed(params.Name)
+	tool := a.mcpToolNamed(params.Name)
 	if tool == nil {
 		a.mcpFail(w, req, http.StatusOK, rpcInvalidParams, "Unknown tool: "+clipText(params.Name, 100), nil)
 		return
 	}
-	if !x.access.Has(tool.scope) {
+	if tool.scope != "" && !x.access.Has(tool.scope) {
 		// The client can ask its user for more: the challenge names the
 		// scope that would do, as the step-up flow expects.
 		wanted, _ := store.NormalizeOAuthScope(x.access.Scope + " " + tool.scope)
