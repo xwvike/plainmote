@@ -218,3 +218,41 @@ func TestSharedEntryLimitsAndPrivacy(t *testing.T) {
 		t.Fatal(err, n, size)
 	}
 }
+
+func TestSharedPutDuringCompaction(t *testing.T) {
+	for _, body := range []string{"answer=42\ntail", "replacement"} {
+		t.Run(body, func(t *testing.T) {
+			d, u, r := testDatabase(t)
+			ctx := context.Background()
+			if _, err := d.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), []byte("tail"), 1024); err != nil {
+				t.Fatal(err)
+			}
+			l, err := d.CreateShareWithPermission(ctx, u.ID, r.ID, "", 0, 1, "edit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ageTail(t, d, r, "25 hours")
+			before, original := readCurrent(t, d, u, r.ID)
+			moved := false
+			match := func(v Resource) bool {
+				if !moved {
+					moved = true
+					sweep(t, d, int64(len("tail")))
+				}
+				return v.UpdatedAt.Equal(before.UpdatedAt) && v.Version == before.Version
+			}
+			got, err := d.EditShared(ctx, l.Token, match, []byte(body), 1024, RequestMeta{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			head, content := readCurrent(t, d, u, r.ID)
+			want := before.Version
+			if body != original {
+				want++
+			}
+			if !moved || head.ContentKey == before.ContentKey || got.Version != want || head.Version != want || content != body {
+				t.Fatalf("got %+v version %d content %q", got, head.Version, content)
+			}
+		})
+	}
+}

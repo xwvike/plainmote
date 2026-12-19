@@ -645,10 +645,15 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 			}
 		}
 		if checkSnapshot && (locked.Name != current.Name || locked.Filename != current.Filename ||
-			locked.Version != current.Version || locked.Key != current.ContentKey || locked.Type != current.ContentType || locked.Encoding != current.ContentEncoding) {
+			locked.Version != current.Version || locked.Type != current.ContentType || locked.Encoding != current.ContentEncoding) {
 			if edit.share != nil {
 				return ErrVersionConflict
 			}
+			return errMetadataChanged
+		}
+		// Maintenance can relocate the same logical version. Re-read it outside
+		// the lock, including its digest, before deciding whether a PUT is a no-op.
+		if checkSnapshot && locked.Key != current.ContentKey {
 			return errMetadataChanged
 		}
 		// Enforce same-folder filename uniqueness when renaming (while still

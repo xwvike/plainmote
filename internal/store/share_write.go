@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path"
 	"regexp"
 	"strings"
@@ -141,7 +142,15 @@ func (d *Store) EditShared(ctx context.Context, token string, matches func(Resou
 	if matches != nil && !matches(r) {
 		return SaveResult{}, ErrVersionConflict
 	}
-	return d.saveResource(ctx, r.OwnerID, r.ID, r, ResourceEdit{Name: r.Name, Filename: r.Filename, Content: data, ContentEncoding: defaultTextEncoding, BaseVersion: r.Version, share: s}, true)
+	edit := ResourceEdit{Name: r.Name, Filename: r.Filename, Content: data, ContentEncoding: defaultTextEncoding, BaseVersion: r.Version, share: s}
+	for {
+		result, err := d.saveResource(ctx, r.OwnerID, r.ID, s.resource, edit, true)
+		if !errors.Is(err, errMetadataChanged) {
+			return result, err
+		}
+		// shareWrite.lock refreshed s.resource and rechecked the validator.
+		// Only a physical move of the same logical snapshot reaches here.
+	}
 }
 
 // A link handed out while the resource is binary must not silently regain
