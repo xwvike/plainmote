@@ -110,6 +110,10 @@ VALUES($1, $2, $3, $4, $5, $6, 0, $7, NULL, NULL, $8, $9, $10, $11)
 	if err != nil {
 		return fmt.Errorf("create link: %w", err)
 	}
+	if root := project(ctx).FolderID; root != "" {
+		_, err := q.Exec(ctx, "UPDATE links SET project_id=$1 WHERE id=$2", root, link.ID)
+		return err
+	}
 	return nil
 }
 
@@ -196,12 +200,13 @@ func (d *Store) CreateAppShare(ctx context.Context, ownerID, resourceID, name st
 	if err := validateShareTerms(ttl, maxUses); err != nil {
 		return Link{}, err
 	}
-	now := time.Now().UTC()
-	link := Link{ResourceID: resourceID, Name: name, MaxUses: maxUses, ExpiresAt: shareExpiry(now, ttl), CreatedByApp: oauthText(app)}
+	var link Link
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
 		if err := checkProjectTx(ctx, tx, ownerID, resourceID, OAuthScopeShare); err != nil {
 			return err
 		}
+		now := time.Now().UTC()
+		link = Link{ResourceID: resourceID, Name: name, MaxUses: maxUses, ExpiresAt: shareExpiry(now, ttl), CreatedByApp: oauthText(app)}
 		var takenDown, quick, sealed bool
 		if err := tx.QueryRow(ctx, `
 SELECT taken_down_at IS NOT NULL, expires_at IS NOT NULL, sealed_key IS NOT NULL
@@ -223,14 +228,7 @@ FOR UPDATE
 		if quick {
 			return errQuickShareReadOnly
 		}
-		if err := d.insertLink(ctx, tx, &link, now); err != nil {
-			return err
-		}
-		if root := project(ctx).FolderID; root != "" {
-			_, err := tx.Exec(ctx, "UPDATE links SET project_id=$1 WHERE id=$2", root, link.ID)
-			return err
-		}
-		return nil
+		return d.insertLink(ctx, tx, &link, now)
 	})
 	return link, err
 }
