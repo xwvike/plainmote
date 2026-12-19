@@ -379,11 +379,10 @@ LIMIT $%d OFFSET $%d
 	return resources, total, rows.Err()
 }
 
-// ResourceCursor marks the last item of a Finder directory batch ordered by
-// (created_at DESC, id DESC) so subsequent batches stream without OFFSET drift.
+// ResourceCursor identifies the last row by the listing's sort time and ID.
 type ResourceCursor struct {
-	CreatedAt time.Time
-	ID        string
+	At time.Time
+	ID string
 }
 
 // ResourceBatch holds one cursor-paginated slice of resources along with the
@@ -398,6 +397,16 @@ type ResourceBatch struct {
 // after the given keyset cursor (ordered by created_at DESC, id DESC), plus
 // the exact total matching count and the next cursor when more items exist.
 func (d *Store) ListResourcesCursor(ctx context.Context, ownerID string, filter ResourceFilter, limit int, after *ResourceCursor) (ResourceBatch, error) {
+	return d.listResourcesCursor(ctx, ownerID, filter, limit, after, false)
+}
+
+// ListRecentlyUpdated uses the last update time for MCP. Finder keeps its
+// creation order, even when an old file receives a new append.
+func (d *Store) ListRecentlyUpdated(ctx context.Context, ownerID string, filter ResourceFilter, limit int, after *ResourceCursor) (ResourceBatch, error) {
+	return d.listResourcesCursor(ctx, ownerID, filter, limit, after, true)
+}
+
+func (d *Store) listResourcesCursor(ctx context.Context, ownerID string, filter ResourceFilter, limit int, after *ResourceCursor, byUpdate bool) (ResourceBatch, error) {
 	query := strings.TrimSpace(filter.Query)
 	pattern := "%" + escapeLikePattern(query) + "%"
 	kind := filter.Kind
@@ -423,6 +432,7 @@ func (d *Store) ListResourcesCursor(ctx context.Context, ownerID string, filter 
 	if folderID != "" {
 		countArgs = append(countArgs, folderID)
 	}
+	folderClause += projectClause(ctx, &countArgs)
 	var total int
 	if err := d.db.QueryRow(ctx, `SELECT COUNT(*) FROM resources r WHERE `+resourceFilterSQL+folderClause,
 		countArgs...).Scan(&total); err != nil {
@@ -432,16 +442,16 @@ func (d *Store) ListResourcesCursor(ctx context.Context, ownerID string, filter 
 		limit = 60
 	}
 
-	listArgs := []any{ownerID, query, pattern, kind, filter.Tags}
-	nextIdx := 6
-	if folderID != "" {
-		listArgs = append(listArgs, folderID)
-		nextIdx++
+	sortColumn := "r.created_at"
+	if byUpdate {
+		sortColumn = "r.updated_at"
 	}
+	listArgs := countArgs
+	nextIdx := len(listArgs) + 1
 	cursorClause := ""
-	if after != nil && !after.CreatedAt.IsZero() && validUUIDs(after.ID) {
-		cursorClause = fmt.Sprintf(` AND (r.created_at, r.id) < ($%d, $%d::uuid)`, nextIdx, nextIdx+1)
-		listArgs = append(listArgs, after.CreatedAt.UTC(), after.ID)
+	if after != nil && !after.At.IsZero() && validUUIDs(after.ID) {
+		cursorClause = fmt.Sprintf(` AND (%s, r.id) < ($%d, $%d::uuid)`, sortColumn, nextIdx, nextIdx+1)
+		listArgs = append(listArgs, after.At.UTC(), after.ID)
 		nextIdx += 2
 	}
 	nowIdx := nextIdx
@@ -453,9 +463,9 @@ SELECT `+resourceColumns+`,
        `+liveShareCountSQL+`
 FROM resources r
 WHERE `+resourceFilterSQL+folderClause+cursorClause+`
-ORDER BY r.created_at DESC, r.id DESC
+ORDER BY %s DESC, r.id DESC
 LIMIT $%d
-`, nowIdx, limitIdx), listArgs...)
+`, nowIdx, sortColumn, limitIdx), listArgs...)
 	if err != nil {
 		return ResourceBatch{}, err
 	}
@@ -479,10 +489,11 @@ LIMIT $%d
 	if len(resources) > limit {
 		resources = resources[:limit]
 		last := resources[limit-1]
-		nextCursor = &ResourceCursor{
-			CreatedAt: last.CreatedAt.UTC(),
-			ID:        last.ID,
+		at := last.CreatedAt
+		if byUpdate {
+			at = last.UpdatedAt
 		}
+		nextCursor = &ResourceCursor{At: at.UTC(), ID: last.ID}
 	}
 	return ResourceBatch{
 		Resources:  resources,
@@ -563,6 +574,40 @@ func (d *Store) PatchResourceMetadata(ctx context.Context, ownerID, id string, n
 	}
 }
 
+// Appended and legacy bodies may have no persisted digest. Compare only
+// equal-sized candidates, and never fetch object data under the account lock.
+func (d *Store) comparisonSHA(ctx context.Context, current Resource, size int64) (string, error) {
+	if current.ContentSHA256 != "" || current.ContentKey == "" || current.ContentSize != size {
+		return current.ContentSHA256, nil
+	}
+	body, err := d.ReadContent(ctx, current)
+	if err != nil {
+		return "", err
+	}
+	return contentSHA256(body), nil
+}
+
+// Use a digest computed before locking only for the snapshot it came from.
+// An append can change the version without changing the storage key.
+func (h *currentContent) useSnapshotSHA(snapshot Resource, digest string) {
+	if h.SHA256 == "" && h.Version == snapshot.Version && h.Key == snapshot.ContentKey {
+		h.SHA256 = digest
+	}
+}
+
+// A stale save may only replay an identical edit. A matching body alone
+// must never authorize renaming a newer file or changing its link permissions.
+func (h currentContent) checkSave(base int, nextSHA string, input resourceInput) (bool, error) {
+	if h.SHA256 != "" && h.SHA256 == nextSHA && h.Encoding == input.Encoding &&
+		h.Name == input.Name && h.Filename == input.Filename && h.Type == input.ContentType {
+		return true, nil
+	}
+	if base != h.Version {
+		return false, &VersionConflict{Current: h.Version, At: h.VersionAt}
+	}
+	return false, nil
+}
+
 func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Resource, edit ResourceEdit, checkSnapshot bool) (SaveResult, error) {
 	var err error
 	if err := refuseQuickShare(current); err != nil {
@@ -604,14 +649,12 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 	// The same bytes again are not a new version. The editor always posts its
 	// text, so without this every rename would file a copy of the content.
 	nextSHA := ""
+	storedSHA := current.ContentSHA256
 	if replaceContent {
 		nextSHA = contentSHA256(input.Content)
-	}
-	storedSHA := current.ContentSHA256
-	if replaceContent && storedSHA == "" && current.ContentKey != "" {
-		// Written before hashes were kept. Read once; the save stores it.
-		if stored, err := d.ReadContent(ctx, current); err == nil {
-			storedSHA = contentSHA256(stored)
+		storedSHA, err = d.comparisonSHA(ctx, current, int64(len(input.Content)))
+		if err != nil {
+			return SaveResult{}, err
 		}
 	}
 	if replaceContent && nextSHA == storedSHA && input.Encoding == current.ContentEncoding {
@@ -669,6 +712,24 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		if checkSnapshot && locked.Key != current.ContentKey {
 			return errMetadataChanged
 		}
+		locked.useSnapshotSHA(current, storedSHA)
+		if edit.BaseVersion > 0 && edit.Content != nil && edit.share == nil {
+			unchanged, err := locked.checkSave(edit.BaseVersion, nextSHA, input)
+			if err != nil {
+				return err
+			}
+			if unchanged {
+				// Another writer may have published our bytes during preparation.
+				if nextKey != "" {
+					dropped = append(dropped, nextKey)
+				}
+				result.Version = locked.Version
+				return nil
+			}
+		}
+		if edit.Content != nil && locked.Version != current.Version && locked.AppendBytes > 0 {
+			return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
+		}
 		// Enforce same-folder filename uniqueness when renaming (while still
 		// allowing content-only edits on any pre-existing legacy duplicates).
 		oldEff := effectiveResourceFilename(locked.Name, locked.Filename)
@@ -682,15 +743,6 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 				return refusal("当前文件夹已存在同名文件")
 			}
 		}
-		// Checked against the content, not just the number: posting back
-		// exactly what is current loses nobody's work, however stale the page.
-		if edit.Content != nil && locked.Version != current.Version && locked.AppendBytes > 0 {
-			return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
-		}
-		if edit.BaseVersion > 0 && edit.Content != nil && locked.Version != edit.BaseVersion && nextSHA != locked.SHA256 {
-			return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
-		}
-
 		if edit.share != nil {
 			version := locked.Version
 			extra := int64(0)
@@ -712,9 +764,6 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		}
 		next := locked
 		next.Type, next.Encoding = input.ContentType, input.Encoding
-		if locked.SHA256 == "" && !replaceContent && locked.Version == current.Version {
-			next.SHA256 = storedSHA
-		}
 		if replaceContent {
 			if err := publishBody(ctx, tx, nextKey, input.Content); err != nil {
 				return err

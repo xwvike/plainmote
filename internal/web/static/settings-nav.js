@@ -32,7 +32,8 @@ function linkTarget(node) {
   } catch {
     return null;
   }
-  if (!isSettingsURL(url)) return null;
+  // Let the browser scroll to documentation anchors, including across tabs.
+  if (url.hash || !isSettingsURL(url)) return null;
   return url;
 }
 
@@ -157,7 +158,10 @@ if (settingsMain) {
       if (pushHistory && finalURL.href !== window.location.href) {
         history.pushState({ settingsNav: true }, "", finalURL.href);
       }
-      if (window.scrollY > 80) {
+      const anchor = url.hash && document.getElementById(url.hash.slice(1));
+      if (anchor) {
+        anchor.scrollIntoView();
+      } else if (window.scrollY > 80) {
         window.scrollTo({ top: 0, behavior: "instant" });
       }
 
@@ -186,6 +190,7 @@ if (settingsMain) {
 
   window.addEventListener("popstate", () => {
     const url = new URL(window.location.href);
+    if (url.hash && document.getElementById(url.hash.slice(1))) return;
     if (isSettingsURL(url)) navigate(url, false);
     else window.location.reload();
   });

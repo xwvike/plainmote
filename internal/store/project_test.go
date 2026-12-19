@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -334,5 +335,40 @@ func TestProjectCredentialsFailClosedOnOlderReaders(t *testing.T) {
 	}
 	if _, _, err := d.OAuthAccessUser(ctx, tokens.AccessToken, "", time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
+	}
+}
+
+func TestProjectUpdateCursorWithTiedTimestamps(t *testing.T) {
+	d, u, _ := testDatabase(t)
+	ctx := t.Context()
+	root, err := d.CreateFolder(ctx, u.ID, "", "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, access := projectGrant(t, d, u, root.ID, "read write")
+	scoped := access.ProjectContext(ctx)
+	var ids []string
+	for _, name := range []string{"one.txt", "two.txt", "three.txt"} {
+		r, err := d.CreateResource(scoped, u.ID, name, name, []byte("text"), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+	}
+	// Include a file outside the grant in the same time bucket.
+	if _, err := d.db.Exec(ctx, "UPDATE resources SET updated_at=now() WHERE owner_id=$1", u.ID); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(ids)
+	var cursor *ResourceCursor
+	for i := len(ids) - 1; i >= 0; i-- {
+		batch, err := d.ListRecentlyUpdated(scoped, u.ID, ResourceFilter{}, 1, cursor)
+		if err != nil || batch.Total != len(ids) || len(batch.Resources) != 1 || batch.Resources[0].ID != ids[i] {
+			t.Fatalf("page %d: total=%d, rows=%d, err=%v", i, batch.Total, len(batch.Resources), err)
+		}
+		cursor = batch.NextCursor
+		if (cursor == nil) != (i == 0) {
+			t.Fatalf("page %d: wrong continuation", i)
+		}
 	}
 }

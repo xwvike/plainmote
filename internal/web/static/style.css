@@ -2129,6 +2129,22 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 .oauth-warn { width: 100%; margin-top: 12px; text-align: left; border-color: color-mix(in oklab, var(--warn) 30%, transparent); background: color-mix(in oklab, var(--warn) 9%, var(--panel)); color: var(--ink2); }
 
 /* Devices, MCP Apps, Trash lists. */
+.dev-jumps { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; }
+.settings-body > section[id] { scroll-margin-top: calc(66px + env(safe-area-inset-top)); }
+.link-permissions :is(th, td) { padding: 9px 10px; text-align: center; white-space: normal; }
+.link-permissions th:first-child { text-align: left; padding-left: 14px; }
+.link-permissions tbody th { font-size: 13px; color: var(--ink); background: transparent; }
+.link-permissions tbody tr:last-child th { border-bottom: 0; }
+.link-permissions td { color: var(--accent); }
+.link-permissions thead th { color: var(--ink2); }
+.share-settings .permission-label { align-self: start; padding-top: 6px; }
+#permission-help { margin-top: 5px; color: var(--ink2); }
+@media (max-width: 680px) {
+  .link-permissions { margin-inline: -8px; }
+  .link-permissions :is(th, td) { padding-inline: 4px; hyphens: auto; }
+  .link-permissions th:first-child { padding-left: 9px; }
+}
+
 .dev-sheet { padding: 0; gap: 0; overflow: hidden; }
 .clients details { border-top: 1px solid var(--line); }
 .clients details:first-child { border-top: 0; }

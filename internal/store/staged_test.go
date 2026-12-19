@@ -281,3 +281,41 @@ func TestSealedSaveFallbackAndDirectRetryShareVersion(t *testing.T) {
 		t.Fatalf("history count after retries: %d, %v", count, err)
 	}
 }
+
+func TestStagedRetryPreservesAppendedVersion(t *testing.T) {
+	d, u, r := testDatabase(t)
+	ctx := t.Context()
+	base := d.blobs.(*memoryBlobs)
+	d.blobs = &presignTestBlobs{memoryBlobs: base}
+	if _, err := d.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), []byte("tail"), 1024); err != nil {
+		t.Fatal(err)
+	}
+	before, body := readCurrent(t, d, u, r.ID)
+	stage := func() UploadTicket {
+		payload := []byte(body)
+		_, _, ticket, err := d.BeginStagedUpload(ctx, u.ID, "resource_save", r.ID, r.ID, int64(len(payload)), 0, contentSHA256(payload), time.Minute, 2*time.Minute, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := base.Put(ctx, ticket.StagingKey, bytes.NewReader(payload), int64(len(payload))); err != nil {
+			t.Fatal(err)
+		}
+		return ticket
+	}
+	retry := func(ticket UploadTicket, filename string) (SaveResult, error) {
+		return d.SaveResourceFromUpload(ctx, u.ID, r.ID, ticket, r.Name, filename, "", "", 1)
+	}
+	if _, err := retry(stage(), "stale.bin"); !errors.Is(err, ErrVersionConflict) {
+		t.Fatal("stale filename", err)
+	}
+	ticket := stage()
+	for range 2 {
+		if result, err := retry(ticket, r.Filename); err != nil || result.Version != 2 || result.NewVersion {
+			t.Fatal(result, err)
+		}
+	}
+	after, got := readCurrent(t, d, u, r.ID)
+	if got != body || !after.UpdatedAt.Equal(before.UpdatedAt) || after.ContentKey != before.ContentKey || after.Filename != before.Filename {
+		t.Fatal("retry modified the file")
+	}
+}

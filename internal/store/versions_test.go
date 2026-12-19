@@ -194,11 +194,16 @@ func TestStaleSaveIsAConflict(t *testing.T) {
 		t.Fatalf("a conflict writes nothing, current is %q", body)
 	}
 
-	// Posting back what is current loses nothing, however stale the base.
+	// Only an exact replay may succeed with an old base.
+	if _, err := db.SaveResource(ctx, user.ID, resource.ID, ResourceEdit{
+		Name: resource.Name, Filename: resource.Filename, Content: []byte("answer=43\n"), BaseVersion: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.SaveResource(ctx, user.ID, resource.ID, ResourceEdit{
 		Name: "Renamed", Filename: resource.Filename, Content: []byte("answer=43\n"), BaseVersion: 1,
-	}); err != nil {
-		t.Fatalf("the current content with a stale base is not a conflict: %v", err)
+	}); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("stale rename must conflict: %v", err)
 	}
 	// And the base the conflict reported is what a second attempt carries.
 	result, err := db.SaveResource(ctx, user.ID, resource.ID, ResourceEdit{

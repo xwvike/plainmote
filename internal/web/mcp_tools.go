@@ -1,7 +1,6 @@
 package web
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -97,7 +95,7 @@ var mcpReadTools = []*mcpTool{
 	{
 		Name:  "list_resources",
 		Title: "List resources",
-		Description: "List the resources in this PlainMote account, most recently updated first: name, filename, type, size, version, update time and tags. " +
+		Description: "List resources within this grant, most recently updated first: name, filename, type, size, version, update time and tags. " +
 			"Filter by words in the name or filename, by kind, or by a tag. End-to-end encrypted resources appear as placeholders with only an id, size, time and tags.",
 		InputSchema: map[string]any{
 			"type": "object",
@@ -105,7 +103,7 @@ var mcpReadTools = []*mcpTool{
 				"query":  map[string]any{"type": "string", "description": "Words to look for in the name or filename."},
 				"kind":   map[string]any{"type": "string", "enum": []string{"resource", "quick_share"}, "description": "Only resources, or only quick shares not yet kept."},
 				"tag":    map[string]any{"type": "string", "description": "Only resources carrying this tag, in any case."},
-				"cursor": map[string]any{"type": "string", "description": "The next_cursor of the previous page."},
+				"cursor": map[string]any{"type": "string", "description": "Pass next_cursor with the same filters. Omit it to see new updates."},
 			},
 			"additionalProperties": false,
 		},
@@ -117,7 +115,7 @@ var mcpReadTools = []*mcpTool{
 	{
 		Name:         "list_tags",
 		Title:        "List tags",
-		Description:  "List the tags on this account's resources, by name, with how many resources carry each.",
+		Description:  "List tags within this grant by name, with the number of matching resources for each.",
 		InputSchema:  map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		OutputSchema: mcpListTagsOut,
 		Annotations:  readOnlyTool,
@@ -326,42 +324,27 @@ func (a *App) mcpListResources(x mcpExchange, args json.RawMessage) (mcpOutcome,
 	default:
 		return mcpProblem("Invalid arguments: kind must be resource or quick_share.")
 	}
-	offset := 0
+	var after *store.ResourceCursor
 	if in.Cursor != "" {
-		var ok bool
-		if offset, ok = mcpCursorOffset(in.Cursor); !ok {
+		after = decodeResourceCursor(in.Cursor)
+		if after == nil {
 			return mcpProblem("Invalid arguments: cursor is not one this tool returned. Leave it out to start from the first page.")
 		}
 	}
 	query := clipText(strings.TrimSpace(in.Query), 200)
-	resources, total, err := a.db.ListResourcesBy(x.r.Context(), x.user.ID, store.ResourceFilter{Query: query, Kind: kind, Tags: resourceTags([]string{clipText(in.Tag, 200)})}, mcpListPage, offset)
+	batch, err := a.db.ListRecentlyUpdated(x.r.Context(), x.user.ID, store.ResourceFilter{Query: query, Kind: kind, Tags: resourceTags([]string{clipText(in.Tag, 200)})}, mcpListPage, after)
 	if err != nil {
 		return mcpOutcome{}, err
 	}
-	items := make([]mcpResourceItem, 0, len(resources))
-	for _, resource := range resources {
+	items := make([]mcpResourceItem, 0, len(batch.Resources))
+	for _, resource := range batch.Resources {
 		items = append(items, a.mcpResourceItem(x.r, resource))
 	}
-	result := map[string]any{"resources": items, "total": total}
-	if next := offset + len(resources); len(resources) > 0 && next < total {
-		result["next_cursor"] = mcpCursor(next)
+	result := map[string]any{"resources": items, "total": batch.Total}
+	if batch.NextCursor != nil {
+		result["next_cursor"] = encodeResourceCursor(batch.NextCursor)
 	}
 	return mcpOutcome{structured: result}, nil
-}
-
-// A listing's cursor is where the next page starts, kept opaque so that
-// clients pass it back rather than make their own.
-func mcpCursor(offset int) string {
-	return base64.RawURLEncoding.EncodeToString([]byte("o" + strconv.Itoa(offset)))
-}
-
-func mcpCursorOffset(cursor string) (int, bool) {
-	raw, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil || len(raw) < 2 || raw[0] != 'o' {
-		return 0, false
-	}
-	offset, err := strconv.Atoi(string(raw[1:]))
-	return offset, err == nil && offset >= 0 && offset <= 1_000_000
 }
 
 // mcpResolve finds the resource a tool was pointed at, among the account's

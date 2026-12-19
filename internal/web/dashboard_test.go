@@ -45,8 +45,8 @@ func TestDashboardURLKeepsSelectedTagsAndCursor(t *testing.T) {
 		t.Fatalf("selected tags = %q, want %q", tags, want)
 	}
 	cursor := encodeResourceCursor(&store.ResourceCursor{
-		CreatedAt: time.Date(2026, 11, 27, 12, 0, 0, 123456000, time.UTC),
-		ID:        "11111111-2222-3333-4444-555555555555",
+		At: time.Date(2026, 11, 27, 12, 0, 0, 123456000, time.UTC),
+		ID: "11111111-2222-3333-4444-555555555555",
 	})
 	address, err := url.Parse(dashboardURL(store.ResourceFilter{
 		Query: "nginx", Kind: store.KindResource, Tags: tags,
@@ -65,7 +65,7 @@ func TestDashboardURLKeepsSelectedTagsAndCursor(t *testing.T) {
 
 	decoded := decodeResourceCursor(cursor)
 	if decoded == nil || decoded.ID != "11111111-2222-3333-4444-555555555555" ||
-		decoded.CreatedAt.UnixMicro() != time.Date(2026, 11, 27, 12, 0, 0, 123456000, time.UTC).UnixMicro() {
+		decoded.At.UnixMicro() != time.Date(2026, 11, 27, 12, 0, 0, 123456000, time.UTC).UnixMicro() {
 		t.Fatalf("decoded cursor mismatch: %+v", decoded)
 	}
 	for _, bad := range []string{"", "not-base64!!!", "MTIzLm5vdC1hLXV1aWQ"} {

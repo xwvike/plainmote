@@ -1,0 +1,41 @@
+name: MCP regression tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mcp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NO_PROXY: 127.0.0.1,localhost
+      PLAINMOTE_TEST_DATABASE_URL: postgres://plainmote:plainmote@127.0.0.1:54329/plainmote?sslmode=disable
+      PLAINMOTE_LIVE_AGENTS: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Start isolated test services
+        run: |
+          docker compose -f compose.dev.yaml up -d --wait postgres rustfs
+          docker compose -f compose.dev.yaml run --rm --no-deps rustfs-init
+      - name: Test resource storage and MCP handlers
+        run: |
+          go vet ./...
+          go test -race -count=1 ./internal/store ./internal/web
+      - name: Exercise Go and TypeScript clients with both storage modes
+        working-directory: tools/mcp-acceptance
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          go vet ./...
+          PLAINMOTE_TEST_INLINE_TEXT=0 go test -race -count=1 -timeout=120s -skip '^TestLive' ./...
+          PLAINMOTE_TEST_INLINE_TEXT=1 go test -race -count=1 -timeout=120s -skip '^TestLive' ./...
+      - name: Remove test services
+        if: always()
+        run: docker compose -f compose.dev.yaml down --volumes

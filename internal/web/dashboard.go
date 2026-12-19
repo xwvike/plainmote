@@ -45,10 +45,10 @@ var dashboardBatchLimit = finderBatchSize
 var pageSizes = []int{10, 20, 50}
 
 func encodeResourceCursor(c *store.ResourceCursor) string {
-	if c == nil || c.CreatedAt.IsZero() || c.ID == "" {
+	if c == nil || c.At.IsZero() || c.ID == "" {
 		return ""
 	}
-	raw := fmt.Sprintf("%d.%s", c.CreatedAt.UTC().UnixMicro(), c.ID)
+	raw := fmt.Sprintf("%d.%s", c.At.UTC().UnixMicro(), c.ID)
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
@@ -74,8 +74,8 @@ func decodeResourceCursor(token string) *store.ResourceCursor {
 		return nil
 	}
 	return &store.ResourceCursor{
-		CreatedAt: time.UnixMicro(us).UTC(),
-		ID:        parsedID.String(),
+		At: time.UnixMicro(us).UTC(),
+		ID: parsedID.String(),
 	}
 }
 

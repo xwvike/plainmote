@@ -126,8 +126,8 @@ func TestAllPagesRender(t *testing.T) {
 		t.Fatal("search returned resources that do not match the query")
 	}
 	staleCursor := encodeResourceCursor(&store.ResourceCursor{
-		CreatedAt: time.Unix(1, 0).UTC(),
-		ID:        resource.ID,
+		At: time.Unix(1, 0).UTC(),
+		ID: resource.ID,
 	})
 	if response := get("/resources/?cursor=" + staleCursor); response.Code != http.StatusSeeOther {
 		t.Fatalf("past-the-end cursor: expected redirect, got %d", response.Code)

@@ -81,9 +81,9 @@ Tokens are stored only as digests. Suspending the account ends every authorizati
 | Tool | Scope | Arguments | Does |
 | --- | --- | --- | --- |
 | `list_resources` | `read` | `query`, `kind` (`resource` or `quick_share`), `tag`, `cursor` | Lists resources with their tags, most recently updated first, 50 to a page; `query` matches names and filenames, `tag` keeps those carrying it |
-| `list_tags` | `read` | none | Lists the account's tags with how many resources carry each |
+| `list_tags` | `read` | none | Lists tags within the grant and the number of matching resources for each |
 | `read_resource` | `read` | `resource`, `version`, `offset`, `limit` | Returns the text of the current version or an earlier one, in parts of 32 KiB, or of `limit` bytes from 4 KiB to 256 KiB |
-| `list_versions` | `read` | `resource` | Lists a resource's versions, each with its size, the change in size from the version before it and the SHA-256 of the stored bytes |
+| `list_versions` | `read` | `resource` | Lists a resource's versions, each with its size, size change and SHA-256 when available |
 | `diff_versions` | `read` | `resource`, `from`, `to` | Compares two versions as a unified diff with three lines of context; by default the current version and the one before it |
 | `create_resource` | `write` | `content`, `filename`, `name`, `tags` | Creates a resource from text |
 | `edit_resource` | `write` | `resource`, `base_version`, `edits` | Replaces parts of the text, each `old_text` with its `new_text`, and saves the result as a new version |
@@ -94,7 +94,11 @@ Tokens are stored only as digests. Suspending the account ends every authorizati
 | `unshare_resource` | `share` | `resource`, `link` | Revokes one link, or every link of the resource when `link` is omitted |
 
 - A `resource` is an ID, an ID prefix of at least six characters, an exact name or filename, or the address of the resource's page or of one of its share links. Naming a resource by a share link's address neither uses up the link nor requires it to still work.
-- `edit_resource` and `update_resource` are refused when `base_version` is no longer the current version, so newer content is never overwritten. The app should read again and redo its change. With `update_resource`, text identical to the current text is not a conflict: it saves nothing.
+- `list_resources` sorts by update time, then resource ID, both descending. Pass `next_cursor` as `cursor` with the same filters. Newer insertions do not shift results between pages. This is a live list. Restart from the first page to see files updated ahead of the cursor, or if you still have an offset cursor from an older release.
+- `edit_resource` requires the current `base_version`. An exact retry of `update_resource` succeeds even with an older base. When the bytes, encoding, name, filename and type all match, it returns the current version with `new_version=false` and preserves the update time, history and link permissions. This works before and after append compaction.
+- A stale rename conflicts even when the text matches. For a conflicting rename or content change, read the latest version and check both the text and filename before retrying. Renaming against the current version keeps the content version number.
+- `tag_resource` reads the latest tags, removes tags and then adds tags in one transaction. Concurrent additions of different tags are both preserved. Tag changes leave the content version and update time unchanged.
+- An append advances the version. Only retained historical snapshots can be read individually. The `sha256` field in `list_versions` may be absent before compaction or on older versions.
 - `edit_resource` applies its edits in order, each to the text the ones before it left. Each `old_text` must appear exactly once, or `replace_all` must be set; otherwise nothing is saved. Line breaks match whether the file uses LF or CRLF.
 - `share_resource` takes `expires_in` as a duration such as `1h`, `24h` or `7d` (at most `30d`; default `7d`), and `max_uses` from `0` (no limit) to 1,000,000. An app cannot make a link that never expires; the owner can, on the resource's page. Links created by an app are marked in the resource's share list with the app's name.
 - A tag is free text of at most 24 characters; one differing only in case from a tag the account uses is that tag. Encrypted resources and quick shares can be tagged, and their tags are listed, as tags are not encrypted.

@@ -1,12 +1,10 @@
 package web
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"plainmote/internal/store"
@@ -57,7 +55,7 @@ func (a *App) handleResourceTags(w http.ResponseWriter, r *http.Request, user Us
 	if tag := strings.TrimSpace(r.FormValue("add")); tag != "" {
 		add = append(add, tag)
 	}
-	updated, err := a.retag(r.Context(), user.ID, resource, add, remove)
+	updated, err := a.db.ChangeResourceTags(r.Context(), user.ID, resource.ID, add, remove)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writePlainError(w, http.StatusNotFound, "resource not found")
@@ -81,16 +79,6 @@ func (a *App) handleResourceTags(w http.ResponseWriter, r *http.Request, user Us
 	http.Redirect(w, r, "/resources/"+resourceID, http.StatusSeeOther)
 }
 
-// retag takes tags off a resource, then puts tags on, and returns what it
-// carries after.
-func (a *App) retag(ctx context.Context, ownerID string, resource Resource, add, remove []string) ([]string, error) {
-	tags := slices.Clone(resource.Tags)
-	for _, tag := range remove {
-		tags = withoutTag(tags, strings.TrimSpace(tag))
-	}
-	return a.db.SetResourceTags(ctx, ownerID, resource.ID, append(tags, add...))
-}
-
 // checkTags refuses tags that could not be added, before anything is made
 // that they were meant for.
 func checkTags(tags []string) error {
@@ -100,16 +88,6 @@ func checkTags(tags []string) error {
 		}
 	}
 	return nil
-}
-
-func withoutTag(tags []string, tag string) []string {
-	kept := make([]string, 0, len(tags))
-	for _, have := range tags {
-		if !strings.EqualFold(have, tag) {
-			kept = append(kept, have)
-		}
-	}
-	return kept
 }
 
 // tagSuggestions are the account's tags a resource does not carry yet.
@@ -165,7 +143,7 @@ func (a *App) apiRetag(w http.ResponseWriter, r *http.Request, user User, id str
 		a.apiRefused(w, "tag resource", err)
 		return
 	}
-	if resource.Tags, err = a.retag(r.Context(), user.ID, resource, request.Add, request.Remove); err != nil {
+	if resource.Tags, err = a.db.ChangeResourceTags(r.Context(), user.ID, resource.ID, request.Add, request.Remove); err != nil {
 		a.apiRefused(w, "tag resource", err)
 		return
 	}
@@ -208,7 +186,7 @@ func (a *App) mcpTagResource(x mcpExchange, args json.RawMessage) (mcpOutcome, e
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
-	tags, err := a.retag(x.r.Context(), x.user.ID, resource, in.Add, in.Remove)
+	tags, err := a.db.ChangeResourceTags(x.r.Context(), x.user.ID, resource.ID, in.Add, in.Remove)
 	if errors.Is(err, store.ErrNotFound) {
 		return mcpProblem("%s no longer exists.", mcpLabel(resource))
 	}

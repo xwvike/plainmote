@@ -49,32 +49,58 @@ func NormalizeTag(tag string) (string, error) {
 // too, and the resource does not count as updated. A tag it carries already
 // is kept as it is, so a tag from under an older, longer limit stays.
 func (d *Store) SetResourceTags(ctx context.Context, ownerID, id string, tags []string) ([]string, error) {
-	current, err := d.ResourceForOwner(ctx, ownerID, id)
-	if err != nil {
-		return nil, err
-	}
-	byKey := map[string]string{}
-	keys := make([]string, 0, len(tags))
-	for _, tag := range tags {
-		if !slices.Contains(current.Tags, tag) {
-			if tag, err = NormalizeTag(tag); err != nil {
-				return nil, err
+	return d.updateResourceTags(ctx, ownerID, id, func([]string) []string { return tags })
+}
+
+// ChangeResourceTags applies a delta to the latest tags, including changes
+// made after the caller resolved a resource by name or link.
+func (d *Store) ChangeResourceTags(ctx context.Context, ownerID, id string, add, remove []string) ([]string, error) {
+	return d.updateResourceTags(ctx, ownerID, id, func(current []string) []string {
+		tags := make([]string, 0, len(current)+len(add))
+		for _, tag := range current {
+			if !slices.ContainsFunc(remove, func(drop string) bool {
+				return strings.EqualFold(tag, strings.TrimSpace(drop))
+			}) {
+				tags = append(tags, tag)
 			}
 		}
-		key := strings.ToLower(tag)
-		if _, seen := byKey[key]; !seen {
-			byKey[key] = tag
-			keys = append(keys, key)
-		}
+		return append(tags, add...)
+	})
+}
+
+func (d *Store) updateResourceTags(ctx context.Context, ownerID, id string, edit func([]string) []string) ([]string, error) {
+	if !validUUIDs(ownerID, id) {
+		return nil, ErrNotFound
 	}
 	var saved []string
-	err = d.withTx(ctx, func(tx pgx.Tx) error {
+	err := d.withTx(ctx, func(tx pgx.Tx) error {
 		var locked string
 		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
 			return translateNotFound(err)
 		}
 		if err := checkProjectTx(ctx, tx, ownerID, id, OAuthScopeWrite); err != nil {
 			return err
+		}
+		var current []string
+		if err := tx.QueryRow(ctx, `SELECT r.tags FROM resources r
+ WHERE r.owner_id=$1 AND r.id=$2 AND `+liveResource+` FOR UPDATE`, ownerID, id).Scan(&current); err != nil {
+			return translateNotFound(err)
+		}
+		tags := edit(current)
+		byKey := map[string]string{}
+		keys := make([]string, 0, len(tags))
+		for _, tag := range tags {
+			if !slices.Contains(current, tag) {
+				var err error
+				if tag, err = NormalizeTag(tag); err != nil {
+					return err
+				}
+			}
+			key := strings.ToLower(tag)
+			if _, seen := byKey[key]; !seen {
+				byKey[key] = tag
+				keys = append(keys, key)
+			}
 		}
 		params := []any{ownerID, id, keys}
 		clause := projectClause(ctx, &params)

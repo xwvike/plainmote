@@ -65,7 +65,7 @@ var mcpWriteTools = []*mcpTool{
 		Description: "Save the whole new text of a resource as its next version; earlier versions stay in its history. " +
 			"For a change to part of it, edit_resource sends only that part. " +
 			"base_version must be the version the change was made from, as read_resource gave it: if the resource was saved since, " +
-			"nothing is saved and it has to be read again. Text identical to the current text is never a conflict: it changes nothing. " +
+			"read it again. An exact retry matching both text and metadata succeeds without changing the file. " +
 			"The file keeps its encoding and line endings.",
 		InputSchema: map[string]any{
 			"type": "object",
@@ -123,7 +123,7 @@ var mcpWriteTools = []*mcpTool{
 	{
 		Name:  "tag_resource",
 		Title: "Tag a resource",
-		Description: "Add tags to a resource or remove them; its content and version stay as they are. " +
+		Description: "Apply removals then additions atomically to the latest tags. Content and version stay unchanged. " +
 			"A tag is free text of at most 24 characters; one differing only in case from a tag the account uses is that tag. " +
 			"Encrypted resources and quick shares can be tagged too.",
 		InputSchema: map[string]any{

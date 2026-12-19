@@ -775,6 +775,13 @@ func (d *Store) SaveResourceFromUpload(ctx context.Context, ownerID, resourceID 
 	if current.Sealed() {
 		return SaveResult{}, errSealedInBrowser
 	}
+	storedSHA := current.ContentSHA256
+	if current.AppendBytes > 0 {
+		storedSHA, err = d.comparisonSHA(ctx, current, st.Size)
+		if err != nil {
+			return SaveResult{}, err
+		}
+	}
 	finalKey := contentKey(resourceID)
 	prefix, err := d.publishStagedObject(ctx, ticket.fallbackContent, st.StagingKey, finalKey, st.Size, sniffPrefixMaxBytes)
 	if err != nil {
@@ -823,6 +830,18 @@ func (d *Store) SaveResourceFromUpload(ctx context.Context, ownerID, resourceID 
 		if locked.Sealed {
 			return errSealedInBrowser
 		}
+		locked.useSnapshotSHA(current, storedSHA)
+		if baseVersion > 0 {
+			input := resourceInput{Name: nextName, Filename: filename, ContentType: contentType, Encoding: encoding}
+			unchanged, err := locked.checkSave(baseVersion, nextSHA, input)
+			if err != nil {
+				return err
+			}
+			if unchanged {
+				result.Version = locked.Version
+				return markStagedCommittedTx(ctx, tx, ticket.UploadID, resourceID, result.Version, false, 0, now)
+			}
+		}
 		oldEff := effectiveResourceFilename(locked.Name, locked.Filename)
 		newEff := effectiveResourceFilename(nextName, filename)
 		if newEff != "" && !strings.EqualFold(newEff, oldEff) {
@@ -833,9 +852,6 @@ func (d *Store) SaveResourceFromUpload(ctx context.Context, ownerID, resourceID 
 			if exists {
 				return refusal("当前文件夹已存在同名文件")
 			}
-		}
-		if baseVersion > 0 && locked.Version != baseVersion && (nextSHA == "" || nextSHA != locked.SHA256) {
-			return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
 		}
 		replaceContent = !(nextSHA != "" && locked.SHA256 != "" && nextSHA == locked.SHA256 && encoding == locked.Encoding)
 		next := locked

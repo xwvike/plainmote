@@ -30,6 +30,18 @@
 {{define "developers-section"}}
     <div class="settings-body">
     <div class="lede"><h1>{{template "dev-title" .}}</h1><p>{{template "dev-lede" .}}</p></div>
+    <nav class="dev-jumps" aria-label="{{tr .Locale "dev_title"}}">
+      {{if eq .Section "dev-mcp"}}
+      <a href="#access">{{tr .Locale "oauth_project"}}</a>
+      {{if .MCPCollaboration}}<a href="#agents">{{tr .Locale "dev_guide_agents"}}</a>{{end}}
+      <a href="#tools">{{tr .Locale "dev_mcp_tools"}}</a>
+      {{end}}
+      <a href="{{.LocalePrefix}}/developers/api#link-writes">{{tr .Locale "dev_guide_writable"}}</a>
+      {{if eq .Section "dev-api"}}
+      <a href="#endpoints">{{tr .Locale "dev_api_endpoints"}}</a>
+      <a href="#rules">{{tr .Locale "dev_api_rules"}}</a>
+      {{end}}
+    </nav>
     {{if eq .Section "dev-api"}}
       <section class="panel ruled">
         <div class="pt"><span class="sec">{{tr .Locale "dev_api_auth_title"}}</span></div>
@@ -94,7 +106,54 @@
         </div>
       </section>
 
-      <section class="panel ruled">
+      <section class="panel ruled" id="link-writes">
+        <div class="pt"><h2 class="sec">{{tr .Locale "dev_guide_writable"}}</h2></div>
+        <div class="pb">
+          <p>{{tr .Locale "dev_guide_sharing"}}</p>
+          <p>{{tr .Locale "dev_guide_setup"}}</p>
+          <div class="panel link-permissions">
+            <table aria-label="{{tr .Locale "share_permission"}}">
+              <thead><tr>
+                <th scope="col">{{tr .Locale "share_permission"}}</th>
+                <th scope="col">{{tr .Locale "dev_guide_read"}}</th>
+                <th scope="col">{{tr .Locale "dev_guide_append"}}</th>
+                <th scope="col">{{tr .Locale "dev_guide_replace"}}</th>
+              </tr></thead>
+              <tbody>
+                <tr><th scope="row">{{tr .Locale "share_read"}}</th>{{template "dev-allowed" .}}{{template "dev-denied" .}}{{template "dev-denied" .}}</tr>
+                <tr><th scope="row">{{tr .Locale "share_append"}}</th>{{template "dev-allowed" .}}{{template "dev-allowed" .}}{{template "dev-denied" .}}</tr>
+                <tr><th scope="row">{{tr .Locale "share_edit"}}</th>{{template "dev-allowed" .}}{{template "dev-allowed" .}}{{template "dev-allowed" .}}</tr>
+              </tbody>
+            </table>
+          </div>
+          <p>{{tr .Locale "dev_guide_examples"}}</p>
+          <p>{{tr .Locale "dev_link_setup"}}</p>
+          <div class="ex">
+            <p><b>POST · {{tr .Locale "dev_guide_append"}}</b></p>
+            <p>{{tr .Locale "dev_link_append"}} {{tr .Locale "dev_guide_risk"}}</p>
+            {{ $command := `KEY=$(uuidgen) &&
+  curl -fsS -H "Idempotency-Key: $KEY" --data-binary @entry.txt "$URL"` }}
+            <div class="snip">
+              <code class="term-block">{{ $command }}</code>
+              <button type="button" class="sm" data-copy="{{ $command }}">{{template "copy-label" .}}</button>
+            </div>
+          </div>
+          <div class="ex">
+            <p><b>PUT · {{tr .Locale "dev_guide_replace"}}</b></p>
+            <p>{{tr .Locale "dev_link_edit"}}</p>
+            {{ $command := `curl -fsS --etag-save note.etag -o note.md "$URL" &&
+  "${EDITOR:-vi}" note.md &&
+  etag=$(cat note.etag) && test -n "$etag" &&
+  curl -fsS -H "If-Match: $etag" -T note.md "$URL"` }}
+            <div class="snip">
+              <code class="term-block">{{ $command }}</code>
+              <button type="button" class="sm" data-copy="{{ $command }}">{{template "copy-label" .}}</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel ruled" id="endpoints">
         <div class="pt"><span class="sec">{{tr .Locale "dev_api_endpoints"}}</span></div>
         <div class="pb dev-sheet">
           <div class="table-scroll"><table class="api-table">
@@ -120,7 +179,7 @@
         </div>
       </section>
 
-      <section class="panel ruled">
+      <section class="panel ruled" id="rules">
         <div class="pt"><span class="sec">{{tr .Locale "dev_api_rules"}}</span></div>
         <div class="pb">
           <div class="kv-rows">
@@ -131,6 +190,10 @@
             <div><span class="k">{{tr .Locale "dev_api_rule_sealed"}}</span><span class="v">{{tr .Locale "dev_api_rule_sealed_v"}}</span><span class="a"></span></div>
             <div><span class="k">{{tr .Locale "dev_api_rule_not"}}</span><span class="v">{{tr .Locale "dev_api_rule_not_v"}}</span><span class="a"></span></div>
           </div>
+          <ul class="points">
+            <li>{{tr .Locale "dev_guide_history"}} {{tr .Locale "dev_guide_trash"}}</li>
+            <li>{{tr .Locale "dev_guide_logs"}}</li>
+          </ul>
           {{if .APIDocsURL}}<p class="hint">{{tr .Locale "dev_api_docs"}} <a href="{{.APIDocsURL}}" rel="noopener">docs/api.md</a></p>{{end}}
         </div>
       </section>
@@ -164,7 +227,7 @@
             <div><span class="k">{{tr .Locale "dev_curl_size"}}</span><span class="v">{{printf (tr .Locale "dev_curl_size_v") (bytesText .MaxPaste)}}</span><span class="a"></span></div>
             <div><span class="k">{{tr .Locale "dev_curl_type"}}</span><span class="v">{{tr .Locale "dev_curl_type_v"}}</span><span class="a"></span></div>
           </div>
-          <p class="hint">{{tr .Locale "dev_curl_hint"}}</p>
+          <p class="hint">{{tr .Locale "dev_curl_hint"}} {{tr .Locale "dev_guide_quick"}}</p>
         </div>
       </section>
 
@@ -190,7 +253,30 @@
       </section>
       <p class="hint">{{tr .Locale "dev_mcp_address_hint"}}</p>
 
-      <section class="panel ruled">
+      <section class="panel ruled" id="access">
+        <div class="pt"><h2 class="sec">{{tr .Locale "oauth_project"}}</h2></div>
+        <div class="pb">
+          <p>{{tr .Locale "dev_guide_mcp"}}</p>
+          <ul class="points">
+            <li>{{tr .Locale "oauth_tree"}}</li>
+            <li>{{tr .Locale "dev_guide_encryption"}}</li>
+            <li>{{tr .Locale "oauth_revoke_later"}}</li>
+          </ul>
+        </div>
+      </section>
+
+      {{if .MCPCollaboration}}
+      <section class="panel ruled" id="agents">
+        <div class="pt"><h2 class="sec">{{tr .Locale "dev_guide_agents"}}</h2></div>
+        <div class="pb">
+          <p>{{tr .Locale "dev_guide_handoff"}}</p>
+          <p>{{tr .Locale "dev_guide_grants"}}</p>
+          <p>{{tr .Locale "dev_agent_flow"}}</p>
+        </div>
+      </section>
+      {{end}}
+
+      <section class="panel ruled" id="tools">
         <div class="pt"><span class="sec">{{tr .Locale "dev_mcp_tools"}}</span></div>
         <div class="pb dev-sheet">
           <div class="table-scroll"><table class="api-table">
@@ -223,3 +309,6 @@
     {{template "copy-status" .}}
     </div>
 {{end}}
+
+{{define "dev-allowed"}}<td><span aria-hidden="true">✓</span><span class="sr">{{tr .Locale "dev_guide_yes"}}</span></td>{{end}}
+{{define "dev-denied"}}<td><span aria-hidden="true">—</span><span class="sr">{{tr .Locale "dev_guide_no"}}</span></td>{{end}}
