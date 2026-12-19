@@ -211,17 +211,27 @@ func (d *Store) createShare(ctx context.Context, ownerID, resourceID, name strin
 	now := time.Now().UTC()
 	link := Link{ResourceID: resourceID, Name: name, MaxUses: maxUses, ExpiresAt: shareExpiry(now, ttl), CreatedByApp: oauthText(app)}
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
-		head, err := lockContentTx(ctx, tx, ownerID, resourceID)
-		if err != nil {
-			return err
+		var takenDown, quick, sealed bool
+		var head currentContent
+		if err := tx.QueryRow(ctx, `
+SELECT taken_down_at IS NOT NULL, expires_at IS NOT NULL, sealed_key IS NOT NULL,
+       content_key, filename, content_type, content_encoding
+FROM resources
+WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL AND (expires_at IS NULL OR expires_at > $3)
+FOR UPDATE
+`, resourceID, ownerID, now).Scan(&takenDown, &quick, &sealed, &head.Key, &head.Filename, &head.Type, &head.Encoding); err != nil {
+			return translateNotFound(err)
 		}
-		if head.Sealed {
+		// Its link needs a key only the browser can make.
+		if sealed {
 			return errSealedNeedsKey
 		}
-		if head.TakenDown {
+		if takenDown {
 			return ErrTakenDown
 		}
-		if head.QuickShare {
+		// A quick share has the one link it was made with; another would outlive
+		// what it points at.
+		if quick {
 			return errQuickShareReadOnly
 		}
 		if err := head.checkPermission(ownerID, permission); err != nil {

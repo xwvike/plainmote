@@ -157,7 +157,7 @@ Optional:
 | `PLAINMOTE_TRUSTED_PROXIES` | empty | Trusted proxy IPs or CIDRs, comma-separated (section 5) |
 | `PLAINMOTE_VISITOR_LOCATION` | empty | `cloudflare` records visitors' approximate location in the access history from Cloudflare's location headers (section 5) |
 | `PLAINMOTE_SESSION_TTL` | `720h` | Sign-in session lifetime |
-| `PLAINMOTE_APPEND_API` | `false` | Allow personal token append and incremental reads. Share link writes remain independent. |
+| `PLAINMOTE_APPEND_API` | `false` | Allow personal token append and incremental read requests. |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | Merge idle append tails in the background. |
 | `PLAINMOTE_INLINE_TEXT` | `false` | Store newly written nonempty UTF-8 text up to 64 KiB in PostgreSQL. Read the rollback notes below first. |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | Size limit for one piece of content |
@@ -326,6 +326,8 @@ Set `PLAINMOTE_APPEND_COMPACTION=true` after upgrading all instances. This defau
 - With inline mode enabled, eligible results up to 64 KiB stay in PostgreSQL. Otherwise rewrite the complete object and verify by reading it back. Recheck state and revision before publishing. Conflicts leave newer writes intact. Links, timestamps, revisions and cursors stay valid. In-flight reads have two minutes to resume through the old key.
 - Each pass has a 45 second context and a 500 ms publication lock timeout. On error the instance waits five minutes. Check service logs for `append compaction`. Turn the flag off and restart to stop scheduling. Monitor disk, WAL and backups even after merges. Database space may only become available for reuse internally.
 
+Writable share links can append even with `PLAINMOTE_APPEND_API=false`. Before migrating back to object storage, stop accepting all writes, including share POST and PUT, and drain in-flight requests on every instance.
+
 #### Downgrade
 
-Disabling the personal append API still allows writes through writable links. Stop accepting all writes, including share POST and PUT, drain requests and stop every instance. Disable compaction, append and inline flags on all instances. Then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
+Disable compaction, append and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.

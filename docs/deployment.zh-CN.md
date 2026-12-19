@@ -157,7 +157,7 @@ Google 登录是可选的，可以和 GitHub 同时用，也可以单独用。�
 | `PLAINMOTE_TRUSTED_PROXIES` | 空 | 可信代理的 IP 或 CIDR，逗号分隔（见第 5 节） |
 | `PLAINMOTE_VISITOR_LOCATION` | 空 | 设为 `cloudflare` 时，按 Cloudflare 的位置请求头在访问记录中记下访问者的大致位置（见第 5 节） |
 | `PLAINMOTE_SESSION_TTL` | `720h` | 登录会话有效期 |
-| `PLAINMOTE_APPEND_API` | `false` | 允许个人令牌追加和增量读取。不控制分享链接写入。 |
+| `PLAINMOTE_APPEND_API` | `false` | 允许个人令牌追加和增量读取。 |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | 后台合并静置的追加记录。 |
 | `PLAINMOTE_INLINE_TEXT` | `false` | 将新写入的非空 UTF-8 小文本（最多 64 KiB）存入 PostgreSQL。开启前阅读下方回滚说明。 |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | 单份内容的大小上限 |
@@ -326,6 +326,8 @@ docker compose run --rm --no-deps plainmote migrate-storage --to inline --limit 
 - 开启内联时，符合条件且合并后不超过 64 KiB 的文本写入 PostgreSQL。其他正文整份上传新对象并回读校验。发布时再次检查版本和权限状态。冲突时保留原数据，稍后重选。版本、时间、游标和分享链接不变。在途读取可在两分钟内按旧快照续读。
 - 单次任务上下文 45 秒，发布锁等待上限 500 毫秒。失败时该实例等待 5 分钟，查看服务日志中的 `append compaction`。关闭开关并重启即可停止调度。合并不保证文件系统立即释放空间，仍需监控数据库、WAL 和备份。不要依赖自动合并完成降级。
 
+即使设置了 `PLAINMOTE_APPEND_API=false`，可写分享链接仍能追加。迁回对象存储前，先停止接收所有写入，包括分享链接的 POST 和 PUT，并排空所有实例上正在处理的请求。
+
 #### 降级
 
-关闭个人追加 API 后，可写分享链接仍可写入。先停止接收所有写入，包括分享链接的 POST 和 PUT，排空请求并停止所有实例。关闭各实例的自动合并、追加和小文本开关，再用兼容的新镜像执行上面的 `--to object` 批次直到预览为零。该操作也会把 S3 基础对象及追加记录合成完整对象，清理已合并记录，保留游标。未合并前旧版只能看到基础内容，禁止直接降级。备份要包含数据库中的追加数据和对应对象。
+关闭所有实例的自动合并、追加和小文本开关，排空请求并停服，用兼容的新镜像执行上面的 `--to object` 批次直到预览为零。该操作也会把 S3 基础对象及追加记录合成完整对象，清理已合并记录，保留游标。未合并前旧版只能看到基础内容，禁止直接降级。备份要包含数据库中的追加数据和对应对象。
