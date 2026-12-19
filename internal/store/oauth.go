@@ -22,17 +22,18 @@ import (
 // endpoint as its audience and is refused by the command line's interface,
 // and a command line token is refused here.
 
-// What an MCP client may do. read is always part of a grant; write saves and
+// What an MCP client may do. append can stand alone; write saves and
 // creates; share makes and ends share links, which put content in front of
 // people outside the account, so it is asked for on its own.
 const (
-	OAuthScopeRead  = "read"
-	OAuthScopeWrite = "write"
-	OAuthScopeShare = "share"
+	OAuthScopeAppend = "append"
+	OAuthScopeRead   = "read"
+	OAuthScopeWrite  = "write"
+	OAuthScopeShare  = "share"
 )
 
 // OAuthScopes is every scope, in the order a grant's scope is written.
-var OAuthScopes = []string{OAuthScopeRead, OAuthScopeWrite, OAuthScopeShare}
+var OAuthScopes = []string{OAuthScopeRead, OAuthScopeWrite, OAuthScopeShare, OAuthScopeAppend}
 
 const (
 	OAuthCodeLifetime    = time.Minute
@@ -133,15 +134,18 @@ func ValidRedirectURI(raw string) bool {
 	return parsed.Host != "" || parsed.Path != ""
 }
 
-// NormalizeOAuthScope reads a space-separated scope. read is always in it;
+// NormalizeOAuthScope reads a space-separated scope. write and share imply read; append alone does not.
 // an unknown scope makes the whole request one that cannot be granted.
 func NormalizeOAuthScope(raw string) (string, bool) {
-	asked := map[string]bool{OAuthScopeRead: true}
+	asked := map[string]bool{}
 	for _, scope := range strings.Fields(raw) {
 		if !slices.Contains(OAuthScopes, scope) {
 			return "", false
 		}
 		asked[scope] = true
+	}
+	if len(asked) == 0 || asked[OAuthScopeWrite] || asked[OAuthScopeShare] {
+		asked[OAuthScopeRead] = true
 	}
 	var scopes []string
 	for _, scope := range OAuthScopes {
@@ -265,6 +269,7 @@ SELECT id, kind, name, client_uri, redirect_uris, created_at, fetched_at FROM oa
 // OAuthAuthorization is a consent as the account gave it: which client, for
 // what, and where the code goes.
 type OAuthAuthorization struct {
+	FolderID      string
 	UserID        string
 	Client        OAuthClient
 	Scope         string
@@ -273,10 +278,20 @@ type OAuthAuthorization struct {
 	CodeChallenge string
 }
 
+// Separate stored lookup keys so older binaries, which do not enforce
+// project boundaries, cannot redeem a code or accept/refresh its tokens.
+func oauthLookup(secret string, project bool) string {
+	digest := hashToken(secret)
+	if project {
+		return "project:" + digest
+	}
+	return digest
+}
+
 // CreateOAuthCode records a consent as a new grant and returns its one
 // authorization code. A suspended account gets nothing.
 func (d *Store) CreateOAuthCode(ctx context.Context, authz OAuthAuthorization, now time.Time) (string, error) {
-	if !validUUIDs(authz.UserID) {
+	if !validUUIDs(authz.UserID) || (authz.FolderID != "" && !validUUIDs(authz.FolderID)) {
 		return "", ErrNotFound
 	}
 	scope, ok := NormalizeOAuthScope(authz.Scope)
@@ -289,11 +304,12 @@ func (d *Store) CreateOAuthCode(ctx context.Context, authz OAuthAuthorization, n
 	}
 	expires := now.Add(OAuthCodeLifetime)
 	tag, err := d.db.Exec(ctx, `
-INSERT INTO oauth_grants(id, user_id, client_id, client_name, scope, resource, redirect_uri, code_hash, code_challenge, code_expires_at, created_at, expires_at)
-SELECT $1, u.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $10
+INSERT INTO oauth_grants(id, user_id, client_id, client_name, scope, resource, redirect_uri, code_hash, code_challenge, code_expires_at, created_at, expires_at, folder_id)
+SELECT $1, u.id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $10, NULLIF($12,'')::uuid
 FROM users u WHERE u.id = $2 AND u.suspended_at IS NULL
+ AND ($12='' OR EXISTS (SELECT FROM folders WHERE id=NULLIF($12,'')::uuid AND owner_id=u.id))
 `, uuid.NewString(), authz.UserID, authz.Client.ID, authz.Client.Name, scope, authz.Resource, authz.RedirectURI,
-		hashToken(code), authz.CodeChallenge, expires, now)
+		oauthLookup(code, authz.FolderID != ""), authz.CodeChallenge, expires, now, authz.FolderID)
 	if err != nil {
 		return "", fmt.Errorf("save grant: %w: %w", ErrInternal, err)
 	}
@@ -356,13 +372,13 @@ func (d *Store) ExchangeOAuthCode(ctx context.Context, ex OAuthExchange, now tim
 		var grantID, clientID, redirectURI, challenge, scope, resource string
 		var codeExpires time.Time
 		var used pgtype.Timestamptz
-		var active bool
+		var active, scoped bool
 		err := tx.QueryRow(ctx, `
-SELECT g.id, g.client_id, g.redirect_uri, g.code_challenge, g.scope, g.resource, g.code_expires_at, g.code_used_at, u.suspended_at IS NULL
+SELECT g.id, g.client_id, g.redirect_uri, g.code_challenge, g.scope, g.resource, g.code_expires_at, g.code_used_at, u.suspended_at IS NULL,g.folder_id IS NOT NULL
 FROM oauth_grants g JOIN users u ON u.id = g.user_id
-WHERE g.code_hash = $1
+WHERE g.code_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(g.code_hash=$1)
 FOR UPDATE OF g
-`, hashToken(ex.Code)).Scan(&grantID, &clientID, &redirectURI, &challenge, &scope, &resource, &codeExpires, &used, &active)
+`, hashToken(ex.Code)).Scan(&grantID, &clientID, &redirectURI, &challenge, &scope, &resource, &codeExpires, &used, &active, &scoped)
 		if errors.Is(err, pgx.ErrNoRows) {
 			refused = true
 			return nil
@@ -383,7 +399,7 @@ FOR UPDATE OF g
 		if _, err := tx.Exec(ctx, `UPDATE oauth_grants SET code_used_at = $2 WHERE id = $1`, grantID, now); err != nil {
 			return err
 		}
-		tokens, err = issueOAuthTokens(ctx, tx, grantID, scope, scope, now)
+		tokens, err = issueOAuthTokens(ctx, tx, grantID, scope, scope, scoped, now)
 		return err
 	})
 	if err != nil {
@@ -409,15 +425,15 @@ func (d *Store) RefreshOAuthToken(ctx context.Context, refreshToken, clientID, s
 		var grantID, grantClient, grantScope, grantResource string
 		var expires time.Time
 		var used pgtype.Timestamptz
-		var active bool
+		var active, scoped bool
 		err := tx.QueryRow(ctx, `
-SELECT g.id, g.client_id, g.scope, g.resource, t.expires_at, t.used_at, u.suspended_at IS NULL
+SELECT g.id, g.client_id, g.scope, g.resource, t.expires_at, t.used_at, u.suspended_at IS NULL,g.folder_id IS NOT NULL
 FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
 JOIN users u ON u.id = g.user_id
-WHERE t.token_hash = $1 AND t.kind = 'refresh'
+WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_hash=$1) AND t.kind = 'refresh'
 FOR UPDATE OF t, g
-`, hashToken(refreshToken)).Scan(&grantID, &grantClient, &grantScope, &grantResource, &expires, &used, &active)
+`, hashToken(refreshToken)).Scan(&grantID, &grantClient, &grantScope, &grantResource, &expires, &used, &active, &scoped)
 		if errors.Is(err, pgx.ErrNoRows) {
 			refusedWith = ErrOAuthGrant
 			return nil
@@ -443,10 +459,10 @@ FOR UPDATE OF t, g
 			}
 			accessScope = narrowed
 		}
-		if _, err := tx.Exec(ctx, `UPDATE oauth_tokens SET used_at = $2 WHERE token_hash = $1`, hashToken(refreshToken), now); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE oauth_tokens SET used_at = $2 WHERE token_hash = $1`, oauthLookup(refreshToken, scoped), now); err != nil {
 			return err
 		}
-		tokens, err = issueOAuthTokens(ctx, tx, grantID, grantScope, accessScope, now)
+		tokens, err = issueOAuthTokens(ctx, tx, grantID, grantScope, accessScope, scoped, now)
 		return err
 	})
 	if err != nil {
@@ -460,7 +476,7 @@ FOR UPDATE OF t, g
 
 // issueOAuthTokens adds an access token and a refresh token to a grant and
 // moves the grant's end to the refresh token's.
-func issueOAuthTokens(ctx context.Context, tx pgx.Tx, grantID, grantScope, accessScope string, now time.Time) (OAuthTokens, error) {
+func issueOAuthTokens(ctx context.Context, tx pgx.Tx, grantID, grantScope, accessScope string, scoped bool, now time.Time) (OAuthTokens, error) {
 	access, err := randomSecret(32)
 	if err != nil {
 		return OAuthTokens{}, err
@@ -477,7 +493,7 @@ func issueOAuthTokens(ctx context.Context, tx pgx.Tx, grantID, grantScope, acces
 	if _, err := tx.Exec(ctx, `
 INSERT INTO oauth_tokens(token_hash, grant_id, kind, scope, created_at, expires_at)
 VALUES($1, $3, 'access', $4, $6, $7), ($2, $3, 'refresh', $5, $6, $8)
-`, hashToken(tokens.AccessToken), hashToken(tokens.RefreshToken), grantID, accessScope, grantScope,
+`, oauthLookup(tokens.AccessToken, scoped), oauthLookup(tokens.RefreshToken, scoped), grantID, accessScope, grantScope,
 		now, now.Add(OAuthAccessLifetime), refreshExpires); err != nil {
 		return OAuthTokens{}, err
 	}
@@ -490,6 +506,8 @@ VALUES($1, $3, 'access', $4, $6, $7), ($2, $3, 'refresh', $5, $6, $8)
 // OAuthAccess is what an access token allows: one client, one resource, the
 // scope it was issued with.
 type OAuthAccess struct {
+	FolderID   string
+	tokenHash  string
 	GrantID    string
 	ClientID   string
 	ClientName string
@@ -511,13 +529,13 @@ func (d *Store) OAuthAccessUser(ctx context.Context, token, ip string, now time.
 	var access OAuthAccess
 	var lastUsed pgtype.Timestamptz
 	err := d.db.QueryRow(ctx, `
-SELECT t.scope, g.id, g.client_id, g.client_name, g.resource, g.last_used_at,
+SELECT t.token_hash,COALESCE(g.folder_id::text,''), t.scope, g.id, g.client_id, g.client_name, g.resource, g.last_used_at,
        u.id, COALESCE(u.github_id, ''), u.login, u.name, u.avatar_url
 FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
 JOIN users u ON u.id = g.user_id
-WHERE t.token_hash = $1 AND t.kind = 'access' AND t.expires_at > $2 AND u.suspended_at IS NULL
-`, hashToken(token), now).Scan(&access.Scope, &access.GrantID, &access.ClientID, &access.ClientName, &access.Resource,
+WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_hash=$1) AND t.kind = 'access' AND t.expires_at > $2 AND u.suspended_at IS NULL
+`, hashToken(token), now).Scan(&access.tokenHash, &access.FolderID, &access.Scope, &access.GrantID, &access.ClientID, &access.ClientName, &access.Resource,
 		&lastUsed, &user.ID, &user.GitHubID, &user.Login, &user.Name, &user.AvatarURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, OAuthAccess{}, ErrNotFound
@@ -546,7 +564,7 @@ func (d *Store) RevokeOAuthToken(ctx context.Context, token, clientID string) er
 	_, err := d.db.Exec(ctx, `
 DELETE FROM oauth_grants g
 USING oauth_tokens t
-WHERE t.token_hash = $1 AND g.id = t.grant_id AND g.client_id = $2
+WHERE t.token_hash IN ($1,'project:'||$1) AND g.id = t.grant_id AND g.client_id = $2
 `, hashToken(token), clientID)
 	if err != nil {
 		return fmt.Errorf("revoke token: %w: %w", ErrInternal, err)
@@ -556,6 +574,8 @@ WHERE t.token_hash = $1 AND g.id = t.grant_id AND g.client_id = $2
 
 // OAuthGrant is one consent as the account's authorized apps list shows it.
 type OAuthGrant struct {
+	FolderPath  string
+	FolderID    string
 	ID          string
 	ClientID    string
 	ClientKind  string
@@ -578,7 +598,13 @@ func (d *Store) ListOAuthGrants(ctx context.Context, userID string, now time.Tim
 		return nil, ErrNotFound
 	}
 	rows, err := d.db.Query(ctx, `
-SELECT g.id, g.client_id, c.kind, g.client_name, g.scope, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at, g.last_used_ip
+SELECT COALESCE(g.folder_id::text,''),COALESCE((
+ WITH RECURSIVE path AS (
+ SELECT id,parent_id,name,1 AS depth FROM folders WHERE owner_id=g.user_id AND id=g.folder_id
+ UNION ALL SELECT f.id,f.parent_id,f.name,p.depth+1 FROM folders f JOIN path p ON p.parent_id=f.id
+ WHERE f.owner_id=g.user_id AND p.depth<10
+ ) SELECT '/'||string_agg(name,'/' ORDER BY depth DESC) FROM path
+),''),g.id, g.client_id, c.kind, g.client_name, g.scope, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at, g.last_used_ip
 FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
 WHERE g.user_id = $1 AND g.code_used_at IS NOT NULL AND g.expires_at > $2
 ORDER BY g.created_at DESC
@@ -591,7 +617,7 @@ ORDER BY g.created_at DESC
 	for rows.Next() {
 		var grant OAuthGrant
 		var lastUsed pgtype.Timestamptz
-		if err := rows.Scan(&grant.ID, &grant.ClientID, &grant.ClientKind, &grant.ClientName, &grant.Scope, &grant.RedirectURI,
+		if err := rows.Scan(&grant.FolderID, &grant.FolderPath, &grant.ID, &grant.ClientID, &grant.ClientKind, &grant.ClientName, &grant.Scope, &grant.RedirectURI,
 			&grant.CreatedAt, &grant.ExpiresAt, &lastUsed, &grant.LastUsedIP); err != nil {
 			return nil, fmt.Errorf("list grants: %w: %w", ErrInternal, err)
 		}

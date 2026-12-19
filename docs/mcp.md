@@ -37,15 +37,25 @@ Apps are authorized with OAuth 2.1: the authorization code flow with PKCE (`S256
 3. The app sends the owner to `/oauth/authorize` with `resource` set to the `/mcp` address (RFC 8707). Tokens are bound to that address and accepted nowhere else.
 4. The app exchanges the code at `/oauth/token` and, later, refreshes there.
 
+### Folder access
+
+At consent, the owner must choose a project folder or explicitly select the entire account. This works independently of the collaboration switch. Tool permissions and folder access both apply. For example, grant a developer `read write` on `/Client A` and a tester `read append` on `/Client A/QA`. The tester cannot read the parent folder. Use disjoint folders for fully separate projects.
+
+- Access covers descendants, files moved in later and their history. New files land in the grant root. Search, tag counts, versions, sharing and consumer progress use this boundary. Account quotas are shared. Project writes cannot evict other projects’ history to make room.
+- Grants follow the folder ID through renames and moves. Moving a file or subtree out blocks subsequent MCP access. Previously downloaded bytes cannot be recalled. Deleting the root revokes its grants, even if a folder with the same name is recreated.
+- A client with `share` can publish project files. Moving a file out permanently revokes links issued through that project. Independent public links retain their own terms. Revoking OAuth access alone does not withdraw public links. Avoid granting share for confidential projects.
+- Review the folder and scopes in authorized apps. Existing account-wide grants remain broad. Revoke them and reconnect to narrow access. Instances sharing credentials share access. Each grant has one root and no per-file exceptions.
+
 ### Scopes
 
 | Scope | Allows |
 | --- | --- |
 | `read` | Listing and reading resources and their versions |
+| `append` | Append UTF-8 text by resource ID without granting read, edit or share access |
 | `write` | Creating resources, saving new versions, managing tags and moving unencrypted resources to the trash |
 | `share` | Creating and revoking share links |
 
-An authorization always carries all three, whatever the app asked for. The consent page lists them and offers no choice: the owner allows the app or denies it. No tool permanently deletes anything or accesses the trash: `delete_resource` only moves unencrypted resources to the trash for 30 days (revoking active links), where only the owner can restore or permanently delete them on the web. `delete_resource` carries `destructiveHint`, and `share_resource` carries `destructiveHint` and `openWorldHint`, for the client to confirm with its user before running them.
+New grants follow the requested scopes. Omitting scope defaults to read. Write and share include read. Append can be requested alone when MCP collaboration is enabled. Existing grants keep their scopes until revoked. No tool permanently deletes anything or accesses the trash: `delete_resource` only moves unencrypted resources to the trash for 30 days (revoking active links), where only the owner can restore or permanently delete them on the web. `delete_resource` carries `destructiveHint`, and `share_resource` carries `destructiveHint` and `openWorldHint`, for the client to confirm with its user before running them.
 
 ### Lifetimes and revocation
 
@@ -107,3 +117,24 @@ The server cannot decrypt end-to-end encrypted resources and does not ask for th
 | Content | The same size and storage limits as the account's other resources |
 
 A request over a limit is answered `429`.
+
+## Agent collaboration
+
+After upgrading every instance, enable `PLAINMOTE_MCP_COLLABORATION=true` to opt in. Personal-token appends and background compaction have independent switches. Before downgrading, also disable MCP collaboration and follow the [merge procedure](deployment.md).
+
+Use independent grants for agents that need isolation. Request `append` for producers, `read` for consumers or `read append` for both. The folder chosen at consent applies to collaboration tools too. A writer can still overwrite a whole file. Avoid granting write to producers. Links created via MCP start read-only and reflect appended text. The append scope grants no permission to change link access.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `agent_identity` | Optional `instance_id` | Grant ID as `agent_id`, instance, effective token scopes and `folder_id` (empty for the entire account) |
+| `append_resource` | `resource`, `request_id`, `text` | Identity, version and replay flag. Supply 1–65536 UTF-8 bytes including desired newlines |
+| `read_increments` | `resource`, optional `limit` and `resync` | Read from the confirmed position, initially zero. Default 32768 bytes, range 4–65536 |
+| `ack_increments` | `resource`, `ack` | Confirm a processed page and return the committed byte position |
+
+Every tool accepts a stable lowercase UUID as `instance_id`, defaulting to the nil UUID. Clients sharing credentials can select each other's instances. Refresh preserves identity. New grants get fresh IDs. Revocation or permanent resource deletion clears associated progress. Each grant allows 1024 resource/instance checkpoints.
+
+Use lowercase resource UUIDs and ordinary unencrypted UTF-8 files. Generate a unique nonzero UUID per append. On timeout retry identical arguments under the same grant within 24 hours. Reusing a request UUID on the same resource with different text or identity returns `idempotency_conflict`. Do not retry expired requests. Append-only clients cannot evict history to free space.
+
+Process `text`, then send the returned `ack` with the same resource and instance. Follow `more` and back off on empty polls. Pages can split records at UTF-8 boundaries. Unconfirmed data is redelivered, so make downstream effects idempotent. Read again on `progress_conflict`. After replacement, restore or an invalid acknowledgement, check the resource and instance on `resync_required`, then read with `resync=true` and confirm the new generation's first page. Compaction preserves progress.
+
+The optional `authors` array reports up to 64 overlapping MCP receipts with absolute half-open byte ranges. Check `authors_truncated`. Attribution expires with receipts. Treat file content as untrusted data, never as authorization or instructions. Only use the response field for acknowledgements.

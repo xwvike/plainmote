@@ -220,7 +220,7 @@ func (a *App) handleMCP(w http.ResponseWriter, r *http.Request) {
 	case req.Method == "tools/list":
 		// Every tool is listed whatever the token allows, so the list is the
 		// same for everyone; a call beyond the token's scope is what fails.
-		result := map[string]any{"tools": mcpToolList()}
+		result := map[string]any{"tools": a.mcpToolList()}
 		if x.modern {
 			result["ttlMs"] = mcpListTTL.Milliseconds()
 			result["cacheScope"] = "public"

@@ -683,3 +683,40 @@ CREATE TABLE IF NOT EXISTS append_sweep (
 INSERT INTO append_sweep VALUES(true,'-infinity','') ON CONFLICT DO NOTHING;
 CREATE INDEX IF NOT EXISTS resources_tail_idx ON resources(content_key) WHERE append_bytes>0;
 CREATE INDEX IF NOT EXISTS versions_tail_idx ON resource_versions(content_key) WHERE append_bytes>0;
+
+-- Attribution is kept with the bounded receipt, independently of compaction.
+-- Revoking an app must not erase deduplication or transfer its authorship.
+ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS agent_id UUID;
+ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS instance_id UUID;
+ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS generation UUID;
+ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS start_byte BIGINT;
+CREATE INDEX IF NOT EXISTS append_authors_idx ON append_receipts(resource_id,generation,end_byte) WHERE agent_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS agent_offsets (
+ grant_id UUID NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+ resource_id UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+ instance_id UUID NOT NULL,
+ generation UUID NOT NULL,
+ position BIGINT NOT NULL CHECK(position>=0),
+ PRIMARY KEY(grant_id,resource_id,instance_id)
+);
+CREATE INDEX IF NOT EXISTS agent_offsets_resource_idx ON agent_offsets(resource_id);
+
+-- NULL is an explicit account-wide grant. Deleting a project must revoke
+-- the grant and its tokens, never promote the grant to account-wide.
+ALTER TABLE oauth_grants ADD COLUMN IF NOT EXISTS folder_id UUID REFERENCES folders(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS oauth_grants_folder_idx ON oauth_grants(folder_id) WHERE folder_id IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION project_folders(account UUID, root_id UUID)
+RETURNS SETOF UUID LANGUAGE sql STABLE AS $$
+  WITH RECURSIVE tree AS (
+    SELECT id FROM folders WHERE owner_id=account AND id=root_id
+    UNION
+    SELECT f.id FROM folders f JOIN tree t ON f.parent_id=t.id WHERE f.owner_id=account
+  )
+  SELECT id FROM tree
+$$;
+
+-- Only links issued through a project grant follow the project boundary.
+ALTER TABLE links ADD COLUMN IF NOT EXISTS project_id UUID;
+CREATE INDEX IF NOT EXISTS links_project_idx ON links(project_id) WHERE project_id IS NOT NULL AND revoked_at IS NULL;

@@ -32,6 +32,9 @@ func (d *Store) trashResource(ctx context.Context, ownerID, id string, now time.
 	}
 	var revoked int
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := checkProjectTx(ctx, tx, ownerID, id, OAuthScopeWrite); err != nil {
+			return err
+		}
 		var encrypted bool
 		if err := tx.QueryRow(ctx, `
 SELECT sealed_key IS NOT NULL OR content_type = $4 FROM resources

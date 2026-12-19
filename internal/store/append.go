@@ -61,6 +61,10 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 	// Receipts survive sealing and history deletion. Protect even short,
 	// guessable messages against offline comparison with a database dump.
 	digest := "receipt:" + uuid.MustParse(id).String() + ":" + request.String() + ":" + contentSHA256(data)
+	var author, instance any
+	if w, ok := source.(*agentWrite); ok {
+		author, instance = w.agent.access.GrantID, w.agent.Instance
+	}
 	var result AppendResult
 	var dropped []string
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
@@ -145,7 +149,7 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 			}
 			rows++
 		}
-		if _, err = tx.Exec(ctx, "INSERT INTO append_receipts(resource_id,request_id,digest,revision,end_byte) VALUES($1,$2,$3,$4,$5)", id, request, base64.RawURLEncoding.EncodeToString(sealed), result.Version, size); err != nil {
+		if _, err = tx.Exec(ctx, "INSERT INTO append_receipts(resource_id,request_id,digest,revision,end_byte,agent_id,instance_id,generation,start_byte) SELECT id,$2,$3,$4,$5,$6,$7,read_generation,$8 FROM resources WHERE id=$1", id, request, base64.RawURLEncoding.EncodeToString(sealed), result.Version, size, author, instance, head.Size); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `

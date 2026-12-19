@@ -71,6 +71,7 @@ func (a *App) handleDevelopers(w http.ResponseWriter, r *http.Request) {
 		data.PasteTTL = pasteDefaultTTL
 		data.MaxPaste = store.AnonymousMaxBytes
 	case "mcp":
+		data.MCPCollaboration = a.cfg.MCPCollaboration
 		data.MCPClients = mcpClients(a.mcpResource(r))
 	}
 	a.renderTemplate(w, r, http.StatusOK, "developers.html", data)

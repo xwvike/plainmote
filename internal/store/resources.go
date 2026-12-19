@@ -96,7 +96,7 @@ func resourceName(name, filename string) string {
 }
 
 func (d *Store) CreateResource(ctx context.Context, ownerID, name, filename string, content []byte, contentEncoding string) (Resource, error) {
-	return d.CreateResourceWithFallbackUploadInFolder(ctx, ownerID, "", "", name, filename, content, contentEncoding)
+	return d.CreateResourceWithFallbackUploadInFolder(ctx, ownerID, project(ctx).FolderID, "", name, filename, content, contentEncoding)
 }
 
 func (d *Store) CreateResourceWithFallbackUpload(ctx context.Context, ownerID, fallbackUploadID, name, filename string, content []byte, contentEncoding string) (Resource, error) {
@@ -108,6 +108,9 @@ func (d *Store) CreateResourceWithFallbackUploadInFolder(ctx context.Context, ow
 }
 
 func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, fallbackUploadID, name, filename string, content []byte, contentEncoding string, autoDedupe bool) (Resource, error) {
+	if root := project(ctx).FolderID; root != "" && (root != folderID || fallbackUploadID != "") {
+		return Resource{}, ErrNotFound
+	}
 	if folderID != "" && !validUUIDs(folderID) {
 		return Resource{}, ErrNotFound
 	}
@@ -143,6 +146,9 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		if err != nil {
 			return err
 		}
+		if err := checkProjectTx(ctx, tx, ownerID, "", OAuthScopeWrite); err != nil {
+			return err
+		}
 		if err := checkDestinationFolder(ctx, tx, ownerID, folderID); err != nil {
 			return err
 		}
@@ -171,6 +177,9 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 					return refusal("当前文件夹已存在同名文件")
 				}
 			}
+		}
+		if project(ctx).FolderID != "" && (usage.Resources+1 > limit.Resources || usage.StorageBytes+resource.ContentSize+usage.HistoryBytes > limit.StorageBytes) {
+			return refusal("project storage limit reached")
 		}
 		if usage.Resources+1 > limit.Resources {
 			return resourceQuotaError(limit.Resources, usage.Resources)
@@ -245,11 +254,12 @@ func (d *Store) resourceForOwner(ctx context.Context, q storeQuerier, ownerID, i
 	if !validUUIDs(ownerID, id) {
 		return Resource{}, ErrNotFound
 	}
+	params := []any{id, ownerID}
+	clause := projectClause(ctx, &params)
 	resource, err := scanResource(q.QueryRow(ctx, `
 SELECT `+resourceColumns+`
 FROM resources r
-WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource+`
-`, id, ownerID))
+WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource+clause, params...))
 	if err != nil {
 		return Resource{}, translateNotFound(err)
 	}
@@ -329,6 +339,7 @@ func (d *Store) ListResourcesBy(ctx context.Context, ownerID string, filter Reso
 	if folderID != "" {
 		countArgs = append(countArgs, folderID)
 	}
+	folderClause += projectClause(ctx, &countArgs)
 	var total int
 	if err := d.db.QueryRow(ctx, `SELECT COUNT(*) FROM resources r WHERE `+resourceFilterSQL+folderClause,
 		countArgs...).Scan(&total); err != nil {
@@ -340,13 +351,9 @@ func (d *Store) ListResourcesBy(ctx context.Context, ownerID string, filter Reso
 	if offset < 0 {
 		offset = 0
 	}
-	nowIdx, limitIdx, offsetIdx := 6, 7, 8
-	listArgs := []any{ownerID, query, pattern, kind, filter.Tags}
-	if folderID != "" {
-		listArgs = append(listArgs, folderID)
-		nowIdx, limitIdx, offsetIdx = 7, 8, 9
-	}
-	listArgs = append(listArgs, time.Now().UTC(), limit, offset)
+	n := len(countArgs)
+	nowIdx, limitIdx, offsetIdx := n+1, n+2, n+3
+	listArgs := append(countArgs, time.Now().UTC(), limit, offset)
 	rows, err := d.db.Query(ctx, fmt.Sprintf(`
 SELECT `+resourceColumns+`,
        `+liveShareCountSQL+`
@@ -515,6 +522,9 @@ func (d *Store) UpdateResource(ctx context.Context, ownerID, id, name, filename 
 // again, or a change of name alone, keep the version as it is.
 func (d *Store) SaveResource(ctx context.Context, ownerID, id string, edit ResourceEdit) (SaveResult, error) {
 	if edit.FallbackUploadID != "" {
+		if project(ctx).FolderID != "" {
+			return SaveResult{}, ErrNotFound
+		}
 		ticket, err := d.fallbackTicket(ctx, edit.FallbackUploadID, ownerID, "resource_save", id, edit.Content)
 		if err != nil {
 			return SaveResult{}, err
@@ -629,6 +639,9 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		if err != nil {
 			return err
 		}
+		if err := checkProjectTx(ctx, tx, ownerID, id, OAuthScopeWrite); err != nil {
+			return err
+		}
 		locked, err := lockContentTx(ctx, tx, ownerID, id)
 		if err != nil {
 			return err
@@ -713,6 +726,15 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 			next.Key, next.Size, next.SHA256 = nextKey, nextSize, nextSHA
 			next.VersionAt, next.RestoredFrom = now, 0
 			result.NewVersion = true
+		}
+		if project(ctx).FolderID != "" {
+			required := usage.StorageBytes + next.Size + usage.HistoryBytes
+			if replaceContent {
+				required += locked.Size
+			}
+			if required > limit.StorageBytes {
+				return refusal("project storage limit reached")
+			}
 		}
 		if usage.StorageBytes+next.Size > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, next.Size)

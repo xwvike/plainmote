@@ -487,6 +487,16 @@ func TestMCPServerPage(t *testing.T) {
 			t.Errorf("the page does not list %s", tool.Name)
 		}
 	}
+	if strings.Contains(body, "ack_increments") {
+		t.Fatal("disabled collaboration advertised")
+	}
+	app.cfg.MCPCollaboration = true
+	enabled := get("/developers/mcp").Body.String()
+	for _, tool := range app.mcpToolList() {
+		if !strings.Contains(enabled, ">"+tool.Name+"<") {
+			t.Error(tool.Name)
+		}
+	}
 	// Locale prefixes exist only where there are public pages.
 	app.cfg.AnonymousEnabled = true
 	for from, to := range map[string]string{"/developers/ai": "/developers/mcp", "/zh-cn/developers/ai": "/zh-cn/developers/mcp"} {

@@ -63,9 +63,10 @@ func TestRedirectURIs(t *testing.T) {
 
 func TestOAuthScopes(t *testing.T) {
 	for in, want := range map[string]string{
-		"":                  "read",
-		"write":             "read write",
-		"share read":        "read share",
+		"":           "read",
+		"write":      "read write",
+		"share read": "read share",
+		"append":     "append", "append read": "read append", "write append": "read write append",
 		"write share write": "read write share",
 	} {
 		if got, ok := NormalizeOAuthScope(in); !ok || got != want {

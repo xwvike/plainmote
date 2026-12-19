@@ -114,6 +114,10 @@ VALUES($1, $2, $3, $4, $5, $6, 0, $7, NULL, NULL, $8, $9, $10, $11, $12)
 	if err != nil {
 		return fmt.Errorf("create link: %w", err)
 	}
+	if root := project(ctx).FolderID; root != "" {
+		_, err := q.Exec(ctx, "UPDATE links SET project_id=$1 WHERE id=$2", root, link.ID)
+		return err
+	}
 	return nil
 }
 
@@ -208,9 +212,13 @@ func (d *Store) createShare(ctx context.Context, ownerID, resourceID, name strin
 	if err := validateShareTerms(ttl, maxUses); err != nil {
 		return Link{}, err
 	}
-	now := time.Now().UTC()
-	link := Link{ResourceID: resourceID, Name: name, MaxUses: maxUses, ExpiresAt: shareExpiry(now, ttl), CreatedByApp: oauthText(app)}
+	var link Link
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := checkProjectTx(ctx, tx, ownerID, resourceID, OAuthScopeShare); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		link = Link{ResourceID: resourceID, Name: name, MaxUses: maxUses, ExpiresAt: shareExpiry(now, ttl), CreatedByApp: oauthText(app)}
 		var takenDown, quick, sealed bool
 		var head currentContent
 		if err := tx.QueryRow(ctx, `
@@ -288,6 +296,9 @@ func (d *Store) RevokeLink(ctx context.Context, ownerID, resourceID, linkID stri
 	if !validUUIDs(linkID) {
 		return ErrNotFound
 	}
+	if project(ctx).FolderID != "" {
+		return d.revokeProjectLinks(ctx, ownerID, resourceID, linkID)
+	}
 	tag, err := d.db.Exec(ctx, `
 UPDATE links SET revoked_at = $1
 WHERE id = $2 AND resource_id = $3 AND revoked_at IS NULL
@@ -332,6 +343,9 @@ func (d *Store) RevokeShares(ctx context.Context, ownerID, resourceID string) er
 	if err := d.assertOwnsResource(ctx, ownerID, resourceID); err != nil {
 		return err
 	}
+	if project(ctx).FolderID != "" {
+		return d.revokeProjectLinks(ctx, ownerID, resourceID, "")
+	}
 	_, err := d.db.Exec(ctx, `
 UPDATE links SET revoked_at = $1
 WHERE resource_id = $2 AND revoked_at IS NULL
@@ -346,9 +360,14 @@ func (d *Store) ListShares(ctx context.Context, ownerID, resourceID string, now 
 	if err := d.assertOwnsResource(ctx, ownerID, resourceID); err != nil {
 		return nil, err
 	}
+	params := []any{resourceID, now}
+	clause := ""
+	if project(ctx).FolderID != "" {
+		clause = " AND EXISTS(SELECT FROM resources r WHERE r.id=links.resource_id" + projectClause(ctx, &params) + ")"
+	}
 	rows, err := d.db.Query(ctx, `SELECT `+linkColumns+` FROM links
-WHERE resource_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)
-ORDER BY created_at DESC, id DESC`, resourceID, now)
+WHERE resource_id = $1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)`+clause+`
+ORDER BY created_at DESC, id DESC`, params...)
 	if err != nil {
 		return nil, err
 	}

@@ -158,6 +158,7 @@ Optional:
 | `PLAINMOTE_VISITOR_LOCATION` | empty | `cloudflare` records visitors' approximate location in the access history from Cloudflare's location headers (section 5) |
 | `PLAINMOTE_SESSION_TTL` | `720h` | Sign-in session lifetime |
 | `PLAINMOTE_APPEND_API` | `false` | Allow personal token append and incremental read requests. |
+| `PLAINMOTE_MCP_COLLABORATION` | `false` | Enable MCP collaboration independently of the personal token API. See [MCP](mcp.md). |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | Merge idle append tails in the background. |
 | `PLAINMOTE_INLINE_TEXT` | `false` | Store newly written nonempty UTF-8 text up to 64 KiB in PostgreSQL. Read the rollback notes below first. |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | Size limit for one piece of content |
@@ -330,4 +331,8 @@ Writable share links can append even with `PLAINMOTE_APPEND_API=false`. Before m
 
 #### Downgrade
 
-Disable compaction, append and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
+Disable MCP collaboration, compaction, append API and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
+
+### MCP folder access
+
+Drain old instances before routing consent or resource moves to the new release. Project authorization codes and tokens use a separate lookup format that old servers cannot resolve. Older servers can still accept a consent form without enforcing the selected folder, and do not revoke project links when moving files. Before downgrading, review project-issued public links and revoke any that should no longer work. Disabling collaboration alone leaves ordinary MCP tools available. See [folder access](mcp.md#folder-access).

@@ -61,6 +61,11 @@ func (d *Store) ReadIncrement(ctx context.Context, owner, id, cursor string, lim
 			return ContentPage{Cursor: cursor, Version: head.Version}, nil
 		}
 	}
+	return d.incrementPage(ctx, head, start, limit, prefix)
+}
+
+func (d *Store) incrementPage(ctx context.Context, head Resource, start int64, limit int, prefix string) (ContentPage, error) {
+	var err error
 	end := min(head.ContentSize, start+int64(limit))
 	var data []byte
 	if end > start {
@@ -91,6 +96,9 @@ func (d *Store) ReadIncrement(ctx context.Context, owner, id, cursor string, lim
 		}
 	}
 	next := start + int64(len(data))
+	if prefix == "" {
+		return ContentPage{Text: string(data), Version: head.Version, More: next < head.ContentSize}, nil
+	}
 	raw, err := d.cipher.seal(fmt.Sprintf("%s%d", prefix, next))
 	if err != nil {
 		return ContentPage{}, err

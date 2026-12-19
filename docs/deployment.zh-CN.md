@@ -158,6 +158,7 @@ Google 登录是可选的，可以和 GitHub 同时用，也可以单独用。�
 | `PLAINMOTE_VISITOR_LOCATION` | 空 | 设为 `cloudflare` 时，按 Cloudflare 的位置请求头在访问记录中记下访问者的大致位置（见第 5 节） |
 | `PLAINMOTE_SESSION_TTL` | `720h` | 登录会话有效期 |
 | `PLAINMOTE_APPEND_API` | `false` | 允许个人令牌追加和增量读取。 |
+| `PLAINMOTE_MCP_COLLABORATION` | `false` | 启用 [MCP 协作](mcp.zh-CN.md)，与个人令牌 API 独立。 |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | 后台合并静置的追加记录。 |
 | `PLAINMOTE_INLINE_TEXT` | `false` | 将新写入的非空 UTF-8 小文本（最多 64 KiB）存入 PostgreSQL。开启前阅读下方回滚说明。 |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | 单份内容的大小上限 |
@@ -330,4 +331,8 @@ docker compose run --rm --no-deps plainmote migrate-storage --to inline --limit 
 
 #### 降级
 
-关闭所有实例的自动合并、追加和小文本开关，排空请求并停服，用兼容的新镜像执行上面的 `--to object` 批次直到预览为零。该操作也会把 S3 基础对象及追加记录合成完整对象，清理已合并记录，保留游标。未合并前旧版只能看到基础内容，禁止直接降级。备份要包含数据库中的追加数据和对应对象。
+关闭所有实例的 MCP 协作、自动合并、追加 API 和小文本开关，排空请求并停服，用兼容的新镜像执行上面的 `--to object` 批次直到预览为零。该操作也会把 S3 基础对象及追加记录合成完整对象，清理已合并记录，保留游标。未合并前旧版只能看到基础内容，禁止直接降级。备份要包含数据库中的追加数据和对应对象。
+
+### MCP 文件夹授权
+
+切换授权页和文件移动请求前排空旧实例。项目授权码和令牌采用独立的查询格式，旧版无法识别。旧版仍可能忽略新授权表单里的目录选择，移动文件时也不会撤销项目创建的链接。降级前请检查项目公开链接并撤销不应继续生效的链接。单独关闭协作开关仍可使用普通 MCP 工具。详见[文件夹授权](mcp.zh-CN.md#文件夹授权)。
