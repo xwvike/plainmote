@@ -163,11 +163,17 @@ func (d *Store) AckAgentPage(ctx context.Context, owner, id string, a Agent, tok
 		return 0, ErrResync
 	}
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
-		// Take the account lock before inspecting the tree. Leave the grant
-		// unlocked until FOR UPDATE below to avoid concurrent lock upgrades.
+		// Match checkProjectTx: account, grant/token, then resource. Lock
+		// the grant exclusively up front so concurrent ACKs never upgrade.
 		var ok bool
 		if err := tx.QueryRow(ctx, "SELECT true FROM users WHERE id=$1 AND suspended_at IS NULL FOR SHARE", owner).Scan(&ok); err != nil {
 			return translateNotFound(err)
+		}
+		if err := tx.QueryRow(ctx, "SELECT true FROM oauth_grants WHERE id=$1 AND user_id=$2 FOR UPDATE", cp.Grant, owner).Scan(&ok); err != nil {
+			return translateNotFound(err)
+		}
+		if err := a.check(ctx, tx, owner, OAuthScopeRead); err != nil {
+			return err
 		}
 		params := []any{owner, id}
 		clause := projectClause(a.access.ProjectContext(ctx), &params)
@@ -180,12 +186,6 @@ func (d *Store) AckAgentPage(ctx context.Context, owner, id string, a Agent, tok
 		}
 		if generation != cp.Generation {
 			return ErrResync
-		}
-		if err := tx.QueryRow(ctx, "SELECT true FROM oauth_grants WHERE id=$1 AND user_id=$2 FOR UPDATE", cp.Grant, owner).Scan(&ok); err != nil {
-			return translateNotFound(err)
-		}
-		if err := a.check(ctx, tx, owner, OAuthScopeRead); err != nil {
-			return err
 		}
 		var pos int64
 		var prev string

@@ -122,7 +122,7 @@ A request over a limit is answered `429`.
 
 After upgrading every instance, enable `PLAINMOTE_MCP_COLLABORATION=true` to opt in. Personal-token appends and background compaction have independent switches. Before downgrading, also disable MCP collaboration and follow the [merge procedure](deployment.md).
 
-Use independent grants for agents that need isolation. Request `append` for producers, `read` for consumers or `read append` for both. The folder chosen at consent applies to collaboration tools too. A writer can still overwrite a whole file. Avoid granting write to producers. Public links stay read-only and reflect appended text.
+Use independent grants for agents that need isolation. Request `append` for producers, `read` for consumers or `read append` for both. The folder chosen at consent applies to collaboration tools too. A writer can still overwrite a whole file. Avoid granting write to producers. Links created via MCP start read-only and reflect appended text. The append scope grants no permission to change link access.
 
 | Tool | Arguments | Result |
 |---|---|---|
