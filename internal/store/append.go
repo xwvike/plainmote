@@ -29,6 +29,14 @@ type AppendResult struct {
 	Replayed bool  `json:"replayed"`
 }
 
+// Authorization (including revocation) applies even to retries. Only a new
+// receipt may consume a use, change a lease or add framing to the payload.
+type appendSource interface {
+	authorize(context.Context, pgx.Tx) (identity string, err error)
+	prepare(context.Context, pgx.Tx, currentContent, time.Time, []byte) ([]byte, error)
+	protectHistory() bool
+}
+
 // AppendResource serializes receipt lookup, byte allocation, publication and
 // quota accounting under the existing user -> resource lock order. Each
 // caller supplies a stable request UUID. Retries return the original revision.
@@ -36,7 +44,7 @@ func (d *Store) AppendResource(ctx context.Context, owner, id, requestID string,
 	return d.appendResource(ctx, owner, id, requestID, data, maxContent, nil)
 }
 
-func (d *Store) appendResource(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64, share *shareWrite) (AppendResult, error) {
+func (d *Store) appendResource(ctx context.Context, owner, id, requestID string, data []byte, maxContent int64, source appendSource) (AppendResult, error) {
 	if !validUUIDs(owner, id) || owner == AnonymousUserID {
 		return AppendResult{}, ErrNotFound
 	}
@@ -74,14 +82,12 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		if head.QuickShare || head.Sealed || head.Key == "" || head.Encoding != defaultTextEncoding || !TextLike(head.Type) {
 			return ErrNotAppendable
 		}
-		if share != nil {
-			if err := share.lock(ctx, tx); err != nil {
+		if source != nil {
+			identity, err := source.authorize(ctx, tx)
+			if err != nil {
 				return err
 			}
-			digest += ":share:" + share.id
-			if share.author != "" {
-				digest += ":author:" + share.author
-			}
+			digest += identity
 		}
 		var previous string
 		err = tx.QueryRow(ctx, "SELECT digest,revision,end_byte FROM append_receipts WHERE resource_id=$1 AND request_id=$2", id, request).Scan(&previous, &result.Version, &result.End)
@@ -107,10 +113,11 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		if !now.After(head.VersionAt) {
 			now = head.VersionAt.Add(time.Microsecond)
 		}
-		// Frame only new writes. The receipt hashes the original request, so
-		// a changed timestamp or client on retry cannot invalidate it.
-		if share != nil {
-			data = share.entry(data, now)
+		if source != nil {
+			data, err = source.prepare(ctx, tx, head, now, data)
+			if err != nil {
+				return err
+			}
 		}
 		size := head.Size + int64(len(data))
 		if size > maxContent || size > maxAppendDocument {
@@ -120,13 +127,8 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, size)
 		}
 
-		if share != nil {
-			if usage.HistoryBytes > limit.StorageBytes-usage.StorageBytes-size {
-				return ErrAppendLimit
-			}
-			if err := share.spend(ctx, tx, head.Version+1); err != nil {
-				return err
-			}
+		if source != nil && source.protectHistory() && usage.HistoryBytes > limit.StorageBytes-usage.StorageBytes-size {
+			return ErrAppendLimit
 		}
 		sealed, err := d.cipher.seal(digest)
 		if err != nil {

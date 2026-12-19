@@ -688,7 +688,7 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 			if usage.StorageBytes+usage.HistoryBytes+locked.Size+extra > limit.StorageBytes {
 				return ErrAppendLimit
 			}
-			if err := edit.share.spend(ctx, tx, version); err != nil {
+			if err := edit.share.spend(ctx, tx, locked, version); err != nil {
 				return err
 			}
 			// A repeated PUT must not change the validator or create history.

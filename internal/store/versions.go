@@ -72,6 +72,7 @@ type currentContent struct {
 	Sealed       bool
 	QuickShare   bool
 	TakenDown    bool
+	Assigned     bool // An unfinished assignment reserves this version for its worker.
 }
 
 // lockContentTx locks the resource row and reads its content. Everything that

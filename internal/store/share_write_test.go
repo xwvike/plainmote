@@ -256,3 +256,18 @@ func TestSharedPutDuringCompaction(t *testing.T) {
 		})
 	}
 }
+
+func TestReservedVersionRejectsSharedWritesBeforeSpending(t *testing.T) {
+	ctx := context.Background()
+	head := currentContent{Assigned: true, Version: 7}
+	s := &shareWrite{action: "append"}
+	if _, err := s.prepare(ctx, nil, head, head.VersionAt, []byte("tail")); !errors.Is(err, ErrShareWriteReserved) {
+		t.Fatal(err)
+	}
+	s.action = "edit"
+	for _, version := range []int{7, 8} {
+		if err := s.spend(ctx, nil, head, version); !errors.Is(err, ErrShareWriteReserved) {
+			t.Fatal(err)
+		}
+	}
+}

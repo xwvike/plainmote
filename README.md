@@ -18,7 +18,7 @@ Reference deployment: [plainmote.link](https://plainmote.link)
 ## Features
 
 - **Quick share**: no account needed. Paste text or drop a file on the home page and get a link that lasts from 10 minutes to 30 days; curl works too. A quick share made while signed in appears under My resources and can be kept as an ordinary resource before it expires.
-- **Share links**: one resource can have many links, each with its own expiry and use limit, each revocable on its own. Updating the content keeps every address. Links answer with `ETag` and `304`, which suits machines polling for a config; opened in a browser, images, audio and video are shown in place.
+- **Share links**: one resource can have many links, each with its own expiry and use limit, each revocable on its own. Links start read-only. For eligible UTF-8 text, you can allow [append or edit](docs/api.md) per link. Everyone with that URL gains the selected access. Updating the content keeps every address. Links answer with `ETag` and `304`, which suits machines polling for a config; opened in a browser, images, audio and video are shown in place.
 - **Version history**: each change to the content keeps the version it replaced (up to 10 per resource, for 30 days), to compare, restore or save as a new resource. A save made against an outdated version is refused as a conflict instead of overwriting.
 - **Trash**: deleted resources move to the trash with their share links revoked immediately; they stay recoverable for 30 days under Trash in the settings, or can be permanently deleted to free storage.
 - **Access history**: every access through a link is recorded with its time, result, source IP and client, visible only to the owner and kept for 30 days by default.
@@ -73,7 +73,7 @@ Environment variables, external services, the public entry point, upgrades and b
 
 - [Deployment](docs/deployment.md): the image, external services, environment variables, the public entry point, upgrades and backups
 - [Administration](docs/admin.md): what administration covers, setup and the admin API
-- [HTTP API](docs/api.md): device authorization, tokens, the `/api/v1/` reference and fetching share links
+- [HTTP API](docs/api.md): device authorization, tokens, the `/api/v1/` reference and reading and writing through share links
 - [MCP server](docs/mcp.md): connecting AI apps, authorization, tools and limits
 - [End-to-end encryption](docs/encryption.md): keys, formats, flows and the threat model
 

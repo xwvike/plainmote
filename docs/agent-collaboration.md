@@ -2,7 +2,7 @@
 
 Discussion draft, 2026-12-17 · [简体中文](agent-collaboration.zh-CN.md)
 
-This proposal describes a product direction. See the [MCP guide](mcp.md) for current tools and permissions.
+This historical draft describes a product direction. The [HTTP API](api.md) now supports opt-in personal append and incremental reads. Owners can also allow append or edit on individual text links. Public appends include a visible header. See the [MCP guide](mcp.md) for current tools and permissions.
 
 ## Start with an asynchronous handoff
 
