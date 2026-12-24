@@ -131,7 +131,7 @@ func TestVersionPagesThroughRouter(t *testing.T) {
 	if !strings.Contains(view, "answer=42") || !strings.Contains(view, "data-preview") || !strings.Contains(view, "Share links currently return v2") {
 		t.Fatal("the version page shows the old content read-only and says what the links return")
 	}
-	if dialog := client.page(base + "/versions/1?restore=1"); !strings.Contains(dialog, `<button type="submit" class="pri">Restore v1</button>`) || !strings.Contains(dialog, "new version, v3") {
+	if dialog := client.page(base + "/versions/1?restore=1"); !strings.Contains(dialog, `<button type="submit" class="pri">Restore v1</button>`) || !strings.Contains(dialog, "Save the content of v1 as v3. The current v2") {
 		t.Fatal("the restore button names the version picked, and the dialog says it becomes v3")
 	}
 
@@ -399,7 +399,7 @@ func TestLogsAndStorageShowVersions(t *testing.T) {
 	}
 
 	account := client.page("/account")
-	for _, want := range []string{"meter-bar", "Earlier versions (borrowed)", "Available for saving"} {
+	for _, want := range []string{"meter-bar", "Earlier versions", "Available for saving", "the oldest versions are removed first"} {
 		if !strings.Contains(account, want) {
 			t.Fatalf("the account page is missing %q", want)
 		}

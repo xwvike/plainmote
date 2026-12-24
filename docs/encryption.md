@@ -2,7 +2,7 @@
 
 English | [简体中文](encryption.zh-CN.md)
 
-PlainMote can encrypt content in the browser so that the service stores only ciphertext. Everything is encrypted under a **master password**: a password only the account owner knows. It protects an account key, which in turn protects the keys of encrypted resources and encrypted quick shares. This document describes it.
+PlainMote encrypts file contents, names and filenames in the browser before upload. Your **master password** protects the account key, which in turn protects the keys for individual encrypted resources and quick shares.
 
 Early encrypted quick shares used the `PMe1` format, with the key only in the link or derived from a code, independent of the master password. They are delivered until they expire; none are made any more.
 
@@ -11,7 +11,7 @@ Encrypted resources can be viewed, edited, shared and exported in the browser. Q
 ## Goals
 
 - The operator, the database, the object storage and their backups never hold anything that decrypts content without the master password or the recovery key.
-- A person who holds one share link can decrypt that resource and nothing else, and loses access when the link is revoked.
+- A share link gives access only to its resource. Revocation prevents further access through the link. It cannot recall downloaded copies.
 - Changing the master password does not require re-encrypting content.
 
 ## Keys
@@ -95,14 +95,14 @@ All cryptography is done by WebCrypto in the browser, with no third-party librar
 | `resource_versions` | Each encrypted version's encrypted metadata |
 | `links` | CK wrapped by LK and LK wrapped by AK; or, for a link opened by a code, the salt and CK wrapped by the key derived from the code, and the code wrapped by AK |
 
-The service still sees resource IDs, owners, ciphertext sizes, creation and update times, the number of versions, share links' terms and use counts, and access history (time, IP address, approximate location, browser).
+The service still sees resource IDs, owners, tags, ciphertext sizes, creation and update times, version counts, link expiry and use counts, and access history. Keep sensitive information out of tags.
 
 ## Threat model
 
 Protected against:
 
 - The operator, or anyone who reads the database, the object storage or a backup: they obtain ciphertext and wrapped keys only.
-- A holder of one share link: one resource, until the link is revoked.
+- Each share link grants access only to the corresponding resource.
 
 Not protected against:
 

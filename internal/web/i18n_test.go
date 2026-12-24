@@ -250,11 +250,11 @@ func TestIndexableHomeHasLocalizedDiscoveryMetadata(t *testing.T) {
 	body := response.Body.String()
 	for _, expected := range []string{
 		`<title>在线剪贴板：分享配置、日志和文本，链接限时有效 · PlainMote</title>`,
-		`<h1>把配置、日志或文本内容，转成链接</h1>`,
+		`<h1>用链接分享文本和文件</h1>`,
 		`<meta name="description" content="在线剪贴板，用于分享配置、日志和其他文件`,
 		`<meta name="keywords" content="在线剪贴板, pastebin, 临时分享文本`,
-		`<h2>轻量文本与文件分享</h2>`,
-		`<h2>纯原始内容直链</h2>`,
+		`<h2>托管与更新文件</h2>`,
+		`<h2>同一链接，始终最新</h2>`,
 		`<h2>通过 MCP 接入 AI</h2>`,
 		`href="/developers/mcp"`,
 		`<link rel="canonical" href="https://plainmote.example/">`,

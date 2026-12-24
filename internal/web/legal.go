@@ -17,7 +17,7 @@ var legalPages = []string{"about", "privacy", "terms", "contact"}
 
 // legalUpdated is the date printed at the top of the privacy policy and the
 // terms. Change it in the same commit as the text.
-const legalUpdated = "2026-10-14"
+const legalUpdated = "2026-12-24"
 
 // legalView is what the texts need to be true of this deployment rather than
 // of some deployment: every retention period and limit they state is read from
@@ -49,9 +49,10 @@ type legalView struct {
 	// each was replaced.
 	HistoryKeep      int
 	HistoryRetention time.Duration
+	TrashRetention   time.Duration
 	// Default lifetime of a personal access token when an expiry is chosen.
 	TokenLifetime time.Duration
-	// How long an authorized app may go unused before it lapses.
+	// How long an app grant lasts without a token refresh.
 	AppIdle time.Duration
 }
 
@@ -104,6 +105,7 @@ func (a *App) serveLegal(w http.ResponseWriter, r *http.Request, page string) {
 
 		HistoryKeep:      store.HistoryKeep,
 		HistoryRetention: store.HistoryRetention,
+		TrashRetention:   store.TrashRetention,
 		TokenLifetime:    store.TokenLifetime,
 		AppIdle:          store.OAuthRefreshLifetime,
 	}
