@@ -19,11 +19,10 @@ import (
 // The terms a new share starts with. The lifetime is what limits it, not a use
 // count: a link sent through a chat app is fetched first by that app's preview
 // crawler, so a single-use default was spent before the recipient ever saw it.
-// An hour keeps a forwarded link from staying useful for long, and lands on a
-// preset the settings dialog can show as selected. Both are one click away
-// from being changed.
+// Thirty days lands on a preset the settings dialog shows as selected, and
+// both terms are one click away from being changed.
 const (
-	defaultShareTTL  = time.Hour
+	defaultShareTTL  = 30 * 24 * time.Hour
 	defaultShareUses = 0
 )
 
