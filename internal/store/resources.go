@@ -125,7 +125,7 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 	if err != nil {
 		return Resource{}, err
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	resource := Resource{
 		ID: uuid.NewString(), OwnerID: ownerID, Name: input.Name, Filename: input.Filename,
 		ContentType: input.ContentType, ContentEncoding: input.Encoding,

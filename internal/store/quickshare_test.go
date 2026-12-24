@@ -14,7 +14,7 @@ import (
 func TestSchemaMovesLegacySignedInQuickShares(t *testing.T) {
 	db, user, _ := testDatabase(t)
 	ctx := context.Background()
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Microsecond)
 
 	live, liveLink, err := db.CreateAnonymousPasteFor(ctx, user.ID, "live.txt", []byte("live\n"), time.Hour, now)
 	if err != nil {
