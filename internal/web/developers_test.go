@@ -38,14 +38,12 @@ func TestDeveloperGuides(t *testing.T) {
 					t.Errorf("%s still advertises %s", base, old)
 				}
 			}
-			for _, want := range []string{`id="access"`, translate(locale, "dev_guide_mcp"), `href="` + base + `curl#link-writes"`} {
-				if !strings.Contains(mcp, want) {
-					t.Errorf("%s missing %q", base+"mcp", want)
+			for _, unwanted := range []string{`id="access"`, `id="agents"`, `class="dev-jumps"`} {
+				if strings.Contains(mcp, unwanted) {
+					t.Errorf("%s unexpected %q", base+"mcp", unwanted)
 				}
 			}
 			for _, marker := range []string{
-				`href="#agents"`, `id="agents"`, translate(locale, "dev_guide_agents"),
-				translate(locale, "dev_guide_handoff"), translate(locale, "dev_guide_grants"),
 				translate(locale, "dev_ack_increments"), "agent_identity", "append_resource", "read_increments", "ack_increments",
 			} {
 				if strings.Contains(mcp, marker) != enabled {

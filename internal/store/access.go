@@ -443,16 +443,17 @@ WHERE id IN (SELECT id FROM sessions WHERE expires_at < $1 ORDER BY expires_at L
 		return result, fmt.Errorf("retry undeleted objects: %w", err)
 	}
 
-	// Expired tokens are refused already; this only clears the rows.
+	// Expired tokens and abandoned authorization codes are refused already;
+	// this only clears those rows. Active grants have NULL expires_at.
 	if _, err = deleteInBatches(ctx, conn, `
 DELETE FROM oauth_tokens
-WHERE token_hash IN (SELECT token_hash FROM oauth_tokens WHERE expires_at < $1 ORDER BY expires_at LIMIT $2)
+WHERE token_hash IN (SELECT token_hash FROM oauth_tokens WHERE expires_at IS NOT NULL AND expires_at < $1 ORDER BY expires_at LIMIT $2)
 `, now); err != nil {
 		return result, fmt.Errorf("prune oauth tokens: %w", err)
 	}
 	if _, err = deleteInBatches(ctx, conn, `
 DELETE FROM oauth_grants
-WHERE id IN (SELECT id FROM oauth_grants WHERE expires_at < $1 ORDER BY expires_at LIMIT $2)
+WHERE id IN (SELECT id FROM oauth_grants WHERE expires_at IS NOT NULL AND expires_at < $1 ORDER BY expires_at LIMIT $2)
 `, now); err != nil {
 		return result, fmt.Errorf("prune oauth grants: %w", err)
 	}

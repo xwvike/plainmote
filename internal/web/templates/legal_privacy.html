@@ -16,7 +16,7 @@
 
 <h3>（二）登录状态</h3>
 <p>登录后，本服务通过 Cookie 维持您的登录状态。登录有效期为 {{legalDuration true .Legal.SessionTTL}}，退出登录后立即失效。</p>
-<p>您授权 AI 应用通过 MCP 访问您的账号时，本服务记录应用名称和来源、操作权限、授权时间，以及最后一次使用的时间和 IP 地址。通过应用创建的分享链接还会记录应用名称。连续 {{legalDuration true .Legal.AppIdle}}未刷新令牌，授权即失效。您可在“已授权应用”页面核对并立即撤销授权。已发出的分享链接需单独撤销。</p>
+<p>您授权 AI 应用通过 MCP 访问您的账号时，本服务记录应用名称和来源、操作权限、授权时间，以及最后一次使用的时间和 IP 地址。通过应用创建的分享链接还会记录应用名称。授权持续有效，直到您主动撤销；您可在“已授权应用”页面查看并立即撤销授权。已发出的分享链接需单独撤销。</p>
 
 <h3>（三）您存储的内容</h3>
 <p>包括您创建的资源的正文及其历史版本、名称、文件名和标签，以及分享链接的备注、权限、有效期、次数上限、使用次数和撤销状态。小型文本和待合并的追加内容可能保存在本服务的数据库中。{{if .Legal.R2}}部分资源正文存放于 Cloudflare R2 对象存储。{{end}}我们在技术上能够访问上述内容，但仅在排查故障、处理滥用举报或依法需要时查看。您设置主密码后，可以为资源开启端到端加密：其正文、历史版本、名称和文件名在您的浏览器中加密后上传，本服务仅保存密文，不保存亦无法获得解密所需的密钥，因此无法查看其内容；标签、内容大小、更新时间、分享链接的状态和访问记录不在端到端加密范围内。</p>
@@ -59,7 +59,7 @@
   <li>账号信息：在账号存续期间保存，删除账号时立即删除。{{if and .Legal.GitHub .Legal.Google}}解除某种登录方式时，该方式的账号 ID、名称和头像地址立即删除。{{end}}</li>
   <li>主密码密钥材料：在账号存续期间保存，删除账号时立即删除。</li>
   <li>登录状态：过期或退出登录时失效。</li>
-  <li>已授权应用：撤销时立即删除，失效后在定期清理中删除。</li>
+  <li>已授权应用：在您主动撤销或删除账号时立即删除。</li>
   <li>数据导出记录：{{legalDuration true .Legal.ExportWindow}}后删除。</li>
   <li>资源移入回收站后，分享链接立即撤销，资源仍计入账号用量。您可以在 {{legalDuration true .Legal.TrashRetention}}内恢复或提前永久删除。到期后系统会定期清理。永久删除会移除正文、历史版本和全部分享链接。</li>
   <li>追加操作的回执在满 24 小时后定期清理。MCP 读取进度随相应授权记录或资源的永久删除而清除。</li>
@@ -122,7 +122,7 @@
 
 <h3>1.2 Sign-in state</h3>
 <p>After you sign in, the Service uses a cookie to keep you signed in. A sign-in remains valid for {{legalDuration false .Legal.SessionTTL}} and ends immediately when you sign out.</p>
-<p>When you authorize an AI app to access your account through MCP, the Service records the app’s name and origin, the permissions granted, the time of authorization and the time and IP address of the most recent use. Links created through the app also record its name. Authorization expires after {{legalDuration false .Legal.AppIdle}} without a token refresh. You can review and revoke each authorization immediately on the Authorized apps page. Existing share links must be revoked separately.</p>
+<p>When you authorize an AI app to access your account through MCP, the Service records the app’s name and origin, the permissions granted, the time of authorization and the time and IP address of the most recent use. Links created through the app also record its name. Authorization remains active until you revoke it; you can review and revoke each authorization immediately on the Authorized apps page. Existing share links must be revoked separately.</p>
 
 <h3>1.3 Content you store</h3>
 <p>This includes the body and earlier versions, name, filename and tags of the resources you create, together with the note, permissions, validity period, use limit, use count and revocation status of your share links. The Service may store small text files and pending appends in its database. {{if .Legal.R2}}Some resource bodies are stored in Cloudflare R2 object storage. {{end}}We are technically able to access this content, but do so only to diagnose faults, handle abuse reports or where required by law. If you set a master password, you can turn on end-to-end encryption for a resource: its body, earlier versions, name and filename are encrypted in your browser before upload, and the Service stores only the ciphertext and neither stores nor can obtain the keys needed to decrypt it, so it cannot see the content. End-to-end encryption does not cover tags, file sizes, update times, share link status or access records.</p>
@@ -165,7 +165,7 @@
   <li>Account information: retained for as long as the account exists, and deleted immediately when the account is deleted.{{if and .Legal.GitHub .Legal.Google}} When a sign-in method is unlinked, its account ID, name and avatar URL are deleted immediately.{{end}}</li>
   <li>Master password key material: retained for as long as the account exists, and deleted immediately when the account is deleted.</li>
   <li>Sign-in state: ends on expiry or sign-out.</li>
-  <li>Authorized apps: deleted immediately on revocation, and in routine cleanup after they lapse.</li>
+  <li>Authorized apps: deleted immediately on revocation or account deletion.</li>
   <li>Data export records: deleted after {{legalDuration false .Legal.ExportWindow}}.</li>
   <li>Moving a resource to the trash immediately revokes its links. It still counts toward account limits. You have {{legalDuration false .Legal.TrashRetention}} to restore or permanently delete it before scheduled cleanup. Permanent deletion removes the content, earlier versions and all share links.</li>
   <li>Scheduled cleanup removes append receipts older than 24 hours. Saved MCP reading positions are removed when the corresponding authorization record or resource is permanently deleted.</li>

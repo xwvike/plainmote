@@ -281,15 +281,15 @@ func TestOAuthRefreshRotates(t *testing.T) {
 		t.Fatalf("the narrowed token: %+v %v", access, err)
 	}
 
-	// The refresh slides: thirty days from the last use, not the first.
-	later := now.Add(OAuthRefreshLifetime - time.Hour)
+	// Active grants do not expire from inactivity; refreshing much later still works.
+	later := now.Add(365 * 24 * time.Hour)
 	second, err := db.RefreshOAuthToken(ctx, narrowed.RefreshToken, client.ID, "", "", later)
 	if err != nil || second.Scope != "read write" {
 		t.Fatalf("a later refresh: %+v %v", second, err)
 	}
-	grants, err := db.ListOAuthGrants(ctx, alice.ID, now.Add(OAuthRefreshLifetime+time.Hour))
+	grants, err := db.ListOAuthGrants(ctx, alice.ID, later.Add(365*24*time.Hour))
 	if err != nil || len(grants) != 1 {
-		t.Fatalf("the grant did not slide: %+v %v", grants, err)
+		t.Fatalf("the grant expired unexpectedly: %+v %v", grants, err)
 	}
 
 	// A spent refresh token presented again ends the grant for both holders.

@@ -30,9 +30,8 @@ const (
 var OAuthScopes = []string{OAuthScopeRead, OAuthScopeWrite, OAuthScopeShare, OAuthScopeAppend}
 
 const (
-	OAuthCodeLifetime    = time.Minute
-	OAuthAccessLifetime  = time.Hour
-	OAuthRefreshLifetime = 30 * 24 * time.Hour
+	OAuthCodeLifetime   = time.Minute
+	OAuthAccessLifetime = time.Hour
 	// OAuthDocumentFresh is how long a client's metadata document is used
 	// before it is fetched again.
 	OAuthDocumentFresh = time.Hour
@@ -420,7 +419,7 @@ FOR UPDATE OF g
 			_, err := tx.Exec(ctx, `DELETE FROM oauth_grants WHERE id = $1`, grantID)
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE oauth_grants SET code_used_at = $2 WHERE id = $1`, grantID, now); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE oauth_grants SET code_used_at = $2, expires_at = NULL WHERE id = $1`, grantID, now); err != nil {
 			return err
 		}
 		tokens, err = issueOAuthTokens(ctx, tx, grantID, scope, scope, scoped, now)
@@ -447,17 +446,16 @@ func (d *Store) RefreshOAuthToken(ctx context.Context, refreshToken, clientID, s
 	var refusedWith error
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
 		var grantID, grantClient, grantScope, grantResource string
-		var expires time.Time
-		var used pgtype.Timestamptz
+		var tokenExpires, grantExpires, used pgtype.Timestamptz
 		var active, scoped bool
 		err := tx.QueryRow(ctx, `
-SELECT g.id, g.client_id, g.scope, g.resource, LEAST(t.expires_at, g.expires_at), t.used_at, u.suspended_at IS NULL,g.folder_id IS NOT NULL
+SELECT g.id, g.client_id, g.scope, g.resource, t.expires_at, g.expires_at, t.used_at, u.suspended_at IS NULL,g.folder_id IS NOT NULL
 FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
 JOIN users u ON u.id = g.user_id
 WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_hash=$1) AND t.kind = 'refresh'
 FOR UPDATE OF g, t
-`, hashToken(refreshToken)).Scan(&grantID, &grantClient, &grantScope, &grantResource, &expires, &used, &active, &scoped)
+`, hashToken(refreshToken)).Scan(&grantID, &grantClient, &grantScope, &grantResource, &tokenExpires, &grantExpires, &used, &active, &scoped)
 		if errors.Is(err, pgx.ErrNoRows) {
 			refusedWith = ErrOAuthGrant
 			return nil
@@ -470,7 +468,7 @@ FOR UPDATE OF g, t
 			_, err := tx.Exec(ctx, `DELETE FROM oauth_grants WHERE id = $1`, grantID)
 			return err
 		}
-		if !now.Before(expires) || !active || grantClient != clientID || (resource != "" && resource != grantResource) {
+		if (tokenExpires.Valid && !now.Before(tokenExpires.Time)) || (grantExpires.Valid && !now.Before(grantExpires.Time)) || !active || grantClient != clientID || (resource != "" && resource != grantResource) {
 			refusedWith = ErrOAuthGrant
 			return nil
 		}
@@ -498,8 +496,8 @@ FOR UPDATE OF g, t
 	return tokens, nil
 }
 
-// issueOAuthTokens adds an access token and a refresh token to a grant and
-// moves the grant's end to the refresh token's.
+// issueOAuthTokens adds an access token and a non-expiring refresh token to a
+// grant. The grant stays active until the owner revokes it.
 func issueOAuthTokens(ctx context.Context, tx pgx.Tx, grantID, grantScope, accessScope string, scoped bool, now time.Time) (OAuthTokens, error) {
 	access, err := randomSecret(32)
 	if err != nil {
@@ -513,15 +511,11 @@ func issueOAuthTokens(ctx context.Context, tx pgx.Tx, grantID, grantScope, acces
 		AccessToken: OAuthAccessPrefix + access, RefreshToken: OAuthRefreshPrefix + refresh,
 		Scope: accessScope, ExpiresIn: int(OAuthAccessLifetime / time.Second),
 	}
-	refreshExpires := now.Add(OAuthRefreshLifetime)
 	if _, err := tx.Exec(ctx, `
 INSERT INTO oauth_tokens(token_hash, grant_id, kind, scope, created_at, expires_at)
-VALUES($1, $3, 'access', $4, $6, $7), ($2, $3, 'refresh', $5, $6, $8)
+VALUES($1, $3, 'access', $4, $6, $7), ($2, $3, 'refresh', $5, $6, NULL)
 `, oauthLookup(tokens.AccessToken, scoped), oauthLookup(tokens.RefreshToken, scoped), grantID, accessScope, grantScope,
-		now, now.Add(OAuthAccessLifetime), refreshExpires); err != nil {
-		return OAuthTokens{}, err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE oauth_grants SET expires_at = $2 WHERE id = $1`, grantID, refreshExpires); err != nil {
+		now, now.Add(OAuthAccessLifetime)); err != nil {
 		return OAuthTokens{}, err
 	}
 	return tokens, nil
@@ -558,7 +552,7 @@ SELECT t.token_hash,COALESCE(g.folder_id::text,''), t.scope, g.id, g.client_id, 
 FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
 JOIN users u ON u.id = g.user_id
-WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_hash=$1) AND t.kind = 'access' AND t.expires_at > $2 AND g.expires_at > $2 AND u.suspended_at IS NULL
+WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_hash=$1) AND t.kind = 'access' AND t.expires_at > $2 AND (g.expires_at IS NULL OR g.expires_at > $2) AND u.suspended_at IS NULL
 `, hashToken(token), now).Scan(&access.tokenHash, &access.FolderID, &access.Scope, &access.GrantID, &access.ClientID, &access.ClientName, &access.Resource,
 		&lastUsed, &user.ID, &user.GitHubID, &user.Login, &user.Name, &user.AvatarURL)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -607,7 +601,6 @@ type OAuthGrant struct {
 	Scope       string
 	RedirectURI string
 	CreatedAt   time.Time
-	ExpiresAt   time.Time
 	LastUsedAt  *time.Time
 	LastUsedIP  string
 }
@@ -628,9 +621,9 @@ SELECT COALESCE(g.folder_id::text,''),COALESCE((
  UNION ALL SELECT f.id,f.parent_id,f.name,p.depth+1 FROM folders f JOIN path p ON p.parent_id=f.id
  WHERE f.owner_id=g.user_id AND p.depth<10
  ) SELECT '/'||string_agg(name,'/' ORDER BY depth DESC) FROM path
-),''),g.id, g.client_id, c.kind, g.client_name, g.scope, g.redirect_uri, g.created_at, g.expires_at, g.last_used_at, g.last_used_ip
+),''),g.id, g.client_id, c.kind, g.client_name, g.scope, g.redirect_uri, g.created_at, g.last_used_at, g.last_used_ip
 FROM oauth_grants g JOIN oauth_clients c ON c.id = g.client_id
-WHERE g.user_id = $1 AND g.code_used_at IS NOT NULL AND g.expires_at > $2
+WHERE g.user_id = $1 AND g.code_used_at IS NOT NULL AND (g.expires_at IS NULL OR g.expires_at > $2)
 ORDER BY g.created_at DESC
 `, userID, now)
 	if err != nil {
@@ -642,7 +635,7 @@ ORDER BY g.created_at DESC
 		var grant OAuthGrant
 		var lastUsed pgtype.Timestamptz
 		if err := rows.Scan(&grant.FolderID, &grant.FolderPath, &grant.ID, &grant.ClientID, &grant.ClientKind, &grant.ClientName, &grant.Scope, &grant.RedirectURI,
-			&grant.CreatedAt, &grant.ExpiresAt, &lastUsed, &grant.LastUsedIP); err != nil {
+			&grant.CreatedAt, &lastUsed, &grant.LastUsedIP); err != nil {
 			return nil, fmt.Errorf("list grants: %w: %w", ErrInternal, err)
 		}
 		if lastUsed.Valid {

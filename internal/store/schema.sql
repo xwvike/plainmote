@@ -445,8 +445,8 @@ CREATE INDEX IF NOT EXISTS oauth_clients_created_idx ON oauth_clients(created_at
 -- One consent: an account let one client in, with these scopes, for this
 -- resource. Each consent is its own grant, so two installs of one client
 -- are two rows, revoked one at a time. The grant carries its one
--- authorization code (as a hash) until it is exchanged; expires_at follows
--- its refresh token.
+-- authorization code (as a hash) until it is exchanged; expires_at is set
+-- only while the code is unexchanged and cleared once the grant is active.
 CREATE TABLE IF NOT EXISTS oauth_grants (
   id UUID PRIMARY KEY,
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -460,7 +460,7 @@ CREATE TABLE IF NOT EXISTS oauth_grants (
   code_expires_at TIMESTAMPTZ NOT NULL,
   code_used_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL,
-  expires_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ,
   last_used_at TIMESTAMPTZ,
   last_used_ip TEXT NOT NULL DEFAULT ''
 );
@@ -468,20 +468,25 @@ CREATE INDEX IF NOT EXISTS oauth_grants_user_idx ON oauth_grants(user_id, create
 CREATE INDEX IF NOT EXISTS oauth_grants_client_idx ON oauth_grants(client_id);
 CREATE INDEX IF NOT EXISTS oauth_grants_expiry_idx ON oauth_grants(expires_at);
 
--- The tokens of a grant, as hashes. kind is 'access' or 'refresh'. A refresh
--- token is used once: the row stays, marked, until it would have expired, so
--- that presenting it again is seen as the theft it is and ends the grant.
+-- The tokens of a grant, as hashes. kind is 'access' or 'refresh'. Access
+-- tokens expire after an hour; refresh tokens stay valid until rotated or
+-- revoked. A spent refresh token stays marked so replay ends the grant.
 CREATE TABLE IF NOT EXISTS oauth_tokens (
   token_hash TEXT PRIMARY KEY,
   grant_id UUID NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
   kind TEXT NOT NULL,
   scope TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL,
-  expires_at TIMESTAMPTZ NOT NULL,
+  expires_at TIMESTAMPTZ,
   used_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS oauth_tokens_grant_idx ON oauth_tokens(grant_id);
 CREATE INDEX IF NOT EXISTS oauth_tokens_expiry_idx ON oauth_tokens(expires_at);
+ALTER TABLE oauth_grants ALTER COLUMN expires_at DROP NOT NULL;
+ALTER TABLE oauth_tokens ALTER COLUMN expires_at DROP NOT NULL;
+DELETE FROM oauth_grants WHERE expires_at IS NOT NULL AND expires_at <= now();
+UPDATE oauth_grants SET expires_at = NULL WHERE code_used_at IS NOT NULL AND expires_at IS NOT NULL;
+UPDATE oauth_tokens SET expires_at = NULL WHERE kind = 'refresh' AND expires_at IS NOT NULL;
 
 -- Pending and recently committed direct-to-object-storage uploads. Each row
 -- reserves the account's quota under a staging/<id> key until committed or

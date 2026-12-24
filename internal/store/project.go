@@ -34,7 +34,7 @@ func projectClause(ctx context.Context, args *[]any) string {
 	*args = append(*args, a.GrantID, a.tokenHash, a.Scope)
 	grant := fmt.Sprintf(` FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id=g.id
  WHERE g.id=$%d AND t.token_hash=$%d AND t.scope=$%d AND t.kind='access'
- AND g.expires_at>now() AND t.expires_at>now()`, len(*args)-2, len(*args)-1, len(*args))
+ AND (g.expires_at IS NULL OR g.expires_at>now()) AND t.expires_at>now()`, len(*args)-2, len(*args)-1, len(*args))
 	if a.FolderID == "" {
 		return " AND r.owner_id IN (SELECT g.user_id" + grant + " AND g.folder_id IS NULL)"
 	}

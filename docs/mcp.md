@@ -60,9 +60,9 @@ No tool permanently deletes anything or accesses the trash: `delete_resource` on
 
 - An access token lasts one hour.
 - Each refresh issues a new refresh token, and the one used is spent. Presenting a spent refresh token again ends the whole authorization.
-- An authorization lapses after 30 days without a refresh.
+- An authorization stays active until revoked by the owner or the app.
 - Consent is asked every time an app is authorized, and each authorization is kept separately.
-- The app can revoke its tokens at `POST /oauth/revoke` (RFC 7009). The owner can review or revoke any authorization in the settings under Authorized apps, which lists each app, when it was authorized, when it was last used and when it expires.
+- The app can revoke its tokens at `POST /oauth/revoke` (RFC 7009). The owner can review or revoke any authorization in the settings under Authorized apps, which lists each app, when it was authorized and when it was last used.
 
 Tokens are stored only as digests. Suspending the account ends every authorization at once.
 

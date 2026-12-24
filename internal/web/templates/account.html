@@ -114,35 +114,37 @@
      keyring.js finds them all inside [data-keyring]. */}}
 {{define "account-security"}}
       <div class="enc" id="keyring" data-keyring data-user="{{.User.ID}}"{{with .Keyring}} data-lock="{{.LockMinutes}}"{{end}}>
-        <section class="panel enc-card">
-          <div class="enc-head">
-            <div class="enc-what">
-              <b>{{if .Keyring}}{{tr .Locale "enc_on_title"}}{{else}}{{tr .Locale "enc_off_title"}}{{end}}</b>
-              {{if .Keyring}}<span class="st off" data-keyring-status data-unlocked="{{printf (tr .Locale "keyring_unlocked") (lockText .Locale .Keyring.LockMinutes)}}"><i></i><span>{{tr .Locale "keyring_locked"}}</span></span>
-              {{else}}<span class="st off"><i></i><span>{{tr .Locale "keyring_none"}}</span></span>{{end}}
+        <section class="panel">
+          <div class="pb account-card">
+            <div class="account-card-body">
+              <b class="account-card-title">{{if .Keyring}}{{tr .Locale "enc_on_title"}}{{else}}{{tr .Locale "enc_off_title"}}{{end}}</b>
+              <p class="account-desc">{{tr .Locale "enc_intro"}}</p>
+              <noscript><p class="hint">{{tr .Locale "keyring_needs_js"}}</p></noscript>
             </div>
-            {{if .Keyring}}
-            <div class="enc-acts">
-              <form class="enc-unlock" data-keyring-unlock hidden>
-                <input type="password" name="password" class="sm" autocomplete="current-password" placeholder="{{tr .Locale "keyring_password"}}" aria-label="{{tr .Locale "keyring_password"}}" required>
-                <button type="submit" class="pri sm">{{tr .Locale "keyring_unlock"}}</button>
-                <button type="button" class="txt" data-keyring-open="recover">{{tr .Locale "keyring_forgot"}}</button>
-                <span class="err" data-keyring-error role="alert"></span>
-              </form>
-              <button type="button" class="sm" data-keyring-lock-now hidden>{{tr .Locale "keyring_lock_now"}}</button>
+            <div class="account-card-foot">
+              {{if .Keyring}}
+              <span class="st off" data-keyring-status data-unlocked="{{printf (tr .Locale "keyring_unlocked") (lockText .Locale .Keyring.LockMinutes)}}"><i></i><span>{{tr .Locale "keyring_locked"}}</span></span>
+              <div class="enc-acts">
+                <form class="enc-unlock" data-keyring-unlock hidden>
+                  <input type="password" name="password" class="sm" autocomplete="current-password" placeholder="{{tr .Locale "keyring_password"}}" aria-label="{{tr .Locale "keyring_password"}}" required>
+                  <button type="submit" class="pri sm">{{tr .Locale "keyring_unlock"}}</button>
+                  <button type="button" class="txt" data-keyring-open="recover">{{tr .Locale "keyring_forgot"}}</button>
+                  <span class="err" data-keyring-error role="alert"></span>
+                </form>
+                <button type="button" class="sm" data-keyring-lock-now hidden>{{tr .Locale "keyring_lock_now"}}</button>
+              </div>
+              {{else}}
+              <span class="st off"><i></i><span>{{tr .Locale "keyring_none"}}</span></span>
+              <div class="enc-acts"><button type="button" class="pri" data-keyring-open="setup" disabled>{{tr .Locale "keyring_setup"}}</button></div>
+              {{end}}
             </div>
-            {{else}}
-            <div class="enc-acts"><button type="button" class="pri" data-keyring-open="setup" disabled>{{tr .Locale "keyring_setup"}}</button></div>
-            {{end}}
           </div>
-          <p class="hint">{{tr .Locale "enc_intro"}}</p>
-          <noscript><p class="hint">{{tr .Locale "keyring_needs_js"}}</p></noscript>
         </section>
 
         {{if .Keyring}}
         <section class="panel ruled">
           <div class="pt"><span class="sec">{{tr .Locale "keyring_password"}}</span></div>
-          <div class="pb">
+          <div class="pb enc-sheet">
             <div class="kv-rows">
               <div><span class="k">{{tr .Locale "keyring_password"}}</span><span class="v">{{tr .Locale "keyring_set_on"}} {{formatMinute .Keyring.PasswordAt}}</span><span class="a"><button type="button" class="txt" data-keyring-open="password" disabled>{{tr .Locale "enc_change"}}</button></span></div>
               <div><span class="k">{{tr .Locale "keyring_recovery"}}</span><span class="v">{{tr .Locale "keyring_set_on"}} {{formatMinute .Keyring.RecoveryAt}}<span class="mut"> · {{tr .Locale "enc_recovery_use"}}</span></span><span class="a"><button type="button" class="txt" data-keyring-open="recovery" disabled>{{tr .Locale "keyring_regenerate"}}</button></span></div>
@@ -164,7 +166,7 @@
 
         <section class="panel ruled">
           <div class="pt"><span class="sec">{{if .Keyring}}{{tr .Locale "enc_details"}}{{else}}{{tr .Locale "enc_before"}}{{end}}</span></div>
-          <div class="pb">
+          <div class="pb enc-notes">
             <ul class="points">
               <li>{{tr .Locale "enc_point_scope"}}</li>
               <li>{{tr .Locale "keyring_cost_where"}}</li>
@@ -193,9 +195,9 @@
         <div class="pt"><span class="sec">{{tr .Locale "mcp_apps_title"}}</span><span class="sp"><span class="counts"><b>{{len .OAuthGrants}}</b> {{tr .Locale "mcp_apps_count"}}</span></span></div>
         <div class="pb dev-sheet">
           <div class="dev-list apps">
-            <div class="hd"><span>{{tr .Locale "mcp_app"}}</span><span>{{tr .Locale "mcp_authorized"}}</span><span>{{tr .Locale "mcp_last_used"}}</span><span>{{tr .Locale "mcp_expires"}}</span><span></span></div>
+            <div class="hd"><span>{{tr .Locale "mcp_app"}}</span><span>{{tr .Locale "mcp_authorized"}}</span><span>{{tr .Locale "mcp_last_used"}}</span><span></span></div>
             {{range .OAuthGrants}}
-            <div><span class="nm"><b data-marquee>{{or .ClientName (tr $.Locale "oauth_unnamed")}}</b><span data-marquee>{{if .FolderID}}{{.FolderPath}} · {{end}}{{grantSource $.Locale .}}</span></span><span class="tm" data-marquee>{{formatMinute .CreatedAt}}</span><span class="tm" data-marquee>{{with .LastUsedAt}}{{formatMinute .}}{{else}}—{{end}}{{if .LastUsedIP}} · {{.LastUsedIP}}{{end}}</span><span class="tm" data-marquee>{{formatMinute .ExpiresAt}}</span><span class="act"><a class="txt danger" href="/account/devices?revoke_app={{.ID}}" data-dialog>{{tr $.Locale "revoke"}}</a></span></div>
+            <div><span class="nm"><b data-marquee>{{or .ClientName (tr $.Locale "oauth_unnamed")}}</b>{{if .FolderID}}<span data-marquee>{{.FolderPath}}</span>{{end}}</span><span class="tm" data-marquee>{{formatMinute .CreatedAt}}</span><span class="tm" data-marquee>{{with .LastUsedAt}}{{formatMinute .}}{{else}}—{{end}}{{if .LastUsedIP}} · {{.LastUsedIP}}{{end}}</span><span class="act"><a class="txt danger" href="/account/devices?revoke_app={{.ID}}" data-dialog>{{tr $.Locale "revoke"}}</a></span></div>
             {{end}}
           </div>
         </div>
@@ -216,29 +218,34 @@
 {{define "account-data"}}
       <section class="panel ruled">
         <div class="pt"><span class="sec">{{tr .Locale "export_title"}}</span></div>
-        <div class="pb account-action">
-          <p>{{tr .Locale "export_body"}}</p>
-          <div class="kv-rows">
-            <div><span class="k">{{tr .Locale "export_allowance"}}</span>
-              <span class="v">{{printf (tr .Locale "export_limit") .ExportWindow .ExportLimit}}{{if .Export.Remaining}}<span class="mut">{{printf (tr .Locale "export_remaining") .Export.Remaining}}</span>{{else}}<span class="mut">{{tr .Locale "export_next"}}{{formatTime .Export.NextAt}}</span>{{end}}</span>
-              <span class="a"></span></div>
+        <div class="pb account-card">
+          <div class="account-card-body">
+            <p class="account-desc">{{tr .Locale "export_body"}}</p>
+            {{if .SealedCount}}<p class="hint" data-export-note>{{tr .Locale "export_sealed_locked"}}</p>{{end}}
           </div>
-          {{if .SealedCount}}<p class="hint" data-export-note>{{tr .Locale "export_sealed_locked"}}</p>{{end}}
-          <form method="post" action="/account/export" class="inline"{{if .SealedCount}} data-sealed="{{.SealedCount}}"
-                data-msg-locked="{{tr .Locale "export_sealed_locked"}}" data-msg-unlocked="{{tr .Locale "export_sealed_unlocked"}}" data-msg-failed="{{tr .Locale "export_sealed_failed"}}"{{end}}>
-            <input type="hidden" name="csrf" value="{{.CSRF}}">
-            <button type="submit" class="pri"{{if not .Export.Remaining}} disabled{{end}}>{{tr .Locale "export_download"}}</button>
-          </form>
+          <div class="account-card-foot">
+            <span class="account-meta">
+              <span>{{printf (tr .Locale "export_limit") .ExportWindow .ExportLimit}}</span>
+              {{if .Export.Remaining}}<span class="mut">{{printf (tr .Locale "export_remaining") .Export.Remaining}}</span>{{else}}<span class="mut">{{tr .Locale "export_next"}}{{formatTime .Export.NextAt}}</span>{{end}}
+            </span>
+            <form method="post" action="/account/export" class="inline"{{if .SealedCount}} data-sealed="{{.SealedCount}}"
+                  data-msg-locked="{{tr .Locale "export_sealed_locked"}}" data-msg-unlocked="{{tr .Locale "export_sealed_unlocked"}}" data-msg-failed="{{tr .Locale "export_sealed_failed"}}"{{end}}>
+              <input type="hidden" name="csrf" value="{{.CSRF}}">
+              <button type="submit" class="pri"{{if not .Export.Remaining}} disabled{{end}}>{{tr .Locale "export_download"}}</button>
+            </form>
+          </div>
         </div>
       </section>
 
       <section class="panel ruled account-danger">
         <div class="pt"><span class="sec">{{tr .Locale "delete_account_title"}}</span></div>
-        <div class="pb account-action">
-          <p>{{tr .Locale "delete_account_body"}}</p>
-          <form method="post" action="/account/delete" class="account-confirm" data-parts>
+        <div class="pb account-card">
+          <div class="account-card-body">
+            <p class="account-desc">{{tr .Locale "delete_account_body"}}</p>
+          </div>
+          <form method="post" action="/account/delete" class="account-card-foot account-confirm" data-parts>
             <input type="hidden" name="csrf" value="{{.CSRF}}">
-            <label><span>{{tr .Locale "delete_account_label"}}</span>
+            <label class="account-confirm-field"><span>{{tr .Locale "delete_account_label"}}</span>
               <input type="text" name="confirm" required autocomplete="off" spellcheck="false">
             </label>
             <button type="submit" class="bad">{{tr .Locale "delete_account_button"}}</button>

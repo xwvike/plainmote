@@ -10,7 +10,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -141,7 +140,6 @@ func (a *App) templateSet() *template.Template {
 		"tagMaxRunes":        func() int { return store.TagMaxRunes },
 		"join":               strings.Join,
 		"add":                func(a, b int) int { return a + b },
-		"grantSource":        grantSource,
 		"trashPurgeAt":       trashPurgeAt,
 		"fileKind":           fileKindForResource,
 		"markdownPreview":    markdownPreview,
@@ -667,24 +665,6 @@ func (a *App) basePageWithError(r *http.Request, user User, message string) page
 	data := a.basePage(r, user)
 	data.Error = message
 	return data
-}
-
-// grantSource is where an MCP app comes from, as the authorized apps list
-// shows it: the host its metadata document is served from, or - for one that
-// registered itself - where it is sent back to.
-func grantSource(locale string, grant store.OAuthGrant) string {
-	if grant.ClientKind == store.OAuthClientDocument {
-		if parsed, err := url.Parse(grant.ClientID); err == nil {
-			return parsed.Host
-		}
-	}
-	where := ""
-	if parsed, err := url.Parse(grant.RedirectURI); err == nil {
-		if where = parsed.Host; where == "" {
-			where = parsed.Scheme + ":"
-		}
-	}
-	return translate(locale, "mcp_self_registered") + " · " + where
 }
 
 // resourceLabel is what a resource is called in a list: its name, or for

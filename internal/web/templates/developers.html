@@ -30,14 +30,11 @@
 {{define "developers-section"}}
     <div class="settings-body">
     <div class="lede"><h1>{{template "dev-title" .}}</h1><p>{{template "dev-lede" .}}</p></div>
+    {{if and (eq .Section "dev-curl") .Anonymous}}
     <nav class="dev-jumps" aria-label="{{tr .Locale "dev_title"}}">
-      {{if eq .Section "dev-mcp"}}
-      <a href="#access">{{tr .Locale "oauth_access"}}</a>
-      {{if .MCPCollaboration}}<a href="#agents">{{tr .Locale "dev_guide_agents"}}</a>{{end}}
-      <a href="#tools">{{tr .Locale "dev_mcp_tools"}}</a>
-      {{end}}
-      <a href="{{.LocalePrefix}}/developers/curl#link-writes">{{tr .Locale "dev_guide_writable"}}</a>
+      <a href="#link-writes">{{tr .Locale "dev_guide_writable"}}</a>
     </nav>
+    {{end}}
     {{if eq .Section "dev-curl"}}
       {{if .Anonymous}}
       <section class="panel ruled">
@@ -141,28 +138,6 @@
         </div>
       </section>
       <p class="hint">{{tr .Locale "dev_mcp_address_hint"}}</p>
-
-      <section class="panel ruled" id="access">
-        <div class="pt"><h2 class="sec">{{tr .Locale "oauth_access"}}</h2></div>
-        <div class="pb">
-          <p>{{tr .Locale "dev_guide_mcp"}}</p>
-          <ul class="points">
-            <li>{{tr .Locale "dev_guide_encryption"}}</li>
-            <li>{{tr .Locale "oauth_revoke_later"}}</li>
-          </ul>
-        </div>
-      </section>
-
-      {{if .MCPCollaboration}}
-      <section class="panel ruled" id="agents">
-        <div class="pt"><h2 class="sec">{{tr .Locale "dev_guide_agents"}}</h2></div>
-        <div class="pb">
-          <p>{{tr .Locale "dev_guide_handoff"}}</p>
-          <p>{{tr .Locale "dev_guide_grants"}}</p>
-          <p>{{tr .Locale "dev_agent_flow"}}</p>
-        </div>
-      </section>
-      {{end}}
 
       <section class="panel ruled" id="tools">
         <div class="pt"><span class="sec">{{tr .Locale "dev_mcp_tools"}}</span></div>

@@ -1800,12 +1800,18 @@ body:has(> .fb-page) { display: flex; flex-direction: column; min-height: 100dvh
 .account-facts dd { min-width: 0; margin-top: 4px; overflow-wrap: anywhere; font: 400 12.5px var(--mono); color: var(--ink); }
 .account-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .account-grid > .panel { display: grid; grid-template-rows: auto 1fr; }
-.account-action { display: grid; gap: 12px; justify-items: start; align-content: start; }
-.account-danger > .pb { border-color: color-mix(in oklab, var(--bad) 30%, var(--line)); }
+.account-card { padding: 0; gap: 0; }
+.account-card-body { display: grid; gap: 6px; padding: 18px 20px; }
+.account-card-title { font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.account-desc { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--ink2); }
+.account-card-body > .hint { margin: 0; }
+.account-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 12px 20px; border-top: 1px solid var(--line); background: color-mix(in oklab, var(--head) 68%, var(--panel)); }
+.account-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--ink2); }
+.account-danger > .pb { border-color: color-mix(in oklab, var(--bad) 28%, var(--line)); }
 .account-danger .sec { color: var(--bad); }
-.account-confirm { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
-.account-confirm label { display: grid; gap: 5px; font-size: 12.5px; color: var(--ink2); }
-.account-confirm input { width: 250px; max-width: 100%; }
+.account-danger .account-card-foot { border-top-color: color-mix(in oklab, var(--bad) 16%, var(--line)); background: color-mix(in oklab, var(--bad) 4%, var(--panel)); }
+.account-confirm-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12.5px; color: var(--ink2); flex: 1 1 260px; min-width: 0; }
+.account-confirm-field input { width: 220px; max-width: 100%; }
 .bad { background: var(--bad); border-color: transparent; color: var(--on-accent); }
 .bad:hover { background: color-mix(in oklab, var(--bad) 86%, var(--ink)); border-color: transparent; color: var(--on-accent); }
 .notice { padding: 10px 14px; border: 1px solid color-mix(in oklab, var(--ok) 22%, transparent); border-radius: var(--r); background: color-mix(in oklab, var(--ok) 8%, var(--panel)); color: var(--ok); font-size: 13px; }
@@ -2162,7 +2168,7 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
   overflow-x: auto;
 }
 .dev-list.apps {
-  grid-template-columns: minmax(140px, 1.4fr) minmax(96px, .9fr) minmax(116px, 1.3fr) minmax(96px, .9fr) max-content;
+  grid-template-columns: minmax(140px, 1.5fr) minmax(108px, 1fr) minmax(128px, 1.4fr) max-content;
 }
 .dev-list.trash {
   grid-template-columns: minmax(148px, 1.4fr) max-content max-content minmax(120px, max-content) max-content;
@@ -2173,7 +2179,7 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
   border-top: 1px solid var(--line); font-size: 13px; transition: background .12s;
 }
 .dev-list > div:not(.hd):hover { background: var(--zebra); }
-.dev-list.apps > div { grid-template-columns: minmax(140px, 1.4fr) minmax(96px, .9fr) minmax(116px, 1.3fr) minmax(96px, .9fr) max-content; }
+.dev-list.apps > div { grid-template-columns: minmax(140px, 1.5fr) minmax(108px, 1fr) minmax(128px, 1.4fr) max-content; }
 .dev-list.trash > div { grid-template-columns: minmax(148px, 1.4fr) max-content max-content minmax(120px, max-content) max-content; }
 @supports (grid-template-columns: subgrid) {
   .dev-list > div,
@@ -2194,12 +2200,12 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 .st.qs-left > span { color: var(--sand-ink); }
 
 /* Settings & Developers frosted-glass side rail (keeps nav crisp over dithered backdrop). */
-.page.settings { grid-template-columns: 268px minmax(0, 1fr); gap: 20px 24px; align-items: start; }
+.page.settings { grid-template-columns: fit-content(272px) minmax(0, 1fr); gap: 20px 24px; align-items: start; }
 .settings-body { display: grid; gap: 18px; min-width: 0; align-content: start; }
 .settings-body .lede h1 { display: flex; align-items: baseline; gap: 10px; font-size: 23px; }
 .settings-body .pb > .hint { margin-top: 10px; }
 .side {
-  position: sticky; top: 70px; display: grid; gap: 2px; font-size: 13px;
+  position: sticky; top: 70px; display: grid; gap: 2px; min-width: 196px; font-size: 13px;
   padding: 10px; border: 1px solid var(--line); border-radius: var(--r-lg);
   background: color-mix(in oklab, var(--panel) 80%, transparent);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
@@ -2214,11 +2220,12 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 .side a.on { background: var(--sunk); color: var(--ink); font-weight: 600; }
 .side a.on svg { opacity: 1; color: var(--accent); }
 @media (max-width: 960px) {
-  .page.settings { grid-template-columns: 224px minmax(0, 1fr); gap: 18px 20px; }
+  .page.settings { grid-template-columns: fit-content(224px) minmax(0, 1fr); gap: 18px 20px; }
+  .side { min-width: 180px; }
 }
 @media (max-width: 760px) {
   .page.settings { grid-template-columns: minmax(0, 1fr); }
-  .side { position: static; display: flex; gap: 4px; overflow-x: auto; padding: 6px; white-space: nowrap; }
+  .side { position: static; display: flex; gap: 4px; min-width: 0; overflow-x: auto; padding: 6px; white-space: nowrap; }
   .side a { flex: none; }
   .side a > span { overflow: visible; text-overflow: clip; }
   .side .side-h { display: none; }
@@ -2243,11 +2250,11 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 .idl-info > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .idl-info .mut { font: 400 11px var(--mono); }
 .idl-act { justify-self: end; text-align: right; }
-.enc-card { display: grid; gap: 12px; padding: 16px; }
-.enc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
-.enc-what { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
-.enc-what b { font-size: 14px; font-weight: 600; }
+.enc { display: grid; gap: 18px; min-width: 0; }
 .enc-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.enc-sheet { padding: 6px 20px; }
+.enc-notes { padding: 18px 20px; gap: 14px; }
+.enc-notes .more { padding-top: 12px; border-top: 1px solid var(--line); }
 .points { display: grid; gap: 6px; margin: 0; padding-left: 1.2em; font-size: 13px; line-height: 1.6; color: var(--ink2); }
 .points b { color: var(--ink); font-weight: 600; }
 .more-body .points { margin-top: 8px; }
