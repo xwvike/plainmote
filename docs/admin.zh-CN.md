@@ -309,7 +309,17 @@ PLAINMOTE-ADMIN-V1
 
 ### 桶用量与对账
 
-已登记的资源容量为 `resources.current_bytes + anonymous.bytes + resources.history_bytes`，包含回收站中的当前内容。概况中的可选字段 `storage_capabilities` 表示服务支持哪些存储管理接口。
+在独立管理后台的「概况」页，可以从三个角度查看存储。服务在 `storage_capabilities` 中声明支持的接口。
+
+| 入口 | 查看内容 | 数据来源 |
+| --- | --- | --- |
+| 已登记的资源容量 | 当前正文（含回收站）、有效匿名快速分享和历史版本的总大小，包括数据库中的正文和追加内容 | `GET /_admin/v1/overview` 返回的 `resources.current_bytes + anonymous.bytes + resources.history_bytes` |
+| R2 桶用量 | Cloudflare 采样的对象数、内容和元数据字节数，以及所选时段的操作次数 | `GET /_admin/v1/storage/r2` |
+| R2 桶用量 → 核对存储桶 | 按需检查对象是否缺失、多出或大小不符。只核对，不删除对象 | `GET /_admin/v1/storage/reconcile` |
+
+例如，一份文件在 R2 中有 10 KiB，随后通过 API 追加 4 KiB，另一份 3 KiB 的小文件完全存在 PostgreSQL 中。假设没有其他文件或历史版本，登记容量为 17 KiB。合并前，核对存储桶时只应找到一个 10 KiB 的对象。核对时会扣除尚未合并的追加字节，跳过完全存入数据库的正文。R2 的采样时间和对象元数据也会影响读数。
+
+概况页没有按文件展示正文的存储位置或待合并的记录数。查看[存储配置、迁移与合并说明](deployment.zh-CN.md#小文本存储和回滚)了解如何检查数据库中的追加记录。
 
 `GET /_admin/v1/storage/r2` 返回桶名、统计时段、时段内最近一次存储采样的时间、对象数、内容与元数据字节数，以及按操作名称和类别汇总的请求数。在服务端将 `PLAINMOTE_R2_ANALYTICS_TOKEN` 设为限本 R2 账户的 **Account Analytics Read** 令牌。服务从 R2 端点识别账户和地域。默认查询最近 30 天，可用 RFC 3339 格式的 `from`（含）和 `to`（不含）指定最长 31 天的区间。没有存储样本时返回 `storage: null`。未知操作计入 `other`。请求数按查询时段汇总，账单另有计费规则。[Cloudflare R2 指标](https://developers.cloudflare.com/r2/platform/metrics-analytics/)
 

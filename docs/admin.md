@@ -309,7 +309,17 @@ No endpoint returns a share link's token or address.
 
 ### Bucket metrics and reconciliation
 
-The tracked resource total is `resources.current_bytes + anonymous.bytes + resources.history_bytes`. It includes current content in the trash. The optional `storage_capabilities` field identifies the supported admin endpoints.
+The separate admin dashboard shows three views of storage on the Overview page. The optional `storage_capabilities` field identifies the supported endpoints.
+
+| Where to look | What it measures | Source |
+| --- | --- | --- |
+| Tracked resource storage | Current files including trash, active anonymous quick shares and historical versions, including inline bodies and appended text | `resources.current_bytes + anonymous.bytes + resources.history_bytes` from `GET /_admin/v1/overview` |
+| R2 bucket usage | Sampled object count, payload and metadata bytes, and requests in the selected interval | `GET /_admin/v1/storage/r2` |
+| Reconcile bucket | A read-only check for missing, unreferenced or incorrectly sized objects | `GET /_admin/v1/storage/reconcile` |
+
+For example, start with a 10 KiB object in R2, append 4 KiB through the API and store a second 3 KiB file entirely in PostgreSQL. With no other files or history the tracked total is 17 KiB. Before compaction, reconciliation expects one 10 KiB object. It subtracts pending append bytes and skips inline bodies. R2 reports metadata separately and its sample may reflect an earlier point in time.
+
+Overview does not show the storage location of each file or the pending append count. See the [deployment guide](deployment.md#small-text-storage-and-rollback) for database checks, migration and compaction.
 
 `GET /_admin/v1/storage/r2` returns the bucket, the reporting interval, its latest storage sample (time, object count, payload and metadata bytes), and operation counts by action and class. Set the server-side `PLAINMOTE_R2_ANALYTICS_TOKEN` to a Cloudflare **Account Analytics Read** token scoped to the R2 account. The account and jurisdiction are inferred from the R2 endpoint. The default interval is the last 30 days. Optional RFC 3339 parameters `from` (inclusive) and `to` (exclusive) select up to 31 days. A missing sample is returned as `storage: null`. Unknown actions are included under `other`. Counts reflect requests in the selected period. Billing can apply additional rules. [Cloudflare R2 metrics](https://developers.cloudflare.com/r2/platform/metrics-analytics/)
 

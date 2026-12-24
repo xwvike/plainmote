@@ -77,3 +77,31 @@ func TestReconcileIsReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestOverviewAndBucketWithMixedStorage(t *testing.T) {
+	db, u, base := testDatabase(t)
+	ctx := t.Context()
+	db.inlineText = true
+	inline, err := db.CreateResource(ctx, u.ID, "small", "small.txt", []byte("abc"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tail := []byte("tail")
+	if _, err := db.AppendResource(ctx, u.ID, base.ID, "ec876826-204e-4aa4-9103-78e65f328230", tail, 1024); err != nil {
+		t.Fatal(err)
+	}
+	overview, err := db.AdminOverview(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := overview.Resources.CurrentBytes, base.ContentSize+inline.ContentSize+int64(len(tail)); got != want {
+		t.Fatalf("registered bytes = %d, want %d", got, want)
+	}
+	scan, err := db.Reconcile(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scan.Bucket != (ObjectTotals{Objects: 1, Bytes: base.ContentSize}) || scan.Missing.Objects != 0 || scan.Unreferenced.Objects != 0 || scan.SizeMismatches != 0 {
+		t.Fatalf("bucket should contain only the base object: %+v", scan)
+	}
+}
