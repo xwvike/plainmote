@@ -71,6 +71,13 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		if err != nil {
 			return err
 		}
+		if agent, ok := source.(*agentWrite); ok {
+			identity, err := agent.authorize(ctx, tx)
+			if err != nil {
+				return err
+			}
+			digest += identity
+		}
 		head, err := lockContentTx(ctx, tx, owner, id)
 		if err != nil {
 			return err
@@ -82,15 +89,17 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		if !active || head.TakenDown {
 			return ErrNotFound
 		}
+		if source != nil {
+			if _, isAgent := source.(*agentWrite); !isAgent {
+				identity, err := source.authorize(ctx, tx)
+				if err != nil {
+					return err
+				}
+				digest += identity
+			}
+		}
 		if head.QuickShare || head.Sealed || head.Key == "" || head.Encoding != defaultTextEncoding || !TextLike(head.Type) {
 			return ErrNotAppendable
-		}
-		if source != nil {
-			identity, err := source.authorize(ctx, tx)
-			if err != nil {
-				return err
-			}
-			digest += identity
 		}
 		var previous string
 		err = tx.QueryRow(ctx, "SELECT digest,revision,end_byte FROM append_receipts WHERE resource_id=$1 AND request_id=$2", id, request).Scan(&previous, &result.Version, &result.End)

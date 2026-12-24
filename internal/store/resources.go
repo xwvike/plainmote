@@ -108,7 +108,7 @@ func (d *Store) CreateResourceWithFallbackUploadInFolder(ctx context.Context, ow
 }
 
 func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, fallbackUploadID, name, filename string, content []byte, contentEncoding string, autoDedupe bool) (Resource, error) {
-	if root := project(ctx).FolderID; root != "" && (root != folderID || fallbackUploadID != "") {
+	if a := project(ctx); (a.FolderID != "" && a.FolderID != folderID) || (a.GrantID != "" && fallbackUploadID != "") {
 		return Resource{}, ErrNotFound
 	}
 	if folderID != "" && !validUUIDs(folderID) {
@@ -533,7 +533,7 @@ func (d *Store) UpdateResource(ctx context.Context, ownerID, id, name, filename 
 // again, or a change of name alone, keep the version as it is.
 func (d *Store) SaveResource(ctx context.Context, ownerID, id string, edit ResourceEdit) (SaveResult, error) {
 	if edit.FallbackUploadID != "" {
-		if project(ctx).FolderID != "" {
+		if project(ctx).GrantID != "" {
 			return SaveResult{}, ErrNotFound
 		}
 		ticket, err := d.fallbackTicket(ctx, edit.FallbackUploadID, ownerID, "resource_save", id, edit.Content)

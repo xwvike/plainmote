@@ -31,9 +31,16 @@ func (a *App) handleResourceTags(w http.ResponseWriter, r *http.Request, user Us
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, tagFormMaxBytes)
+	if err := r.ParseForm(); err != nil {
+		writePlainError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
 	if err := r.ParseMultipartForm(tagFormMaxBytes); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 		writePlainError(w, http.StatusBadRequest, "invalid request")
 		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 	if !a.checkCSRF(r, sessionID) {
 		writePlainError(w, http.StatusForbidden, "invalid csrf token")

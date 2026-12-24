@@ -207,8 +207,15 @@ func (a *App) mcpCallTool(w http.ResponseWriter, x mcpExchange, req rpcRequest, 
 	}
 	if tool.scope != "" && !x.access.Has(tool.scope) {
 		// The client can ask its user for more: the challenge names the
-		// scope that would do, as the step-up flow expects.
-		wanted, _ := store.NormalizeOAuthScope(x.access.Scope + " " + tool.scope)
+		// scope that would do, as the step-up flow expects, omitting any
+		// disabled scopes that the authorization server would refuse.
+		scopes := make([]string, 0, len(a.oauthScopes()))
+		for _, s := range a.oauthScopes() {
+			if x.access.Has(s) || s == tool.scope {
+				scopes = append(scopes, s)
+			}
+		}
+		wanted, _ := store.NormalizeOAuthScope(strings.Join(scopes, " "))
 		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+wanted+
 			`", resource_metadata="`+a.baseURL(x.r)+wellKnownResource+mcpPath+`"`)
 		a.mcpFail(w, req, http.StatusForbidden, rpcInsufficientScope,
@@ -239,9 +246,12 @@ func mcpArguments(args json.RawMessage, into any) string {
 	if err := json.Unmarshal(args, into); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		if errors.As(err, &typeErr) && typeErr.Field != "" {
-			want := "string"
-			if typeErr.Type.Kind() != reflect.String {
-				want = "whole number"
+			want := "whole number"
+			switch typeErr.Type.Kind() {
+			case reflect.String:
+				want = "string"
+			case reflect.Bool:
+				want = "boolean"
 			}
 			return fmt.Sprintf("Invalid arguments: %s must be a %s.", typeErr.Field, want)
 		}

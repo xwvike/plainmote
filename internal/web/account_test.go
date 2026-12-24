@@ -300,3 +300,28 @@ func TestUntitledNamesFollowTheReadersLanguage(t *testing.T) {
 		t.Error("the placeholder leaked into the name field")
 	}
 }
+
+func TestAccountTokensRejectsOversizedBody(t *testing.T) {
+	db, user, _ := testDatabase(t)
+	client := signedIn(t, db, user)
+
+	big := strings.Repeat("a", accountFormMaxBytes+1024)
+	for _, tc := range []struct {
+		name        string
+		contentType string
+		body        string
+	}{
+		{"urlencoded", "application/x-www-form-urlencoded", "csrf=" + client.csrf + "&action=create&name=" + big},
+		{"multipart", "multipart/form-data; boundary=bound", "--bound\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n" + client.csrf + "\r\n--bound\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n" + big + "\r\n--bound--\r\n"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "https://cfg.test"+accountTokensPath, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", tc.contentType)
+		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: client.session})
+		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: client.csrf})
+		w := httptest.NewRecorder()
+		client.app.handler.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s oversized body: got %d want %d", tc.name, w.Code, http.StatusBadRequest)
+		}
+	}
+}

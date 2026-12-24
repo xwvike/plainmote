@@ -162,8 +162,9 @@ func (d *Store) assertOwnsResource(ctx context.Context, ownerID, resourceID stri
 	if !validUUIDs(ownerID, resourceID) {
 		return ErrNotFound
 	}
+	args := []any{resourceID, ownerID}
 	var found string
-	err := d.db.QueryRow(ctx, `SELECT r.id FROM resources r WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource, resourceID, ownerID).Scan(&found)
+	err := d.db.QueryRow(ctx, `SELECT r.id FROM resources r WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource+projectClause(ctx, &args), args...).Scan(&found)
 	return translateNotFound(err)
 }
 

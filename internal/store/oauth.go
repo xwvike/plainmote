@@ -443,7 +443,7 @@ func (d *Store) RefreshOAuthToken(ctx context.Context, refreshToken, clientID, s
 		var used pgtype.Timestamptz
 		var active, scoped bool
 		err := tx.QueryRow(ctx, `
-SELECT g.id, g.client_id, g.scope, g.resource, t.expires_at, t.used_at, u.suspended_at IS NULL,g.folder_id IS NOT NULL
+SELECT g.id, g.client_id, g.scope, g.resource, LEAST(t.expires_at, g.expires_at), t.used_at, u.suspended_at IS NULL,g.folder_id IS NOT NULL
 FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
 JOIN users u ON u.id = g.user_id

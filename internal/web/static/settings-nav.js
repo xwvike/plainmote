@@ -9,7 +9,7 @@ const ACCOUNT_PATHS = new Set([
   "/account/data",
   "/account/trash",
 ]);
-const DEV_PATH_RE = /^(?:\/(?:zh-CN|zh-TW|ja|fr|de|en))?\/developers\/(?:mcp|api|curl)$/;
+const DEV_PATH_RE = /^(?:\/(?:zh-cn|zh-tw|ja|fr|de|en))?\/developers\/(?:mcp|api|curl)$/i;
 const ACTION_PARAMS = ["delete", "revoke", "revoke_app", "new_token", "purge", "empty"];
 
 function isSettingsURL(url) {
@@ -110,6 +110,8 @@ async function activateSection(nextBody, parsed, pathname) {
 const settingsMain = document.querySelector("main.page.settings");
 if (settingsMain) {
   let pending;
+  let currentPathname = window.location.pathname;
+  let currentSearch = window.location.search;
 
   async function navigate(url, pushHistory) {
     pending?.abort();
@@ -150,6 +152,8 @@ if (settingsMain) {
 
       const adopted = document.adoptNode(nextBody);
       currentBody.replaceWith(adopted);
+      currentPathname = finalURL.pathname;
+      currentSearch = finalURL.search;
 
       if (parsed.title) document.title = parsed.title;
       syncChrome(parsed);
@@ -190,7 +194,7 @@ if (settingsMain) {
 
   window.addEventListener("popstate", () => {
     const url = new URL(window.location.href);
-    if (url.hash && document.getElementById(url.hash.slice(1))) return;
+    if (url.pathname === currentPathname && url.search === currentSearch) return;
     if (isSettingsURL(url)) navigate(url, false);
     else window.location.reload();
   });

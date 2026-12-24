@@ -110,3 +110,34 @@ func TestMCPCollaboration(t *testing.T) {
 		t.Fatal("revoked", status)
 	}
 }
+
+func TestMCPStepUpAndBooleanErrors(t *testing.T) {
+	db, u, r := testDatabase(t)
+	app := newTestApp(db)
+	app.cfg.MCPCollaboration = true
+	tokens := mcpToken(t, db, u, "read append", testMCPResource)
+
+	// Non-boolean arguments should report "boolean", not "whole number".
+	out := toolCall(t, app, tokens.AccessToken, "read_increments", map[string]any{"resource": r.ID, "resync": "yes"})
+	if !out.isError || !strings.Contains(strings.Join(out.texts, " "), "must be a boolean") {
+		t.Fatalf("expected boolean type error, got %+v", out)
+	}
+
+	// If MCPCollaboration is later disabled, step-up challenges must not ask
+	// for the disabled append scope.
+	app.cfg.MCPCollaboration = false
+	res, _ := mcpRequest{
+		token:   tokens.AccessToken,
+		version: mcpModernVersion,
+		modern:  true,
+		method:  "tools/call",
+		params:  map[string]any{"name": "create_resource", "arguments": map[string]any{}},
+	}.send(app)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("got %d want 403", res.Code)
+	}
+	www := res.Header().Get("WWW-Authenticate")
+	if !strings.Contains(www, `scope="read write"`) || strings.Contains(www, "append") {
+		t.Fatalf("unexpected WWW-Authenticate: %q", www)
+	}
+}

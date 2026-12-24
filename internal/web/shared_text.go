@@ -38,8 +38,7 @@ func (a *App) writeSharedText(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	key := r.Header.Get("Idempotency-Key")
-	var author string
+	var key, author string
 	var matches func(store.Resource) bool
 	limit := min(a.cfg.MaxContent, int64(10<<20))
 	if r.Method == http.MethodPost {
@@ -50,6 +49,12 @@ func (a *App) writeSharedText(w http.ResponseWriter, r *http.Request) {
 			}
 			author = names[0]
 		}
+		if keys := r.Header.Values("Idempotency-Key"); len(keys) > 1 {
+			a.apiFail(w, 400, "invalid_key", "expected a nonzero UUID in Idempotency-Key")
+			return
+		} else if len(keys) == 1 {
+			key = keys[0]
+		}
 		if key == "" {
 			key = uuid.NewString()
 		}
@@ -59,9 +64,17 @@ func (a *App) writeSharedText(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		limit = min(limit, int64(store.MaxAppendBytes))
-	} else if tag := r.Header.Get("If-Match"); tag != "" && tag != "*" {
-		matches = func(res store.Resource) bool {
-			return tag == storedETag(res, store.ContentTypeWithEncoding(res.ContentType, res.ContentEncoding))
+	} else {
+		tags := r.Header.Values("If-Match")
+		if len(tags) > 1 {
+			a.apiFail(w, 400, "bad_request", "expected one If-Match header")
+			return
+		}
+		if len(tags) == 1 && tags[0] != "" && tags[0] != "*" {
+			tag := tags[0]
+			matches = func(res store.Resource) bool {
+				return tag == storedETag(res, store.ContentTypeWithEncoding(res.ContentType, res.ContentEncoding))
+			}
 		}
 	}
 	var err error

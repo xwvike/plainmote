@@ -169,3 +169,31 @@ func TestSharedAppendAuthor(t *testing.T) {
 		t.Fatal(body)
 	}
 }
+
+func TestPublicTextWritesRejectDuplicateControlHeaders(t *testing.T) {
+	db, u, r := testDatabase(t)
+	a := newTestApp(db)
+	l, err := db.CreateShareWithPermission(context.Background(), u.ID, r.ID, "", 0, 0, "edit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := shareAddress(l.Token, r.Filename)
+
+	req := httptest.NewRequest("POST", target, strings.NewReader("hello"))
+	req.Header.Add("Idempotency-Key", "")
+	req.Header.Add("Idempotency-Key", uuid.NewString())
+	w := httptest.NewRecorder()
+	a.handler.ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Fatalf("duplicate Idempotency-Key: got %d want 400", w.Code)
+	}
+
+	req = httptest.NewRequest("PUT", target, strings.NewReader("replacement"))
+	req.Header.Add("If-Match", "*")
+	req.Header.Add("If-Match", `"stale"`)
+	w = httptest.NewRecorder()
+	a.handler.ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Fatalf("duplicate If-Match: got %d want 400", w.Code)
+	}
+}

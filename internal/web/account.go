@@ -305,6 +305,8 @@ var tokenTTLChoices = map[string]time.Duration{
 	"never": 0,
 }
 
+const accountFormMaxBytes = 16 << 10
+
 // handleAccountTokens manages personal access tokens and MCP grants.
 func (a *App) handleAccountTokens(w http.ResponseWriter, r *http.Request) {
 	user, sessionID, ok := a.requireUser(w, r)
@@ -315,6 +317,18 @@ func (a *App) handleAccountTokens(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", http.MethodPost)
 		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, accountFormMaxBytes)
+	if err := r.ParseForm(); err != nil {
+		writePlainError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	if err := r.ParseMultipartForm(accountFormMaxBytes); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+		writePlainError(w, http.StatusBadRequest, "invalid request")
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
 	}
 	if !a.checkCSRF(r, sessionID) {
 		writePlainError(w, http.StatusForbidden, "invalid csrf token")

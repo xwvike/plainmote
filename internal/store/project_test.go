@@ -372,3 +372,39 @@ func TestProjectUpdateCursorWithTiedTimestamps(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectBoundaryAndGrantExpiryHardening(t *testing.T) {
+	d, u, out := testDatabase(t)
+	ctx := t.Context()
+	root, err := d.CreateFolder(ctx, u.ID, "", "project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binOut, err := d.CreateResource(ctx, u.ID, "photo", "photo.png", []byte("\x89PNG\r\n\x1a\n\x00\x00\x00"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, access := projectGrant(t, d, u, root.ID, "read append")
+	scoped := access.ProjectContext(ctx)
+
+	// Out-of-project ListShares must fail with ErrNotFound, not empty slice.
+	if _, err := d.ListShares(scoped, u.ID, out.ID, time.Now()); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("out-of-project ListShares: got %v want ErrNotFound", err)
+	}
+
+	// Out-of-project AppendAsAgent on a non-appendable resource must return
+	// ErrNotFound rather than revealing ErrNotAppendable.
+	agent := Agent{access: access, Instance: uuid.NewString()}
+	if _, err := d.AppendAsAgent(ctx, u.ID, binOut.ID, uuid.NewString(), []byte("hi"), 1024, agent); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("out-of-project AppendAsAgent on binary: got %v want ErrNotFound", err)
+	}
+
+	// RefreshOAuthToken must respect oauth_grants.expires_at even when the
+	// refresh token row itself has not expired.
+	if _, err := d.db.Exec(ctx, "UPDATE oauth_grants SET expires_at = now() - interval '1 minute' WHERE id = $1", access.GrantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RefreshOAuthToken(ctx, tokens.RefreshToken, access.ClientID, "", testResource, time.Now()); !errors.Is(err, ErrOAuthGrant) {
+		t.Fatalf("expired grant refresh: got %v want ErrOAuthGrant", err)
+	}
+}
