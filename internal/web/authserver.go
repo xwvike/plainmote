@@ -390,35 +390,31 @@ func (a *App) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	user, sessionID, ok := a.currentUser(r)
 	if !ok {
-		http.Redirect(w, r, "/login?next="+url.QueryEscape(oauthAuthorizePath+"?"+authorizeQuery(request, r)), http.StatusSeeOther)
+		http.Redirect(w, r, "/login?next="+url.QueryEscape(oauthAuthorizePath+"?"+authorizeQuery(request)), http.StatusSeeOther)
 		return
 	}
 	if r.Method == http.MethodGet {
-		a.renderConsent(w, r, user, request)
+		a.renderConsent(w, r, user, sessionID, request)
 		return
 	}
 	if !a.checkCSRF(r, sessionID) {
 		writePlainError(w, http.StatusForbidden, "invalid csrf token")
 		return
 	}
-	if r.PostForm.Get("decision") != "allow" {
+	if r.PostForm.Get("decision") == "deny" && len(r.PostForm["decision"]) == 1 {
 		a.replyTo(w, r, request, url.Values{"error": {"access_denied"}}, http.StatusSeeOther)
 		return
 	}
-	// Only the signed-in owner selects the boundary. Never accept a
-	// client-selected folder from the authorization URL, or silently widen
-	// missing or stale consent to the entire account.
-	selection := r.PostForm["project"]
-	if len(selection) != 1 || selection[0] == "" {
+	// Never interpret an old folder or partial consent as account-wide approval.
+	form := r.PostForm
+	if form.Get("decision") != "allow_account" || len(form["decision"]) != 1 ||
+		form.Has("project") || form.Has("permission") || len(form["consent"]) != 1 ||
+		!a.db.ValidOAuthConsent(sessionID, request.consentBinding(), form.Get("consent")) {
 		a.renderAuthorizeError(w, r, "oauth_bad_request")
 		return
 	}
-	folder := selection[0]
-	if folder == "account" {
-		folder = ""
-	}
 	code, err := a.db.CreateOAuthCode(r.Context(), store.OAuthAuthorization{
-		UserID: user.ID, FolderID: folder, Client: request.Client, Scope: request.Scope,
+		UserID: user.ID, Client: request.Client, Scope: request.Scope,
 		Resource: request.Resource, RedirectURI: request.RedirectURI, CodeChallenge: request.Challenge,
 	}, time.Now().UTC())
 	if errors.Is(err, store.ErrNotFound) {
@@ -432,9 +428,13 @@ func (a *App) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	a.replyTo(w, r, request, url.Values{"code": {code}}, http.StatusSeeOther)
 }
 
+func (q authorizeRequest) consentBinding() string {
+	return authorizeQuery(q) + "&name=" + url.QueryEscape(q.Client.Name)
+}
+
 // authorizeQuery writes a request back out as the query it came in as, for the
 // sign-in page to return to.
-func authorizeQuery(request authorizeRequest, r *http.Request) string {
+func authorizeQuery(request authorizeRequest) string {
 	values := url.Values{
 		"response_type":         {"code"},
 		"client_id":             {request.Client.ID},
@@ -450,7 +450,7 @@ func authorizeQuery(request authorizeRequest, r *http.Request) string {
 	return values.Encode()
 }
 
-func (a *App) renderConsent(w http.ResponseWriter, r *http.Request, user User, request authorizeRequest) {
+func (a *App) renderConsent(w http.ResponseWriter, r *http.Request, user User, sessionID string, request authorizeRequest) {
 	consent := oauthConsent{
 		Request: request,
 		Name:    request.Client.Name,
@@ -470,18 +470,13 @@ func (a *App) renderConsent(w http.ResponseWriter, r *http.Request, user User, r
 			consent.RedirectShow = parsed.Scheme + ":"
 		}
 	}
-	folders, err := a.db.ListAllFolders(r.Context(), user.ID)
+	data := a.basePage(r, user)
+	proof, err := a.db.SealOAuthConsent(sessionID, request.consentBinding())
 	if err != nil {
-		a.serverError(w, "oauth folders", err)
+		a.serverError(w, "oauth consent", err)
 		return
 	}
-	data := a.basePage(r, user)
-	data.FolderOptions = buildFolderOptions(folders)
-	paths := map[string]string{}
-	for i, f := range data.FolderOptions {
-		paths[f.ID] = paths[f.ParentID] + "/" + f.Name
-		data.FolderOptions[i].Label = paths[f.ID]
-	}
+	data.ConsentProof = proof
 	data.Active = ""
 	data.OAuth = &consent
 	a.renderTemplate(w, r, http.StatusOK, "authorize.html", data)

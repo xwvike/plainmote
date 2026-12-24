@@ -158,7 +158,7 @@ Optional:
 | `PLAINMOTE_VISITOR_LOCATION` | empty | `cloudflare` records visitors' approximate location in the access history from Cloudflare's location headers (section 5) |
 | `PLAINMOTE_SESSION_TTL` | `720h` | Sign-in session lifetime |
 | `PLAINMOTE_APPEND_API` | `false` | Allow personal token append and incremental read requests. |
-| `PLAINMOTE_MCP_COLLABORATION` | `false` | Enable MCP collaboration independently of the personal token API. See [MCP](mcp.md). |
+| `PLAINMOTE_MCP_COLLABORATION` | `false` | Enable MCP file collaboration independently of the personal token API. See [MCP](mcp.md). |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | Merge idle append tails in the background. |
 | `PLAINMOTE_INLINE_TEXT` | `false` | Store newly written nonempty UTF-8 text up to 64 KiB in PostgreSQL. Read the rollback notes below first. |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | Size limit for one piece of content |
@@ -223,7 +223,7 @@ curl --fail --silent --show-error http://127.0.0.1:8964/healthz
 docker compose logs --tail=100 plainmote
 ```
 
-`/healthz` returning `ok` means only that the HTTP process is responding. PostgreSQL was connected and the schema applied at startup; the object storage credentials are proven only by creating, reading and deleting a resource.
+`/healthz` returning `ok` means only that the HTTP process is responding. PostgreSQL was connected and the schema applied at startup; to check object storage, create, read and permanently delete a test resource that actually uses the bucket. With inline text enabled, choose a file larger than 64 KiB within the upload limit. Moving it to the trash does not immediately remove its object.
 
 ## 5. Public entry point
 
@@ -331,8 +331,10 @@ Writable share links can append even with `PLAINMOTE_APPEND_API=false`. Before m
 
 #### Downgrade
 
-Disable MCP collaboration, compaction, append API and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
+Disable MCP file collaboration, compaction, append API and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
 
-### MCP folder access
+### MCP account access
 
-Drain old instances before routing consent or resource moves to the new release. Project authorization codes and tokens use a separate lookup format that old servers cannot resolve. Older servers can still accept a consent form without enforcing the selected folder, and do not revoke project links when moving files. Before downgrading, review project-issued public links and revoke any that should no longer work. Disabling collaboration alone leaves ordinary MCP tools available. See [folder access](mcp.md#folder-access).
+New grants apply across the account. Existing folder grants keep their original boundaries without a migration. Use the same `PLAINMOTE_TOKEN_KEY` on all instances and drain old instances before switching consent traffic. If a form is rejected during rollout, restart authorization from the app. The new handler never treats an old form as approval for the entire account.
+
+Disabling collaboration leaves ordinary MCP tools available. Before downgrading to a release without folder support, review public links issued under legacy folder grants and revoke any that should no longer work. See [account access](mcp.md#account-access).

@@ -22,7 +22,7 @@ Authorization: Bearer pmt_…
 
 ## Conventions
 
-- Requests and responses are JSON, except reading and saving resource content (`GET`/`PUT /api/v1/resources/{id}/content`), which use raw bytes. Times are RFC 3339 in UTC and sizes are in bytes.
+- JSON is the default. `GET` and `PUT` on `/api/v1/resources/{id}/content` transfer raw bytes. Resource and quick share creation also accept `multipart/form-data`. The optional `POST /api/v1/resources/{id}/appends` accepts raw UTF-8 text. Times use RFC 3339 in UTC and sizes are in bytes.
 - Every response carries `X-PlainMote-Version`. No CORS headers are sent.
 - Errors return `{"error": "<code>", "message": "<detail>"}`.
 
@@ -54,7 +54,7 @@ Authorization: Bearer pmt_…
 | `DELETE` | `/api/v1/resources/{id}/links/{link_id}` | `write` | Revoke a share link |
 | `PATCH` | `/api/v1/resources/{id}/tags` | `write` | Incrementally add/remove tags |
 | `GET` | `/api/v1/tags` | `read` | List account tags with counts |
-| `POST` | `/api/v1/quick-shares` | `write` | Create a quick share (JSON or `multipart/form-data`) |
+| `POST` | `/api/v1/quick-shares` | `write` | Create a quick share when enabled (JSON or `multipart/form-data`) |
 | `GET` | `/api/v1/me` | `read` | Current account & token info |
 | `DELETE` | `/api/v1/token` | `read` | Revoke the current token |
 
@@ -105,7 +105,7 @@ curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" "$API/resources/$ID"
 
 ## Reading share links
 
-Fetching a share link needs no token — the URL itself is the credential. `GET` returns the raw bytes and `HEAD` returns headers only, with `ETag` / `Last-Modified` (`304 Not Modified`) support. Updating a resource immediately updates what every share link serves.
+The share URL is the credential. No personal token is required. `GET` returns file bytes, including ciphertext for end-to-end encrypted files. The same URL serves the latest content after an update. `HEAD` returns headers only. Use `ETag` with `If-None-Match` to check for changes. Successful `HEAD` requests and `304 Not Modified` responses count toward the use limit.
 
 ## Writing text through a share URL
 
@@ -114,12 +114,12 @@ Links default to read-only. Changing access in share settings keeps the address 
 Browsers and curl always get the original text. Writable responses include `X-PlainMote-Permission` and `X-PlainMote-Revision`. Use a non-browser client such as curl to write. Reads and successful writes each spend one use. Append receipt replays spend none. Each IP and link allows 60 write attempts per minute.
 
 - Append permits `curl --data-binary @entry.txt "$URL"`. POST accepts 1–65536 bytes. Each entry starts on a new line with a separator, server UTC time, a short link reference and a recognized client name when available. The submitted body follows unchanged. A link reference and a client name inferred from request headers do not authenticate a person. The header becomes part of the file, counts toward storage and may invalidate structured formats such as JSON. Each unkeyed request appends again. Retry within 24 hours with the same URL, UUID and bytes. Different bytes under the same key return 409.
-- Optionally send `X-PlainMote-Author: Agent-A` on POST. All readers can see this self-reported name in a Markdown quote with the timestamp. It does not authenticate the writer. Use 1–48 characters starting with a Unicode letter or number. Spaces, dots, underscores and hyphens are also allowed after the first character. Retry with the same name or the key will conflict (409).
+- Optionally send `X-PlainMote-Author: build-server` on POST. All readers can see this self-reported name in a Markdown quote with the timestamp. It does not authenticate the writer. Use 1–48 characters starting with a Unicode letter or number. Spaces, dots, underscores and hyphens are also allowed after the first character. Retry with the same name or the key will conflict (409).
 - Edit also permits `curl -T note.md "$URL"`. PUT replaces the entire body with nonempty text. Unconditional uploads can overwrite intervening changes. Use the original ETag as shown below for shared editing. On 412 keep your draft, fetch a separate copy and merge. The document limit is the smaller of the configured limit and 10 MiB.
 
 ```sh
 KEY=$(uuidgen)
-curl -fsS -H "X-PlainMote-Author: Agent-A" -H "Idempotency-Key: $KEY" --data-binary @entry.txt "$URL"
+curl -fsS -H "X-PlainMote-Author: build-server" -H "Idempotency-Key: $KEY" --data-binary @entry.txt "$URL"
 curl -fsS --etag-save note.etag -o note.md "$URL" &&
   "${EDITOR:-vi}" note.md &&
   curl -fsS -H "If-Match: $(cat note.etag)" -T note.md "$URL"

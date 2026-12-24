@@ -296,7 +296,7 @@ func (d *Store) RevokeLink(ctx context.Context, ownerID, resourceID, linkID stri
 	if !validUUIDs(linkID) {
 		return ErrNotFound
 	}
-	if project(ctx).FolderID != "" {
+	if project(ctx).GrantID != "" {
 		return d.revokeProjectLinks(ctx, ownerID, resourceID, linkID)
 	}
 	tag, err := d.db.Exec(ctx, `
@@ -343,7 +343,7 @@ func (d *Store) RevokeShares(ctx context.Context, ownerID, resourceID string) er
 	if err := d.assertOwnsResource(ctx, ownerID, resourceID); err != nil {
 		return err
 	}
-	if project(ctx).FolderID != "" {
+	if project(ctx).GrantID != "" {
 		return d.revokeProjectLinks(ctx, ownerID, resourceID, "")
 	}
 	_, err := d.db.Exec(ctx, `
@@ -362,7 +362,7 @@ func (d *Store) ListShares(ctx context.Context, ownerID, resourceID string, now 
 	}
 	params := []any{resourceID, now}
 	clause := ""
-	if project(ctx).FolderID != "" {
+	if project(ctx).GrantID != "" {
 		clause = " AND EXISTS(SELECT FROM resources r WHERE r.id=links.resource_id" + projectClause(ctx, &params) + ")"
 	}
 	rows, err := d.db.Query(ctx, `SELECT `+linkColumns+` FROM links

@@ -473,7 +473,7 @@ func TestMCPServerPage(t *testing.T) {
 		"claude mcp add --transport http --scope user plainmote https://cfg.test/mcp",
 		"codex mcp add plainmote --url https://cfg.test/mcp",
 		`code --add-mcp '{"name":"plainmote","type":"http","url":"https://cfg.test/mcp"}'`,
-		`"context_servers": {`, `"type": "remote",`, "opencode mcp auth plainmote",
+		`"context_servers": {`, "\"mcp\": {\n    \"servers\": {", `"type": "remote",`, "opencode mcp auth plainmote",
 		`"serverUrl": "https://cfg.test/mcp"`,
 		`href="https://cursor.com/en/install-mcp?name=plainmote&config=eyJ1cmwiOiJodHRwczovL2NmZy50ZXN0L21jcCJ9"`,
 		`href="/developers/mcp" class="on" aria-current="page"`,
@@ -493,8 +493,12 @@ func TestMCPServerPage(t *testing.T) {
 	app.cfg.MCPCollaboration = true
 	enabled := get("/developers/mcp").Body.String()
 	for _, tool := range app.mcpToolList() {
-		if !strings.Contains(enabled, ">"+tool.Name+"<") {
-			t.Error(tool.Name)
+		label := `<span class="tag">` + tool.scope + `</span>`
+		if tool.scope == "" {
+			label = translate("en", "dev_mcp_any_grant")
+		}
+		if !strings.Contains(enabled, `<td class="mono">`+tool.Name+`</td><td>`+label+`</td>`) {
+			t.Errorf("missing or incorrect scope for %s", tool.Name)
 		}
 	}
 	// Locale prefixes exist only where there are public pages.

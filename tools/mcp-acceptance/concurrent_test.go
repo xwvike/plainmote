@@ -19,8 +19,8 @@ func TestConcurrentLog(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	dev := f.developer(t, f.grant(t, "Developer", "read write append", f.project))
-	qa := f.reviewer(t, f.grant(t, "Reviewer", "read append", f.project))
+	dev := f.developer(t, f.grant(t, "Developer", "read write append"))
+	qa := f.reviewer(t, f.grant(t, "Reviewer", "read append"))
 	id := dev.call(t, "create_resource", obj{"filename": "log.txt", "content": "开始\n"})["id"]
 	args := obj{"resource": id}
 	const rounds = 8

@@ -20,6 +20,7 @@
         <dt>{{tr $.Locale "oauth_client"}}</dt><dd>{{if .Host}}{{.Host}} · {{tr $.Locale "oauth_verified"}}{{else}}{{tr $.Locale "oauth_self_registered"}}{{end}}</dd>
         <dt>{{tr $.Locale "oauth_redirect"}}</dt><dd>{{.RedirectShow}}</dd>
         <dt>{{tr $.Locale "device_account"}}</dt><dd>{{$.User.Login}}</dd>
+        <dt>{{tr $.Locale "oauth_access"}}</dt><dd>{{tr $.Locale "oauth_account"}}</dd>
         <dt>{{tr $.Locale "device_lifetime"}}</dt><dd>{{tr $.Locale "oauth_lifetime_value"}}</dd>
       </dl>
       {{if .Loopback}}<p class="notice oauth-warn">{{tr $.Locale "oauth_loopback_warning"}}</p>
@@ -35,13 +36,7 @@
         <input type="hidden" name="scope" value="{{.Request.Scope}}">
         <input type="hidden" name="resource" value="{{.Request.Resource}}">
         {{if .Request.State}}<input type="hidden" name="state" value="{{.Request.State}}">{{end}}
-        <label for="project">{{tr $.Locale "oauth_project"}}</label>
-        <select id="project" name="project" required>
-          <option value="" selected disabled>{{tr $.Locale "oauth_choose"}}</option>
-          {{range $.FolderOptions}}<option value="{{.ID}}">{{.Label}}</option>{{end}}
-          <option value="account">{{tr $.Locale "oauth_account"}}</option>
-        </select>
-        <p class="hint">{{tr $.Locale "oauth_tree"}}</p>
+        <input type="hidden" name="consent" value="{{$.ConsentProof}}">
         <div class="scope">
           <b>{{tr $.Locale "device_can"}}</b>
           <ul>
@@ -56,7 +51,7 @@
         </div>
         <div class="device-acts">
           <button type="submit" name="decision" value="deny" formnovalidate>{{tr $.Locale "device_deny"}}</button>
-          <button type="submit" name="decision" value="allow" class="pri">{{tr $.Locale "device_allow"}}</button>
+          <button type="submit" name="decision" value="allow_account" class="pri">{{tr $.Locale "device_allow"}}</button>
         </div>
       </form>
       <p class="hint device-note">{{tr $.Locale "oauth_revoke_later"}}</p>

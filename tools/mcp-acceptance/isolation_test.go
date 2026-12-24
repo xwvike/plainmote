@@ -15,15 +15,45 @@ func (c client) denied(t *testing.T, name string, args obj, status string) {
 	}
 }
 
-func TestProjectIsolation(t *testing.T) {
+func TestAccountAccessAcrossFolders(t *testing.T) {
+	f := start(t)
+	ctx := t.Context()
+	writer := f.developer(t, f.grant(t, "Writer", "read write"))
+	reader := f.reviewer(t, f.grant(t, "Reader", "read"))
+	args := obj{"resource": f.private}
+	if reader.call(t, "read_resource", args)["text"] != "private sentinel" {
+		t.Fatal("missing file at account root")
+	}
+	sub, err := f.db.CreateFolder(ctx, f.user.ID, f.project, "later")
+	must(t, err)
+	must(t, f.db.MoveResource(ctx, f.user.ID, f.private, sub.ID))
+	edit := obj{"resource": f.private, "base_version": 1, "content": "updated"}
+	reader.denied(t, "update_resource", edit, "403")
+	writer.call(t, "update_resource", edit)
+	must(t, f.db.MoveResource(ctx, f.user.ID, f.private, ""))
+	if reader.call(t, "read_resource", args)["text"] != "updated" {
+		t.Fatal("lost access after moving file")
+	}
+	other, err := f.db.UpsertUser(ctx, "200", "bob", "Bob", "")
+	must(t, err)
+	foreign, err := f.db.CreateResource(ctx, other.ID, "Other", "other.txt", []byte("unrelated"), "")
+	must(t, err)
+	for _, app := range []client{reader, writer} {
+		app.rejected(t, "read_resource", obj{"resource": foreign.ID})
+	}
+	writer.rejected(t, "update_resource", obj{"resource": foreign.ID, "base_version": 1, "content": "oops"})
+	must(t, f.db.DeleteAccount(ctx, other.ID))
+}
+
+func TestLegacyProjectIsolation(t *testing.T) {
 	f := start(t)
 	ctx := t.Context()
 	sub, err := f.db.CreateFolder(ctx, f.user.ID, f.project, "review")
 	must(t, err)
 	_, err = f.db.SetResourceTags(ctx, f.user.ID, f.private, []string{"secret"})
 	must(t, err)
-	dev := f.developer(t, f.grant(t, "Developer", "read write share append", f.project))
-	review := f.grant(t, "Reviewer", "read append", sub.ID)
+	dev := f.developer(t, f.issueGrant(t, "Developer", "read write share append", f.project))
+	review := f.issueGrant(t, "Reviewer", "read append", sub.ID)
 	qa := f.reviewer(t, review)
 	id := dev.call(t, "create_resource", obj{"filename": "private.txt", "content": "inside"})["id"].(string)
 	args := obj{"resource": id}
@@ -68,8 +98,8 @@ func TestProjectIsolation(t *testing.T) {
 
 func TestAppendOnly(t *testing.T) {
 	f := start(t)
-	dev := f.developer(t, f.grant(t, "Developer", "read write", f.project))
-	qa := f.reviewer(t, f.grant(t, "Reporter", "append", f.project))
+	dev := f.developer(t, f.grant(t, "Developer", "read write"))
+	qa := f.reviewer(t, f.grant(t, "Reporter", "append"))
 	id := dev.call(t, "create_resource", obj{"filename": "log.txt", "content": "base"})["id"]
 	args := obj{"resource": id}
 	qa.denied(t, "read_resource", args, "403")

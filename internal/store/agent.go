@@ -40,8 +40,8 @@ func (a Agent) check(ctx context.Context, tx pgx.Tx, owner, scope string) error 
 	err := tx.QueryRow(ctx, `SELECT true FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id=g.id
  WHERE g.user_id=$1 AND g.id=$2 AND g.resource=$3 AND t.token_hash=$4 AND t.kind='access'
  AND g.folder_id IS NOT DISTINCT FROM NULLIF($6,'')::uuid AND g.expires_at>clock_timestamp() AND t.expires_at>clock_timestamp()
- AND $5=ANY(string_to_array(t.scope,' ')) AND $5=ANY(string_to_array(g.scope,' '))
- FOR SHARE OF g,t`, owner, a.access.GrantID, a.access.Resource, a.access.tokenHash, scope, a.access.FolderID).Scan(&ok)
+ AND t.scope=$7 AND $5=ANY(string_to_array(t.scope,' ')) AND $5=ANY(string_to_array(g.scope,' '))
+ FOR SHARE OF g,t`, owner, a.access.GrantID, a.access.Resource, a.access.tokenHash, scope, a.access.FolderID, a.access.Scope).Scan(&ok)
 	return translateNotFound(err)
 }
 

@@ -12,7 +12,7 @@ type projectKey struct{}
 // ProjectContext carries only the authenticated grant, never a folder from
 // tool arguments. Use the same boundary for lookup, pagination and mutation.
 func (a OAuthAccess) ProjectContext(ctx context.Context) context.Context {
-	if a.FolderID == "" {
+	if a.GrantID == "" {
 		return ctx
 	}
 	return context.WithValue(ctx, projectKey{}, a)
@@ -27,19 +27,26 @@ func project(ctx context.Context) OAuthAccess {
 // resolving ambiguous names or grouping tags. The resource alias is r.
 func projectClause(ctx context.Context, args *[]any) string {
 	a := project(ctx)
-	if a.FolderID == "" {
+	if a.GrantID == "" {
 		return ""
 	}
-	*args = append(*args, a.FolderID, a.GrantID)
-	return fmt.Sprintf(` AND (r.owner_id,r.folder_id) IN (SELECT g.user_id,project_folders(g.user_id,g.folder_id)
- FROM oauth_grants g WHERE g.folder_id=$%d AND g.id=$%d AND g.expires_at>now())`, len(*args)-1, len(*args))
+	// A token may expire or be revoked between authentication and this query.
+	*args = append(*args, a.GrantID, a.tokenHash, a.Scope)
+	grant := fmt.Sprintf(` FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id=g.id
+ WHERE g.id=$%d AND t.token_hash=$%d AND t.scope=$%d AND t.kind='access'
+ AND g.expires_at>now() AND t.expires_at>now()`, len(*args)-2, len(*args)-1, len(*args))
+	if a.FolderID == "" {
+		return " AND r.owner_id IN (SELECT g.user_id" + grant + " AND g.folder_id IS NULL)"
+	}
+	*args = append(*args, a.FolderID)
+	return " AND (r.owner_id,r.folder_id) IN (SELECT g.user_id,project_folders(g.user_id,g.folder_id)" + grant + fmt.Sprintf(" AND g.folder_id=$%d)", len(*args))
 }
 
 // Folder and resource moves take the account lock. Check membership in a
 // fresh statement after acquiring it and keep the lock through commit.
 func checkProjectTx(ctx context.Context, tx pgx.Tx, owner, id, scope string) error {
 	a := project(ctx)
-	if a.FolderID == "" {
+	if a.GrantID == "" {
 		return nil
 	}
 	var ok bool

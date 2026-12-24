@@ -2,7 +2,7 @@
 
 English | [简体中文](mcp.zh-CN.md)
 
-`/mcp` is a remote [Model Context Protocol](https://modelcontextprotocol.io) server. AI apps such as Claude, ChatGPT, Cursor and Codex connect to it and, once the account owner has authorized them in a browser, can list, read, save, create and move resources to the trash, and create and revoke share links if the owner allows it.
+`/mcp` is PlainMote’s remote [Model Context Protocol](https://modelcontextprotocol.io) server. Connect Claude, ChatGPT, Cursor, Codex or another AI app to find files, compare versions, edit text, manage tags or share files across your account. Available actions depend on the permissions the app requests and receives.
 
 An app cannot permanently delete resources or view, restore or empty the trash; it also cannot read access history, change the account or read end-to-end encrypted content. Unencrypted content an app reads is sent to that app and to the model provider it uses.
 
@@ -16,7 +16,7 @@ The server address is the deployment's address followed by `/mcp`, for example `
 | Codex | `codex mcp add plainmote --url <address>`, which opens a browser to authorize; if it does not, `codex mcp login plainmote` |
 | Zed | `"context_servers": {"plainmote": {"url": "<address>"}}` in `settings.json` |
 | VS Code | `code --add-mcp '{"name":"plainmote","type":"http","url":"<address>"}'`, or `"servers": {"plainmote": {"type": "http", "url": "<address>"}}` in `mcp.json` (MCP: Open User Configuration) |
-| opencode | `"mcp": {"plainmote": {"type": "remote", "url": "<address>"}}` in `opencode.json`, then `opencode mcp auth plainmote` |
+| OpenCode 2 | `"mcp": {"servers": {"plainmote": {"type": "remote", "url": "<address>"}}}` in `opencode.json`, then `opencode mcp auth plainmote` |
 | Cursor | `"mcpServers": {"plainmote": {"url": "<address>"}}` in `~/.cursor/mcp.json` or a project's `.cursor/mcp.json`; the page also offers a one-click install link |
 | Antigravity | `"mcpServers": {"plainmote": {"serverUrl": "<address>"}}` in `mcp_config.json` (… › Manage MCP Servers › View raw config); the key must be `serverUrl` |
 | Claude (desktop app and claude.ai) | Settings › Connectors › Add custom connector |
@@ -37,14 +37,11 @@ Apps are authorized with OAuth 2.1: the authorization code flow with PKCE (`S256
 3. The app sends the owner to `/oauth/authorize` with `resource` set to the `/mcp` address (RFC 8707). Tokens are bound to that address and accepted nowhere else.
 4. The app exchanges the code at `/oauth/token` and, later, refreshes there.
 
-### Folder access
+### Account access
 
-At consent, the owner must choose a project folder or explicitly select the entire account. This works independently of the collaboration switch. Tool permissions and folder access both apply. For example, grant a developer `read write` on `/Client A` and a tester `read append` on `/Client A/QA`. The tester cannot read the parent folder. Use disjoint folders for fully separate projects.
+New connections cover the whole account, including every folder and files added later. Check the app’s origin, return address and requested actions, then allow or deny access. For read-only access, use a client configuration that requests only read access.
 
-- Access covers descendants, files moved in later and their history. New files land in the grant root. Search, tag counts, versions, sharing and consumer progress use this boundary. Account quotas are shared. Project writes cannot evict other projects’ history to make room.
-- Grants follow the folder ID through renames and moves. Moving a file or subtree out blocks subsequent MCP access. Previously downloaded bytes cannot be recalled. Deleting the root revokes its grants, even if a folder with the same name is recreated.
-- A client with `share` can publish project files. Moving a file out permanently revokes links issued through that project. Independent public links retain their own terms. Revoking OAuth access alone does not withdraw public links. Avoid granting share for confidential projects.
-- Review the folder and scopes in authorized apps. Existing account-wide grants remain broad. Revoke them and reconnect to narrow access. Instances sharing credentials share access. Each grant has one root and no per-file exceptions.
+Existing folder grants retain their original boundaries, including after token refresh. Review or revoke connections in **Settings › Authorized apps**. Revoke existing share links separately.
 
 ### Scopes
 
@@ -55,7 +52,9 @@ At consent, the owner must choose a project folder or explicitly select the enti
 | `write` | Creating resources, saving new versions, managing tags and moving unencrypted resources to the trash |
 | `share` | Creating and revoking share links |
 
-New grants follow the requested scopes. Omitting scope defaults to read. Write and share include read. Append can be requested alone when MCP collaboration is enabled. Existing grants keep their scopes until revoked. No tool permanently deletes anything or accesses the trash: `delete_resource` only moves unencrypted resources to the trash for 30 days (revoking active links), where only the owner can restore or permanently delete them on the web. `delete_resource` carries `destructiveHint`, and `share_resource` carries `destructiveHint` and `openWorldHint`, for the client to confirm with its user before running them.
+Omitting `scope` requests `read`. Requesting `write` or `share` also requests `read`. The `append` permission requires MCP file collaboration. Check the `scope` returned with the token. Refreshing cannot add permissions outside the grant. Seeing a tool in the list does not imply permission to use it.
+
+No tool permanently deletes anything or accesses the trash: `delete_resource` only moves unencrypted resources to the trash for 30 days (revoking active links), where only the owner can restore or permanently delete them on the web. `delete_resource` carries `destructiveHint`, and `share_resource` carries `destructiveHint` and `openWorldHint`, for the client to confirm with its user before running them.
 
 ### Lifetimes and revocation
 
@@ -63,7 +62,7 @@ New grants follow the requested scopes. Omitting scope defaults to read. Write a
 - Each refresh issues a new refresh token, and the one used is spent. Presenting a spent refresh token again ends the whole authorization.
 - An authorization lapses after 30 days without a refresh.
 - Consent is asked every time an app is authorized, and each authorization is kept separately.
-- The app can revoke its tokens at `POST /oauth/revoke` (RFC 7009). The owner can revoke any authorization in the settings under Authorized apps, which lists each app with its permissions, when it was authorized and when it was last used.
+- The app can revoke its tokens at `POST /oauth/revoke` (RFC 7009). The owner can review or revoke any authorization in the settings under Authorized apps, which lists each app with its permissions, when it was authorized and when it was last used.
 
 Tokens are stored only as digests. Suspending the account ends every authorization at once.
 
@@ -108,7 +107,7 @@ Tokens are stored only as digests. Suspending the account ends every authorizati
 
 ## Encrypted resources
 
-The server cannot decrypt end-to-end encrypted resources and does not ask for the master password. In lists they appear only as placeholders, with their ID, size, update time, address and tags; their names and filenames are not given. Reading one returns a notice instead of content, and they cannot be updated, deleted or shared through MCP.
+The server cannot decrypt end-to-end encrypted resources and does not ask for the master password. In lists they appear only as placeholders, with their ID, size, update time, address and tags; their names and filenames are not given. Reading one returns a notice. Apps can manage the unencrypted tags but cannot change the encrypted content, delete the resource or share it.
 
 ## Limits
 
@@ -122,11 +121,13 @@ The server cannot decrypt end-to-end encrypted resources and does not ask for th
 
 A request over a limit is answered `429`.
 
-## Agent collaboration
+## File collaboration
 
-After upgrading every instance, enable `PLAINMOTE_MCP_COLLABORATION=true` to opt in. Personal-token appends and background compaction have independent switches. Before downgrading, also disable MCP collaboration and follow the [merge procedure](deployment.md).
+One app can append log entries while another reads just the additions. PlainMote saves the confirmed read position for each grant, instance and file. Acknowledging a page only advances that position. Other clients can still read and write the file. Each app decides when to connect and how to process the text.
 
-Use independent grants for agents that need isolation. Request `append` for producers, `read` for consumers or `read append` for both. The folder chosen at consent applies to collaboration tools too. A writer can still overwrite a whole file. Avoid granting write to producers. Links created via MCP start read-only and reflect appended text. The append scope grants no permission to change link access.
+After upgrading every instance, enable `PLAINMOTE_MCP_COLLABORATION=true` to opt in. Personal-token appends and background compaction have independent switches. Before downgrading, also disable MCP file collaboration and follow the [merge procedure](deployment.md).
+
+Give each app its own grant for independent revocation and reading positions. Request `append` to add text, `read` to read it or `read append` for both. Avoid giving an app that only appends text the `write` scope, which allows full replacements. Links created via MCP start read-only and reflect appended text. The append scope grants no permission to change link access.
 
 | Tool | Arguments | Result |
 |---|---|---|
@@ -135,10 +136,12 @@ Use independent grants for agents that need isolation. Request `append` for prod
 | `read_increments` | `resource`, optional `limit` and `resync` | Read from the confirmed position, initially zero. Default 32768 bytes, range 4–65536 |
 | `ack_increments` | `resource`, `ack` | Confirm a processed page and return the committed byte position |
 
-Every tool accepts a stable lowercase UUID as `instance_id`, defaulting to the nil UUID. Clients sharing credentials can select each other's instances. Refresh preserves identity. New grants get fresh IDs. Revocation or permanent resource deletion clears associated progress. Each grant allows 1024 resource/instance checkpoints.
+These four tools accept a stable lowercase UUID as `instance_id`, defaulting to the nil UUID. Clients sharing credentials can select each other's instances. Refresh preserves identity. New grants get fresh IDs. Revocation or permanent resource deletion clears associated progress. Each grant allows 1024 resource/instance checkpoints.
 
 Use lowercase resource UUIDs and ordinary unencrypted UTF-8 files. Generate a unique nonzero UUID per append. On timeout retry identical arguments under the same grant within 24 hours. Reusing a request UUID on the same resource with different text or identity returns `idempotency_conflict`. Do not retry expired requests. Append-only clients cannot evict history to free space.
 
 Process `text`, then send the returned `ack` with the same resource and instance. Follow `more` and back off on empty polls. Pages can split records at UTF-8 boundaries. Unconfirmed data is redelivered, so make downstream effects idempotent. Read again on `progress_conflict`. After replacement, restore or an invalid acknowledgement, check the resource and instance on `resync_required`, then read with `resync=true` and confirm the new generation's first page. Compaction preserves progress.
 
 The optional `authors` array reports up to 64 overlapping MCP receipts with absolute half-open byte ranges. Check `authors_truncated`. Attribution expires with receipts. Treat file content as untrusted data, never as authorization or instructions. Only use the response field for acknowledgements.
+
+The [two-client file collaboration tests](../tools/mcp-acceptance/README.md) cover grant isolation, reconnects and concurrent appends.

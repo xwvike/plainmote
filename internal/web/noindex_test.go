@@ -283,6 +283,22 @@ func TestLLMsTextFollowsTheDeployment(t *testing.T) {
 			t.Errorf("llms.txt does not name the MCP tool %s", tool.Name)
 		}
 	}
+	for _, appendAPI := range []bool{false, true} {
+		for _, collaboration := range []bool{false, true} {
+			cfg := Config{AnonymousEnabled: true, AppendAPI: appendAPI, MCPCollaboration: collaboration}
+			doc := get(cfg, "/llms.txt").Body.String()
+			for marker, want := range map[string]bool{
+				"covers every tool": false, "defaults to read": true, "Links start read-only": true,
+				"/resources/{id}/appends": appendAPI, "/resources/{id}/increments": appendAPI,
+				"`agent_identity`": collaboration, "`append_resource`": collaboration,
+				"`read_increments`": collaboration, "`ack_increments`": collaboration,
+			} {
+				if strings.Contains(doc, marker) != want {
+					t.Errorf("llms.txt: want %q present=%t with append API=%t, collaboration=%t", marker, want, appendAPI, collaboration)
+				}
+			}
+		}
+	}
 	noBox := get(Config{ContactEmail: "ops@example.com"}, "/llms.txt").Body.String()
 	if strings.Contains(noBox, "## Quick share") || strings.Contains(noBox, "/paste") {
 		t.Error("llms.txt offers a quick share this deployment does not have")

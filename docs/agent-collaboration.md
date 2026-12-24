@@ -1,20 +1,20 @@
-# A shared file space for people and agents
+# A shared file space for people and apps
 
 Discussion draft, 2026-12-17 · [简体中文](agent-collaboration.zh-CN.md)
 
-This historical draft describes a product direction. The [HTTP API](api.md) now supports opt-in personal append and incremental reads. Owners can also allow append or edit on individual text links. Public appends include a visible header. See the [MCP guide](mcp.md) for current tools and permissions.
+These notes record the early design for file collaboration. PlainMote hosts and delivers files and controls access. Apps decide when to run and how to process the files. The [HTTP API](api.md) now supports opt-in personal append and incremental reads. Owners can also allow append or edit on individual text links. Public appends include a visible header. See the [MCP guide](mcp.md) for current tools and permissions.
 
 ## Start with an asynchronous handoff
 
-Two agents connect through separate MCP grants on one account. A developer agent writes a report to `report.md` and appends its resource ID and version to `discussion.md`. On its next run, a testing agent resumes from its last position, reads that version and appends its findings. If that version has expired, the reader should learn that explicitly. A person can inspect, download or correct the files in the browser.
+Two apps connect through separate MCP grants on one account. A development tool writes a report to `report.md` and appends its resource ID and version to `discussion.md`. On its next run, a testing tool resumes from its last position, reads that version and appends its findings. If that version has expired, the reader should learn that explicitly. A person can inspect, download or correct the files in the browser.
 
-Folders can bound a project. Markdown works for discussion and JSONL for structured events. Both remain usable outside PlainMote. Validate asynchronous handoffs before adding notifications, task claims or scheduling. The host decides when an MCP client runs.
+Folders help organize files. New MCP connections apply across the account. Markdown works for discussion and JSONL for structured events. Both remain usable outside PlainMote. Clients refer to files by resource ID and version and read them on demand.
 
 ## Capabilities and permissions
 
 - Start with atomic append and incremental reads. Consider cross-resource change discovery later. Writers send only new bytes. Keep server-recorded attribution and timestamps separate from the file contents.
 - Preserve share URLs and existing read-only grants. Distinguish reading, appending and editing. Keep deletion and sharing separate. Decide independently whether appenders may read past content. Validate account-level MCP collaboration before opening writes to external links.
-- Distinguish accounts, grants and agent instances. Attribute requests to verified grants. A display name supplied by a client cannot establish isolation between instances sharing credentials. Check existing broad write permissions for ways to bypass append restrictions.
+- Distinguish accounts, grants and client instances. Attribute requests to verified grants. A display name supplied by a client cannot establish isolation between instances sharing credentials. Check existing broad write permissions for ways to bypass append restrictions.
 - Enforce current authorization, scope and revocation on reads and writes. Treat shared content as data with no authority to grant permissions. Preserve encryption boundaries and start with ordinary UTF-8 text.
 
 ## Acceptance scenarios
@@ -43,6 +43,6 @@ Measure append rates, payload sizes, empty polls, retention, actual database usa
 
 - Read-only baseline. In a sample of 88 ordinary text files, 83 fit within 64 KiB and together occupied less than 0.5 MiB. This describes size, not latency or future load. The unchanged Go suite passed against isolated PostgreSQL test schemas.
 - Unify current and historical reads first. Then allow optional PostgreSQL storage of new small UTF-8 text writes separately from listing metadata. Retain version, quota and authorization rules. Object storage stays the default. No bulk migration or cache process.
-- Handle frequent appends separately. Replacing small documents still amplifies writes. Test append records and cursors before opening access to agents.
+- Handle frequent appends separately. Replacing small documents still amplifies writes. Test append records and cursors before opening access to apps.
 
 See [Durable Streams](https://durablestreams.com/concepts), [Redpanda tiered storage](https://docs.redpanda.com/streaming/current/manage/tiered-storage/) and [WarpStream batching](https://docs.warpstream.com/warpstream/overview/architecture).

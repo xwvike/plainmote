@@ -132,7 +132,7 @@ func TestClientRegistration(t *testing.T) {
 
 // TestMCPAuthorization walks one client from consent to revocation.
 func TestMCPAuthorization(t *testing.T) {
-	db, alice, _ := testDatabase(t)
+	db, alice, file := testDatabase(t)
 	client := signedIn(t, db, alice)
 	app := client.app
 	redirect := "http://127.0.0.1:33418/callback"
@@ -155,8 +155,15 @@ func TestMCPAuthorization(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(body, "Test App") || !strings.Contains(body, `name="client_id" value="`+clientID+`"`) {
 		t.Fatalf("consent page: %d", page.Code)
 	}
-	if strings.Contains(body, `type="checkbox"`) || strings.Contains(body, "Create and revoke share links") || strings.Contains(body, "Save new content") {
-		t.Fatal("consent lists extra permissions")
+	for _, want := range []string{`name="decision" value="allow_account"`, "Entire account", translate("en", "oauth_can_read")} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing consent detail %q", want)
+		}
+	}
+	for _, unexpected := range []string{`name="project"`, `name="permission"`, `type="checkbox"`, "Create and revoke share links", "Manage tags and create", "Append text by file ID"} {
+		if strings.Contains(body, unexpected) {
+			t.Errorf("unexpected consent detail %q", unexpected)
+		}
 	}
 	if !strings.Contains(body, "127.0.0.1:50123") || !strings.Contains(body, "oauth-warn") {
 		t.Fatal("the consent page does not say the answer goes to this machine")
@@ -169,8 +176,8 @@ func TestMCPAuthorization(t *testing.T) {
 	for key, values := range query {
 		consent[key] = values
 	}
-	consent.Set("project", "account")
-	consent.Set("decision", "allow")
+	consent.Set("consent", oauthField(t, body, "consent"))
+	consent.Set("decision", "allow_account")
 	if forged := client.do(http.MethodPost, oauthAuthorizePath, consent); forged.Code != http.StatusForbidden {
 		t.Fatalf("a consent without the CSRF token: %d", forged.Code)
 	}
@@ -206,8 +213,12 @@ func TestMCPAuthorization(t *testing.T) {
 	}
 	access, refresh := tokens["access_token"].(string), tokens["refresh_token"].(string)
 	user, granted, err := db.OAuthAccessUser(context.Background(), access, "", time.Now().UTC())
-	if err != nil || user.ID != alice.ID || granted.Resource != testMCPResource || granted.Has(store.OAuthScopeShare) {
+	if err != nil || user.ID != alice.ID || granted.FolderID != "" || granted.Resource != testMCPResource || granted.Has(store.OAuthScopeShare) {
 		t.Fatalf("the access token reads as %+v %+v %v", user, granted, err)
+	}
+	grantCtx := granted.ProjectContext(context.Background())
+	if _, err := db.ResourceForOwner(grantCtx, alice.ID, file.ID); err != nil {
+		t.Fatal(err)
 	}
 	// Not a token for the HTTP API.
 	request := httptest.NewRequest(http.MethodGet, "https://cfg.test/api/v1/me", nil)
@@ -223,6 +234,9 @@ func TestMCPAuthorization(t *testing.T) {
 	}
 	if _, _, err := db.OAuthAccessUser(context.Background(), access, "", time.Now().UTC()); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("a replayed code left its tokens working")
+	}
+	if _, err := db.ResourceForOwner(grantCtx, alice.ID, file.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("a revoked account grant was still able to read")
 	}
 	if response, _ := tokenCall(app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {clientID}}); response.Code != http.StatusBadRequest {
 		t.Fatalf("a refresh token outlived its replayed code: %d", response.Code)
@@ -241,7 +255,8 @@ func TestMCPAuthorization(t *testing.T) {
 		t.Fatalf("refresh: %d %v", response.Code, refreshed)
 	}
 	devices := client.do(http.MethodGet, accountDevicesPath, nil).Body.String()
-	if !strings.Contains(devices, "Test App") || !strings.Contains(devices, "revoke_app=") {
+	if strings.Contains(devices, "edit_app=") || !strings.Contains(devices, "Entire account · Read") ||
+		!strings.Contains(devices, "Test App") || !strings.Contains(devices, "revoke_app=") {
 		t.Fatal("the authorized apps page does not list the app")
 	}
 	if response := call(app, http.MethodPost, oauthRevokePath, "application/x-www-form-urlencoded",
@@ -413,7 +428,7 @@ func TestConsentIsBoundToTheSessionThatSawIt(t *testing.T) {
 	clientID := registerClient(t, aliceClient.app, "https://app.test/cb")
 	_, challenge := testPKCE()
 	consent := authorizeQueryFor(clientID, "https://app.test/cb", challenge, "write")
-	consent.Set("decision", "allow")
+	consent.Set("decision", "allow_account")
 	consent.Set("csrf", aliceClient.csrf)
 	response := bobClient.do(http.MethodPost, oauthAuthorizePath, consent)
 	if response.Code != http.StatusForbidden || response.Header().Get("Location") != "" {
@@ -442,8 +457,8 @@ func TestAppendOnlyConsent(t *testing.T) {
 	if !strings.Contains(page, "Append text") || strings.Contains(page, "List and read") || strings.Contains(page, "Save new content") || strings.Contains(page, "Create and revoke") {
 		t.Fatal("wrong grant description")
 	}
-	q.Set("project", "account")
-	q.Set("decision", "allow")
+	q.Set("consent", oauthField(t, page, "consent"))
+	q.Set("decision", "allow_account")
 	q.Set("csrf", c.csrf)
 	back, _ := url.Parse(c.do("POST", oauthAuthorizePath, q).Header().Get("Location"))
 	_, tokens := tokenCall(c.app, url.Values{"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")}, "client_id": {id}, "redirect_uri": {redirect}, "code_verifier": {verifier}, "resource": {testMCPResource}})
@@ -453,5 +468,44 @@ func TestAppendOnlyConsent(t *testing.T) {
 	_, result := tokenCall(c.app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {id}, "scope": {"read"}})
 	if result["error"] != "invalid_scope" {
 		t.Fatal("refresh escalated")
+	}
+}
+
+func oauthField(t *testing.T, page, name string) string {
+	t.Helper()
+	_, after, ok := strings.Cut(page, `name="`+name+`" value="`)
+	value, _, end := strings.Cut(after, `"`)
+	if !ok || !end || value == "" {
+		t.Fatalf("missing form field %q", name)
+	}
+	return value
+}
+
+func TestOAuthAccountConsentIntegrity(t *testing.T) {
+	db, user, _ := testDatabase(t)
+	c := signedIn(t, db, user)
+	redirect := "https://client.test/cb"
+	client := registerClient(t, c.app, redirect)
+	_, challenge := testPKCE()
+	q := authorizeQueryFor(client, redirect, challenge, "write")
+	page := c.do("GET", oauthAuthorizePath+"?"+q.Encode(), nil).Body.String()
+	q.Set("decision", "allow_account")
+	q.Set("csrf", c.csrf)
+	q.Set("consent", oauthField(t, page, "consent"))
+	for key, values := range map[string][]string{
+		"decision": {"allow"}, "project": {"account"}, "permission": {"read"},
+		"scope": {"read write share"}, "consent": {"broken"}, "state": {"changed"},
+	} {
+		saved := q[key]
+		q[key] = values
+		if res := c.do("POST", oauthAuthorizePath, q); res.Code != 400 || res.Header().Get("Location") != "" {
+			t.Errorf("accepted changed %s: %d", key, res.Code)
+		}
+		q[key] = saved
+	}
+	other := signedIn(t, db, user)
+	q.Set("csrf", other.csrf)
+	if res := other.do("POST", oauthAuthorizePath, q); res.Code != 400 {
+		t.Errorf("accepted consent from another session: %d", res.Code)
 	}
 }

@@ -305,8 +305,7 @@ var tokenTTLChoices = map[string]time.Duration{
 	"never": 0,
 }
 
-// handleAccountTokens creates or revokes a personal access token, or revokes
-// an authorized MCP app.
+// handleAccountTokens manages personal access tokens and MCP grants.
 func (a *App) handleAccountTokens(w http.ResponseWriter, r *http.Request) {
 	user, sessionID, ok := a.requireUser(w, r)
 	if !ok {
@@ -322,7 +321,11 @@ func (a *App) handleAccountTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Already gone is what was asked for: another tab may have revoked it.
-	switch r.FormValue("action") {
+	if len(r.PostForm["action"]) != 1 {
+		writePlainError(w, http.StatusBadRequest, "invalid action")
+		return
+	}
+	switch r.PostForm.Get("action") {
 	case "create":
 		a.handleCreateAPIToken(w, r, user)
 		return

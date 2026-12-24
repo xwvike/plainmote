@@ -6,7 +6,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-PlainMote keeps and shares configuration files, logs, notes and other files. Every save keeps a version; every recipient or machine gets a share link of its own, with its own expiry and use limit, revocable on its own, and every access through it is recorded. Besides the web, it works through an HTTP API, curl, and an MCP server for AI apps.
+PlainMote hosts and delivers configuration files, logs, notes and other files. Give each person or machine a link with its own expiry and use limit. Review access records or revoke individual links. Scripts can use the HTTP API, and you can connect an AI app over MCP to manage files across your account.
 
 Reference deployment: [plainmote.link](https://plainmote.link)
 
@@ -17,15 +17,15 @@ Reference deployment: [plainmote.link](https://plainmote.link)
 
 ## Features
 
-- **Quick share**: no account needed. Paste text or drop a file on the home page and get a link that lasts from 10 minutes to 30 days; curl works too. A quick share made while signed in appears under My resources and can be kept as an ordinary resource before it expires.
-- **Share links**: one resource can have many links, each with its own expiry and use limit, each revocable on its own. Links start read-only. For eligible UTF-8 text, you can allow [append or edit](docs/api.md) per link. Everyone with that URL gains the selected access. Updating the content keeps every address. Links answer with `ETag` and `304`, which suits machines polling for a config; opened in a browser, images, audio and video are shown in place.
-- **Version history**: each change to the content keeps the version it replaced (up to 10 per resource, for 30 days), to compare, restore or save as a new resource. A save made against an outdated version is refused as a conflict instead of overwriting.
-- **Trash**: deleted resources move to the trash with their share links revoked immediately; they stay recoverable for 30 days under Trash in the settings, or can be permanently deleted to free storage.
+- **Quick share** works without an account when enabled. Paste text or upload a file on the home page, or use curl. Links last from 10 minutes to 30 days. Signed-in users can find their quick shares under My resources and convert them to ordinary resources before expiry.
+- **Share links**: one resource can have many links, each with its own expiry and use limit, each revocable on its own. Links start read-only. For eligible UTF-8 text, you can allow [append or edit](docs/api.md) per link. Everyone with that URL gains the selected access. The URL stays the same after edits. Clients can check for updates with `ETag`. A `304` response still counts as a use. Browsers can preview images, audio and video.
+- **Version history** keeps up to 10 previous versions per file for up to 30 days. After replacing a file, you can compare, restore or save earlier versions separately. Appends advance the version number without creating individual snapshots. When space runs low, the oldest versions go first.
+- Moving a resource to **Trash** revokes its share links immediately. It still counts toward your quota. Restore it within 30 days or permanently delete it to free space. Restoring a file leaves its old links revoked.
 - **Access history**: every access through a link is recorded with its time, result, source IP and client, visible only to the owner and kept for 30 days by default.
 - **Tags**: label resources with text tags such as `tmp` or `surge`, and filter the list by them.
 - **Editor**: CodeMirror 6 with highlighting for common config formats and logs; it recognises UTF-8, GB18030, Shift_JIS and other encodings and saves in the file's own encoding and line endings.
 - **End-to-end encryption (optional)**: with a master password, a resource or a quick share can be encrypted in the browser before upload; the service keeps only ciphertext.
-- **HTTP API and MCP**: scripts can read and update resources over `/api/v1/`; AI apps such as Claude, ChatGPT and Cursor read, edit, version, share and delete them through `/mcp` once authorized.
+- **File management** works over HTTP and MCP. Scripts can read and write files with a [personal token](docs/api.md). Apps connected over [MCP](docs/mcp.md) can read, edit, compare versions and manage shares within their grants. With optional appends and incremental reads, one app can add log entries while another resumes reading from its last confirmed position.
 - **Interface**: English, Simplified Chinese, Traditional Chinese, Japanese, French and German, in light and dark themes.
 
 <picture>
@@ -52,8 +52,8 @@ curl https://plainmote.link/paste    # prints usage
 
 - **Links are credentials**: tokens are 256-bit random values; the database keeps only their digest and an encrypted copy. Share addresses are kept out of search engines and cannot be embedded by other sites.
 - **No web hosting**: types a browser may execute, such as HTML, scripts and SVG, are never delivered as themselves; pages run only the script files the site serves.
-- **Tokens and authorizations**: HTTP API tokens and MCP authorizations are stored only as digests, cannot permanently delete resources or access the trash, and can be revoked at any time under Authorized apps in the settings.
-- **End-to-end encryption**: WebCrypto in the browser, AES-256-GCM; the master password never leaves the device. Decryption needs JavaScript; content is lost if both the master password and the recovery key are; size and access history are not encrypted. A four-character code only keeps out someone who merely sees the link: share sensitive content with the full link and its key. Design and threat model: [End-to-end encryption](docs/encryption.md).
+- **Tokens and authorizations** can be revoked individually under Settings › Authorized apps. The server stores only digests of personal access tokens and MCP tokens. Neither API can permanently delete resources or manage the trash. Revoke existing share links separately.
+- **End-to-end encryption**: WebCrypto in the browser, AES-256-GCM; the master password never leaves the device. Decryption needs JavaScript; content is lost if both the master password and the recovery key are; tags, sizes and access history are not encrypted. A four-character code only keeps out someone who merely sees the link: share sensitive content with the full link and its key. Design and threat model: [End-to-end encryption](docs/encryption.md).
 
 ## Self-hosting
 

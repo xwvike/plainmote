@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"plainmote/internal/store"
 )
 
-func TestMCPProjectConsentAndTools(t *testing.T) {
+func TestMCPLegacyProjectTools(t *testing.T) {
 	d, u, out := testDatabase(t)
 	ctx := context.Background()
 	c := signedIn(t, d, u)
@@ -31,14 +33,6 @@ func TestMCPProjectConsentAndTools(t *testing.T) {
 	if err := d.MoveResource(ctx, u.ID, out.ID, other.ID); err != nil {
 		t.Fatal(err)
 	}
-	bob, err := d.UpsertUser(ctx, "200", "bob", "Bob", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	foreign, err := d.CreateFolder(ctx, bob.ID, "", "not-yours")
-	if err != nil {
-		t.Fatal(err)
-	}
 	in, err := d.CreateResourceWithFallbackUploadInFolder(ctx, u.ID, sub.ID, "", out.Name, out.Filename, []byte("inside"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -53,28 +47,19 @@ func TestMCPProjectConsentAndTools(t *testing.T) {
 	redirect := "https://app.test/cb"
 	client := registerClient(t, app, redirect)
 	verifier, ch := testPKCE()
-	q := authorizeQueryFor(client, redirect, ch, "write share append")
-	page := c.do("GET", oauthAuthorizePath+"?"+q.Encode()+"&project=account", nil).Body.String()
-	if !strings.Contains(page, "/Project A/src") || strings.Contains(page, "not-yours") || strings.Contains(page, `value="account" selected`) || !strings.Contains(page, `name="project" required`) {
-		t.Fatal("consent boundary")
-	}
-	q.Set("csrf", c.csrf)
-	q.Set("decision", "allow")
-	authorize := func(ids ...string) string {
-		q["project"] = ids
-		res := c.do("POST", oauthAuthorizePath, q)
-		loc, _ := url.Parse(res.Header().Get("Location"))
-		return loc.Query().Get("code")
-	}
-	for _, bad := range [][]string{nil, {""}, {foreign.ID}, {uuid.NewString()}, {folder.ID, "account"}} {
-		if authorize(bad...) != "" {
-			t.Fatal("unsafe consent", bad)
-		}
+	// Older connections must keep their original boundary after the upgrade.
+	registered, err := d.OAuthClient(ctx, client)
+	if err != nil {
+		t.Fatal(err)
 	}
 	grant := func(id string) string {
-		code := authorize(id)
-		if code == "" {
-			t.Fatal("consent failed")
+		t.Helper()
+		code, err := d.CreateOAuthCode(ctx, store.OAuthAuthorization{
+			UserID: u.ID, Client: registered, Scope: "write share append", FolderID: id,
+			Resource: testMCPResource, RedirectURI: redirect, CodeChallenge: ch,
+		}, time.Now())
+		if err != nil {
+			t.Fatal(err)
 		}
 		_, tokens := tokenCall(app, url.Values{"grant_type": {"authorization_code"}, "client_id": {client}, "code": {code}, "redirect_uri": {redirect}, "code_verifier": {verifier}, "resource": {testMCPResource}})
 		if tokens["access_token"] == nil {

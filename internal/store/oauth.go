@@ -266,6 +266,22 @@ SELECT id, kind, name, client_uri, redirect_uris, created_at, fetched_at FROM oa
 	return client, nil
 }
 
+// Bind the account-wide consent shown in a tab to the signed-in session
+// and the exact client, redirect, challenge, resource and normalized scope.
+func (d *Store) SealOAuthConsent(sessionID, request string) (string, error) {
+	raw, err := d.cipher.seal("oauth-account:" + sessionID + ":" + hashToken(request))
+	return base64.RawURLEncoding.EncodeToString(raw), err
+}
+
+func (d *Store) ValidOAuthConsent(sessionID, request, proof string) bool {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(proof)
+	if err != nil || sessionID == "" {
+		return false
+	}
+	value, err := d.cipher.open(raw)
+	return err == nil && value == "oauth-account:"+sessionID+":"+hashToken(request)
+}
+
 // OAuthAuthorization is a consent as the account gave it: which client, for
 // what, and where the code goes.
 type OAuthAuthorization struct {
@@ -432,7 +448,7 @@ FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
 JOIN users u ON u.id = g.user_id
 WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_hash=$1) AND t.kind = 'refresh'
-FOR UPDATE OF t, g
+FOR UPDATE OF g, t
 `, hashToken(refreshToken)).Scan(&grantID, &grantClient, &grantScope, &grantResource, &expires, &used, &active, &scoped)
 		if errors.Is(err, pgx.ErrNoRows) {
 			refusedWith = ErrOAuthGrant
@@ -534,7 +550,7 @@ SELECT t.token_hash,COALESCE(g.folder_id::text,''), t.scope, g.id, g.client_id, 
 FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
 JOIN users u ON u.id = g.user_id
-WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_hash=$1) AND t.kind = 'access' AND t.expires_at > $2 AND u.suspended_at IS NULL
+WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_hash=$1) AND t.kind = 'access' AND t.expires_at > $2 AND g.expires_at > $2 AND u.suspended_at IS NULL
 `, hashToken(token), now).Scan(&access.tokenHash, &access.FolderID, &access.Scope, &access.GrantID, &access.ClientID, &access.ClientName, &access.Resource,
 		&lastUsed, &user.ID, &user.GitHubID, &user.Login, &user.Name, &user.AvatarURL)
 	if errors.Is(err, pgx.ErrNoRows) {

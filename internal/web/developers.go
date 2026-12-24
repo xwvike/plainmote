@@ -66,6 +66,7 @@ func (a *App) handleDevelopers(w http.ResponseWriter, r *http.Request) {
 	}
 	switch page {
 	case "api":
+		data.AppendAPI = a.cfg.AppendAPI
 		data.APIDocsURL = apiDocsURL(a.cfg.SourceURL, locale)
 	case "curl":
 		data.PasteTTL = pasteDefaultTTL
@@ -129,8 +130,10 @@ func mcpClients(address string) []mcpClient {
 			{Code: "code --add-mcp '" + string(mcpCompact(map[string]string{"name": "plainmote", "type": "http", "url": address})) + "'", Shell: true},
 			{Note: "dev_mcp_vscode", Code: mcpConfig(map[string]any{"servers": map[string]any{"plainmote": map[string]string{"type": "http", "url": address}}})},
 		}},
-		{"opencode", []mcpClientPart{
-			{Note: "dev_mcp_opencode", Code: mcpConfig(map[string]any{"mcp": map[string]any{"plainmote": map[string]string{"type": "remote", "url": address}}})},
+		{"OpenCode 2", []mcpClientPart{
+			{Note: "dev_mcp_opencode", Code: mcpConfig(map[string]any{"mcp": map[string]any{
+				"servers": map[string]any{"plainmote": map[string]string{"type": "remote", "url": address}},
+			}})},
 			{Note: "dev_mcp_opencode_auth", Code: "opencode mcp auth plainmote", Shell: true},
 		}},
 		{"Cursor", []mcpClientPart{

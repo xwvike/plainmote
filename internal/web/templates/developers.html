@@ -32,7 +32,7 @@
     <div class="lede"><h1>{{template "dev-title" .}}</h1><p>{{template "dev-lede" .}}</p></div>
     <nav class="dev-jumps" aria-label="{{tr .Locale "dev_title"}}">
       {{if eq .Section "dev-mcp"}}
-      <a href="#access">{{tr .Locale "oauth_project"}}</a>
+      <a href="#access">{{tr .Locale "oauth_access"}}</a>
       {{if .MCPCollaboration}}<a href="#agents">{{tr .Locale "dev_guide_agents"}}</a>{{end}}
       <a href="#tools">{{tr .Locale "dev_mcp_tools"}}</a>
       {{end}}
@@ -166,6 +166,10 @@
               <tr><td class="mono">DELETE /api/v1/resources/{id}</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_delete"}}</td></tr>
               <tr><td class="mono">GET /api/v1/resources/{id}/content</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_read"}}</td></tr>
               <tr><td class="mono">PUT /api/v1/resources/{id}/content</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_save"}}</td></tr>
+              {{if .AppendAPI}}
+              <tr><td class="mono">POST /api/v1/resources/{id}/appends</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_append"}}</td></tr>
+              <tr><td class="mono">GET /api/v1/resources/{id}/increments</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_increments"}}</td></tr>
+              {{end}}
               <tr><td class="mono">GET /api/v1/resources/{id}/versions</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_versions"}}</td></tr>
               <tr><td class="mono">GET /api/v1/resources/{id}/links</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_links_list"}}</td></tr>
               <tr><td class="mono">POST /api/v1/resources/{id}/links</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_links_create"}}</td></tr>
@@ -224,6 +228,7 @@
           <div class="kv-rows">
             <div><span class="k"><span class="tag">201</span></span><span class="v">{{tr .Locale "dev_curl_ok"}}</span><span class="a"></span></div>
             <div><span class="k"><span class="tag">400</span></span><span class="v">{{tr .Locale "dev_curl_refused"}}</span><span class="a"></span></div>
+            <div><span class="k"><span class="tag">429</span></span><span class="v">{{tr .Locale "dev_curl_limited"}}</span><span class="a"></span></div>
             <div><span class="k">{{tr .Locale "dev_curl_size"}}</span><span class="v">{{printf (tr .Locale "dev_curl_size_v") (bytesText .MaxPaste)}}</span><span class="a"></span></div>
             <div><span class="k">{{tr .Locale "dev_curl_type"}}</span><span class="v">{{tr .Locale "dev_curl_type_v"}}</span><span class="a"></span></div>
           </div>
@@ -254,11 +259,11 @@
       <p class="hint">{{tr .Locale "dev_mcp_address_hint"}}</p>
 
       <section class="panel ruled" id="access">
-        <div class="pt"><h2 class="sec">{{tr .Locale "oauth_project"}}</h2></div>
+        <div class="pt"><h2 class="sec">{{tr .Locale "oauth_access"}}</h2></div>
         <div class="pb">
           <p>{{tr .Locale "dev_guide_mcp"}}</p>
           <ul class="points">
-            <li>{{tr .Locale "oauth_tree"}}</li>
+            <li>{{tr .Locale "dev_mcp_scopes"}}</li>
             <li>{{tr .Locale "dev_guide_encryption"}}</li>
             <li>{{tr .Locale "oauth_revoke_later"}}</li>
           </ul>
@@ -280,25 +285,25 @@
         <div class="pt"><span class="sec">{{tr .Locale "dev_mcp_tools"}}</span></div>
         <div class="pb dev-sheet">
           <div class="table-scroll"><table class="api-table">
-            <thead><tr><th>{{tr .Locale "dev_mcp_tool"}}</th><th>{{tr .Locale "dev_api_purpose"}}</th></tr></thead>
+            <thead><tr><th>{{tr .Locale "dev_mcp_tool"}}</th><th>{{tr .Locale "cli_scope"}}</th><th>{{tr .Locale "dev_api_purpose"}}</th></tr></thead>
             <tbody>
-              <tr><td class="mono">list_resources</td><td>{{tr .Locale "dev_mcp_tool_list"}}</td></tr>
-              <tr><td class="mono">list_tags</td><td>{{tr .Locale "dev_mcp_tool_tags"}}</td></tr>
-              <tr><td class="mono">read_resource</td><td>{{tr .Locale "dev_mcp_tool_read"}}</td></tr>
-              <tr><td class="mono">list_versions</td><td>{{tr .Locale "dev_mcp_tool_versions"}}</td></tr>
-              <tr><td class="mono">diff_versions</td><td>{{tr .Locale "dev_mcp_tool_diff"}}</td></tr>
-              <tr><td class="mono">create_resource</td><td>{{tr .Locale "dev_mcp_tool_create"}}</td></tr>
-              <tr><td class="mono">edit_resource</td><td>{{tr .Locale "dev_mcp_tool_edit"}}</td></tr>
-              <tr><td class="mono">update_resource</td><td>{{tr .Locale "dev_mcp_tool_update"}}</td></tr>
-              <tr><td class="mono">tag_resource</td><td>{{tr .Locale "dev_mcp_tool_tag"}}</td></tr>
-              <tr><td class="mono">delete_resource</td><td>{{tr .Locale "dev_mcp_tool_delete"}}</td></tr>
-              <tr><td class="mono">share_resource</td><td>{{tr .Locale "dev_mcp_tool_share"}}</td></tr>
-              <tr><td class="mono">unshare_resource</td><td>{{tr .Locale "dev_mcp_tool_unshare"}}</td></tr>
+              <tr><td class="mono">list_resources</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_mcp_tool_list"}}</td></tr>
+              <tr><td class="mono">list_tags</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_mcp_tool_tags"}}</td></tr>
+              <tr><td class="mono">read_resource</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_mcp_tool_read"}}</td></tr>
+              <tr><td class="mono">list_versions</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_mcp_tool_versions"}}</td></tr>
+              <tr><td class="mono">diff_versions</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_mcp_tool_diff"}}</td></tr>
+              <tr><td class="mono">create_resource</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_mcp_tool_create"}}</td></tr>
+              <tr><td class="mono">edit_resource</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_mcp_tool_edit"}}</td></tr>
+              <tr><td class="mono">update_resource</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_mcp_tool_update"}}</td></tr>
+              <tr><td class="mono">tag_resource</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_mcp_tool_tag"}}</td></tr>
+              <tr><td class="mono">delete_resource</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_mcp_tool_delete"}}</td></tr>
+              <tr><td class="mono">share_resource</td><td><span class="tag">share</span></td><td>{{tr .Locale "dev_mcp_tool_share"}}</td></tr>
+              <tr><td class="mono">unshare_resource</td><td><span class="tag">share</span></td><td>{{tr .Locale "dev_mcp_tool_unshare"}}</td></tr>
               {{if .MCPCollaboration}}
-              <tr><td class="mono">agent_identity</td><td>{{tr .Locale "dev_agent_identity"}}</td></tr>
-              <tr><td class="mono">append_resource</td><td>{{tr .Locale "dev_append_resource"}}</td></tr>
-              <tr><td class="mono">read_increments</td><td>{{tr .Locale "dev_read_increments"}}</td></tr>
-              <tr><td class="mono">ack_increments</td><td>{{tr .Locale "dev_ack_increments"}}</td></tr>
+              <tr><td class="mono">agent_identity</td><td>{{tr .Locale "dev_mcp_any_grant"}}</td><td>{{tr .Locale "dev_agent_identity"}}</td></tr>
+              <tr><td class="mono">append_resource</td><td><span class="tag">append</span></td><td>{{tr .Locale "dev_append_resource"}}</td></tr>
+              <tr><td class="mono">read_increments</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_read_increments"}}</td></tr>
+              <tr><td class="mono">ack_increments</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_ack_increments"}}</td></tr>
               {{end}}
             </tbody>
           </table></div>

@@ -117,6 +117,7 @@ type pageData struct {
 	APIDocsURL   string
 	// The MCP server page: how to add the server to each app.
 	MCPClients       []mcpClient
+	AppendAPI        bool
 	MCPCollaboration bool
 	// APITokens are the account page's personal access tokens, RevokeToken
 	// the one its revoke dialog is about, and NewTokenOpen / CreatedToken
@@ -132,9 +133,10 @@ type pageData struct {
 	CreatedTokenInfo store.APIToken
 	// OAuthGrants are the MCP apps the account let in, and RevokeGrant the
 	// one its revoke dialog is about. OAuth is the consent page's request.
-	OAuthGrants []store.OAuthGrant
-	RevokeGrant store.OAuthGrant
-	OAuth       *oauthConsent
+	OAuthGrants  []store.OAuthGrant
+	RevokeGrant  store.OAuthGrant
+	ConsentProof string
+	OAuth        *oauthConsent
 	// SignIns are the account page's sign-in methods: every provider the
 	// account has or could link.
 	SignIns []signInView

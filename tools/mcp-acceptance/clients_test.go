@@ -128,7 +128,12 @@ func (f *fixture) token(t *testing.T, id, scope string, form url.Values) credent
 
 // The harness plays the signed-in owner only on the consent form. Neither
 // SDK receives session cookies, a refresh token or database configuration.
-func (f *fixture) grant(t *testing.T, name, scope, folder string) credentials {
+func (f *fixture) grant(t *testing.T, name, scope string) credentials {
+	t.Helper()
+	return f.issueGrant(t, name, scope, "")
+}
+
+func (f *fixture) issueGrant(t *testing.T, name, scope, folder string) credentials {
 	t.Helper()
 	redirect := "http://127.0.0.1:49152/callback"
 	registration, err := json.Marshal(obj{"client_name": name, "redirect_uris": []string{redirect}, "token_endpoint_auth_method": "none"})
@@ -142,12 +147,28 @@ func (f *fixture) grant(t *testing.T, name, scope, folder string) credentials {
 	digest := sha256.Sum256([]byte(verifier))
 	state := oauth2.GenerateVerifier()
 	q := url.Values{"client_id": {client.ID}, "redirect_uri": {redirect}, "resource": {f.base + "/mcp"}, "response_type": {"code"}, "scope": {scope}, "state": {state}, "code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(digest[:])}}
-	page, _ := f.request(t, "/oauth/authorize?"+q.Encode(), "", "", true, 200)
-	if !bytes.Contains(page, []byte(`value="`+folder+`"`)) || !bytes.Contains(page, []byte(`value="`+f.csrf+`"`)) {
-		t.Fatal("consent did not offer requested project or CSRF")
+	if folder != "" {
+		// Model an existing, restricted connection. New consent is account-wide.
+		registered, err := f.db.OAuthClient(t.Context(), client.ID)
+		must(t, err)
+		code, err := f.db.CreateOAuthCode(t.Context(), store.OAuthAuthorization{
+			UserID: f.user.ID, Client: registered, Scope: scope, FolderID: folder,
+			Resource: f.base + "/mcp", RedirectURI: redirect, CodeChallenge: q.Get("code_challenge"),
+		}, time.Now())
+		must(t, err)
+		return f.token(t, client.ID, scope, url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {redirect}, "code": {code}, "code_verifier": {verifier}})
 	}
-	q.Set("decision", "allow")
-	q.Set("project", folder)
+	page, _ := f.request(t, "/oauth/authorize?"+q.Encode(), "", "", true, 200)
+	if bytes.Contains(page, []byte(`name="project"`)) || bytes.Contains(page, []byte(`name="permission"`)) || !bytes.Contains(page, []byte(`value="`+f.csrf+`"`)) {
+		t.Fatal("expected account consent with CSRF")
+	}
+	_, after, ok := strings.Cut(string(page), `name="consent" value="`)
+	if !ok {
+		t.Fatal("missing consent proof")
+	}
+	proof, _, _ := strings.Cut(after, `"`)
+	q.Set("consent", proof)
+	q.Set("decision", "allow_account")
 	q.Set("csrf", f.csrf)
 	_, res := f.request(t, "/oauth/authorize", formType, q.Encode(), true, 303)
 	location, err := res.Location()
@@ -234,10 +255,10 @@ func (c client) call(t *testing.T, name string, args obj) obj {
 
 func TestClientIdentity(t *testing.T) {
 	f := start(t)
-	dev := f.developer(t, f.grant(t, "Developer", "read write share append", f.project))
-	qa := f.reviewer(t, f.grant(t, "Reviewer", "read append", f.project))
+	dev := f.developer(t, f.grant(t, "Developer", "read write share append"))
+	qa := f.reviewer(t, f.grant(t, "Reviewer", "read append"))
 	a, b := dev.call(t, "agent_identity", obj{}), qa.call(t, "agent_identity", obj{})
-	if a["agent_id"] == nil || a["agent_id"] == b["agent_id"] || a["folder_id"] != f.project || b["folder_id"] != f.project || a["scope"] != "read write share append" || b["scope"] != "read append" {
+	if a["agent_id"] == nil || a["agent_id"] == b["agent_id"] || a["folder_id"] != "" || b["folder_id"] != "" || a["scope"] != "read write share append" || b["scope"] != "read append" {
 		t.Fatal("identity or scope mismatch")
 	}
 }

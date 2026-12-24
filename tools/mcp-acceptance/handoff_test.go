@@ -34,8 +34,8 @@ func (c client) ack(t *testing.T, id any, page obj) {
 
 func TestHandoff(t *testing.T) {
 	f := start(t)
-	dev := f.developer(t, f.grant(t, "Developer", "read write share append", f.project))
-	review := f.grant(t, "Reviewer", "read append", f.project)
+	dev := f.developer(t, f.grant(t, "Developer", "read write share append"))
+	review := f.grant(t, "Reviewer", "read append")
 	author := dev.call(t, "agent_identity", obj{})["agent_id"]
 	report := dev.call(t, "create_resource", obj{"filename": "report.json", "content": `{"passed":12,"total":12}`, "tags": []string{"build"}})
 	id := dev.call(t, "create_resource", obj{"filename": "discussion.md", "content": "交接📝\n"})["id"]
@@ -68,10 +68,10 @@ func TestHandoff(t *testing.T) {
 	if qa.call(t, "agent_identity", obj{})["agent_id"] != reviewer || page["text"] != first["text"] {
 		t.Fatal("redelivery after reconnect")
 	}
-	var task obj
-	must(t, json.Unmarshal([]byte(strings.TrimPrefix(page["text"].(string), "交接📝\n")), &task))
-	ref := obj{"resource": task["report"]}
-	snapshot := qa.call(t, "read_resource", obj{"resource": task["report"], "version": task["version"]})
+	var entry obj
+	must(t, json.Unmarshal([]byte(strings.TrimPrefix(page["text"].(string), "交接📝\n")), &entry))
+	ref := obj{"resource": entry["report"]}
+	snapshot := qa.call(t, "read_resource", obj{"resource": entry["report"], "version": entry["version"]})
 	var totals struct{ Passed, Total int }
 	must(t, json.Unmarshal([]byte(snapshot["text"].(string)), &totals))
 	if totals.Total != 12 || totals.Passed != totals.Total || snapshot["version"] != float64(1) || snapshot["current_version"] != float64(2) {
