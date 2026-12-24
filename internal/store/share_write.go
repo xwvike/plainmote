@@ -91,20 +91,7 @@ func (s *shareWrite) authorize(ctx context.Context, tx pgx.Tx) (string, error) {
 
 func (*shareWrite) protectHistory() bool { return true }
 
-func (s *shareWrite) prepare(ctx context.Context, tx pgx.Tx, head currentContent, at time.Time, data []byte) ([]byte, error) {
-	if err := s.spend(ctx, tx, head, head.Version+1); err != nil {
-		return nil, err
-	}
-	return s.entry(data, at), nil
-}
-
-var ErrShareWriteReserved = errors.New("resource reserved for another writer")
-
-func (s *shareWrite) spend(ctx context.Context, tx pgx.Tx, head currentContent, version int) error {
-	// An edit link cannot take over an assignment, even between leases.
-	if head.Assigned {
-		return ErrShareWriteReserved
-	}
+func (s *shareWrite) spend(ctx context.Context, tx pgx.Tx, version int) error {
 	var name string
 	err := tx.QueryRow(ctx, `UPDATE links SET used_count=used_count+1,last_used_at=clock_timestamp()
  WHERE id=$1 AND (max_uses=0 OR used_count<max_uses)

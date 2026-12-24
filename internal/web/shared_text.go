@@ -90,8 +90,6 @@ func (a *App) writeSharedText(w http.ResponseWriter, r *http.Request) {
 		a.apiFail(w, 400, "invalid_author", "expected a name of 1–48 characters starting with a letter or number")
 	case errors.Is(err, store.ErrNotFound):
 		a.apiFail(w, 404, "not_found", "link unavailable")
-	case errors.Is(err, store.ErrShareWriteReserved):
-		a.apiFail(w, 409, "conflict", "resource temporarily reserved")
 	case errors.Is(err, store.ErrVersionConflict) && matches != nil:
 		a.apiFail(w, 412, "precondition_failed", "resource changed")
 	case errors.Is(err, store.ErrVersionConflict), errors.Is(err, store.ErrAppendConflict):

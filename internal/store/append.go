@@ -29,11 +29,10 @@ type AppendResult struct {
 	Replayed bool  `json:"replayed"`
 }
 
-// Authorization (including revocation) applies even to retries. Only a new
-// receipt may consume a use, change a lease or add framing to the payload.
+// Authorize retries too. Only a new share append spends a link use
+// and adds a header to the text.
 type appendSource interface {
 	authorize(context.Context, pgx.Tx) (identity string, err error)
-	prepare(context.Context, pgx.Tx, currentContent, time.Time, []byte) ([]byte, error)
 	protectHistory() bool
 }
 
@@ -117,11 +116,11 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		if !now.After(head.VersionAt) {
 			now = head.VersionAt.Add(time.Microsecond)
 		}
-		if source != nil {
-			data, err = source.prepare(ctx, tx, head, now, data)
-			if err != nil {
+		if link, ok := source.(*shareWrite); ok {
+			if err := link.spend(ctx, tx, head.Version+1); err != nil {
 				return err
 			}
+			data = link.entry(data, now)
 		}
 		size := head.Size + int64(len(data))
 		if size > maxContent || size > maxAppendDocument {

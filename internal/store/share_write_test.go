@@ -257,17 +257,40 @@ func TestSharedPutDuringCompaction(t *testing.T) {
 	}
 }
 
-func TestReservedVersionRejectsSharedWritesBeforeSpending(t *testing.T) {
-	ctx := context.Background()
-	head := currentContent{Assigned: true, Version: 7}
-	s := &shareWrite{action: "append"}
-	if _, err := s.prepare(ctx, nil, head, head.VersionAt, []byte("tail")); !errors.Is(err, ErrShareWriteReserved) {
+func TestSharedWritesWithMCPReader(t *testing.T) {
+	d, u, r := testDatabase(t)
+	ctx := t.Context()
+	reader := testAgent(t, d, u, "read")
+	link, err := d.CreateShareWithPermission(ctx, u.ID, r.ID, "", 0, 2, "edit")
+	if err != nil {
 		t.Fatal(err)
 	}
-	s.action = "edit"
-	for _, version := range []int{7, 8} {
-		if err := s.spend(ctx, nil, head, version); !errors.Is(err, ErrShareWriteReserved) {
-			t.Fatal(err)
+	// An unconfirmed read must not block a write through an existing link.
+	page, err := d.ReadAgentPage(ctx, u.ID, r.ID, reader, 1024, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := uuid.NewString()
+	for _, retry := range []bool{false, true} {
+		got, err := d.AppendShared(ctx, link.Token, key, "", []byte("tail"), 1024, RequestMeta{})
+		if err != nil || got.Replayed != retry || got.Version != r.Version+1 {
+			t.Fatalf("append retry=%v: %+v %v", retry, got, err)
 		}
+	}
+	if _, err := d.AckAgentPage(ctx, u.ID, r.ID, reader, page.Ack); err != nil {
+		t.Fatal(err)
+	}
+	tail, err := d.ReadAgentPage(ctx, u.ID, r.ID, reader, 1024, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkSharedEntry(t, []byte(tail.Text), "", "tail")
+	// The replay left one use for the edit. A full replacement invalidates the old read position.
+	got, err := d.EditShared(ctx, link.Token, nil, []byte("new text"), 1024, RequestMeta{})
+	if err != nil || got.Version != r.Version+2 {
+		t.Fatalf("edit: %+v %v", got, err)
+	}
+	if _, err := d.AckAgentPage(ctx, u.ID, r.ID, reader, tail.Ack); !errors.Is(err, ErrResync) {
+		t.Fatalf("old acknowledgment after edit: %v", err)
 	}
 }

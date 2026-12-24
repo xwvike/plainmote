@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -30,8 +29,4 @@ func (w *agentWrite) authorize(ctx context.Context, tx pgx.Tx) (string, error) {
 
 func (w *agentWrite) protectHistory() bool {
 	return w.agent.access.FolderID != "" || !w.agent.access.Has(OAuthScopeWrite)
-}
-
-func (w *agentWrite) prepare(ctx context.Context, tx pgx.Tx, head currentContent, at time.Time, data []byte) ([]byte, error) {
-	return data, nil
 }
