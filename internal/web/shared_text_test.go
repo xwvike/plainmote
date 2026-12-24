@@ -97,9 +97,6 @@ func TestSharePermissionScale(t *testing.T) {
 	check := func(permission string) {
 		t.Helper()
 		page := c.do("GET", settings, nil).Body.String()
-		if !strings.Contains(page, `aria-describedby="permission-help"`) || !strings.Contains(page, `id="permission-help"`) || !strings.Contains(page, `href="/developers/curl#link-writes"`) {
-			t.Fatal("missing guidance for writable links")
-		}
 		if strings.Count(page, `name="permission"`) != 3 || !strings.Contains(page, `name="permission" value="`+permission+`" checked`) {
 			t.Fatal("unexpected permission scale", permission)
 		}

@@ -1013,6 +1013,11 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  const openCrumbMore = document.querySelector(".fb-crumb-more[open]");
+  if (openCrumbMore && !openCrumbMore.contains(event.target)) {
+    openCrumbMore.open = false;
+  }
+
   const closeBtn = event.target.closest("[data-dlg-close]");
   if (closeBtn) {
     closeBtn.closest("dialog")?.close();
@@ -1040,9 +1045,10 @@ document.addEventListener("click", (event) => {
     return;
   }
 
-  const crumbLink = event.target.closest("a.fb-crumb-item");
+  const crumbLink = event.target.closest("a.fb-crumb-item, a.fb-crumb-menu-item");
   if (crumbLink && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
     event.preventDefault();
+    if (openCrumbMore) openCrumbMore.open = false;
     navigateFolder(crumbLink.href, true);
     return;
   }
@@ -1297,12 +1303,83 @@ window.addEventListener("popstate", () => {
 document.addEventListener("scroll", closeMenu, { capture: true, passive: true });
 window.addEventListener("resize", closeMenu, { passive: true });
 
+let crumbObserver = null;
+let lastCrumbWidth = -1;
+
+// Collapse only the oldest middle path segments that do not fit in the
+// available breadcrumb width, keeping root and as many trailing segments
+// visible as space allows.
+function fitBreadcrumbs(force = false) {
+  const crumb = document.querySelector("[data-fb-crumb]");
+  if (!crumb) return;
+  const width = Math.round(crumb.clientWidth);
+  if (!force && width === lastCrumbWidth) return;
+  lastCrumbWidth = width;
+
+  const more = crumb.querySelector(".fb-crumb-more");
+  const moreSep = crumb.querySelector(".fb-crumb-more-sep");
+  const menu = more?.querySelector(".fb-crumb-menu");
+  const seps = [...crumb.querySelectorAll("[data-crumb-sep]")];
+  const links = [...crumb.querySelectorAll("[data-crumb-link]")];
+  if (!more || !moreSep || !menu || links.length < 2) return;
+
+  for (const el of seps) el.hidden = false;
+  for (const el of links) el.hidden = false;
+  more.hidden = true;
+  more.open = false;
+  moreSep.hidden = true;
+  menu.replaceChildren();
+
+  crumb.classList.add("is-measuring");
+  try {
+    if (crumb.scrollWidth <= crumb.clientWidth + 1) return;
+
+    const rootIcon = crumb.querySelector(".fb-crumb-root svg");
+    moreSep.hidden = false;
+    more.hidden = false;
+
+    for (let i = 0; i < links.length - 1; i++) {
+      seps[i].hidden = true;
+      links[i].hidden = true;
+
+      const item = document.createElement("a");
+      item.className = "fb-crumb-menu-item";
+      item.href = links[i].getAttribute("href") || "";
+      const label = links[i].textContent.trim();
+      item.title = label;
+      item.setAttribute("role", "menuitem");
+      if (rootIcon) item.append(rootIcon.cloneNode(true));
+      const text = document.createElement("span");
+      text.textContent = label;
+      item.append(text);
+      menu.append(item);
+
+      if (crumb.scrollWidth <= crumb.clientWidth + 1) break;
+    }
+  } finally {
+    crumb.classList.remove("is-measuring");
+  }
+}
+
+function observeBreadcrumbs() {
+  crumbObserver?.disconnect();
+  lastCrumbWidth = -1;
+  const crumb = document.querySelector("[data-fb-crumb]");
+  if (!crumb) return;
+  fitBreadcrumbs(true);
+  if ("ResizeObserver" in window) {
+    crumbObserver = new ResizeObserver(() => fitBreadcrumbs(false));
+    crumbObserver.observe(crumb);
+  }
+}
+
 document.addEventListener("plainmote:resource-results", () => {
   cancelPendingBatch();
   closeMenu();
   setSelected(null);
   syncReturnInputs();
   observeLoadMore();
+  observeBreadcrumbs();
 });
 
 async function openLinkedResource(id) {
@@ -1314,4 +1391,5 @@ async function openLinkedResource(id) {
 }
 
 observeLoadMore();
+observeBreadcrumbs();
 if (dlgSheet?.dataset.openResource) openLinkedResource(dlgSheet.dataset.openResource);
