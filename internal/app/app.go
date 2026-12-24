@@ -87,7 +87,6 @@ func Run() error {
 		CloudflareLocation: cfg.VisitorLocation == config.LocationCloudflare,
 		RegistrationMode:   cfg.RegistrationMode,
 		AnonymousEnabled:   cfg.AnonymousEnabled,
-		AppendAPI:          cfg.AppendAPI,
 		MCPCollaboration:   cfg.MCPCollaboration,
 		DevLogin:           cfg.DevLogin,
 		LogRetention:       cfg.LogRetention,

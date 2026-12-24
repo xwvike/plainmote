@@ -72,11 +72,6 @@ func TestEveryReaderSeesTheWholeResource(t *testing.T) {
 		t.Fatalf("ListResources: %v %v", listed, err)
 	}
 	check("ListResources", listed[0])
-	api, err := db.APIResources(ctx, user.ID, "", "")
-	if err != nil || len(api) != 1 {
-		t.Fatalf("APIResources: %v %v", api, err)
-	}
-	check("APIResources", api[0])
 	resolved, err := db.ResolveResources(ctx, user.ID, resource.ID)
 	if err != nil || len(resolved) != 1 {
 		t.Fatalf("ResolveResources: %v %v", resolved, err)

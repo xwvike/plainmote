@@ -157,8 +157,7 @@ Optional:
 | `PLAINMOTE_TRUSTED_PROXIES` | empty | Trusted proxy IPs or CIDRs, comma-separated (section 5) |
 | `PLAINMOTE_VISITOR_LOCATION` | empty | `cloudflare` records visitors' approximate location in the access history from Cloudflare's location headers (section 5) |
 | `PLAINMOTE_SESSION_TTL` | `720h` | Sign-in session lifetime |
-| `PLAINMOTE_APPEND_API` | `false` | Allow personal token append and incremental read requests. |
-| `PLAINMOTE_MCP_COLLABORATION` | `false` | Enable MCP file collaboration independently of the personal token API. See [MCP](mcp.md). |
+| `PLAINMOTE_MCP_COLLABORATION` | `false` | Enable MCP file collaboration. See [MCP](mcp.md). |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | Merge idle append tails in the background. |
 | `PLAINMOTE_INLINE_TEXT` | `false` | Store newly written nonempty UTF-8 text up to 64 KiB in PostgreSQL. Read the rollback notes below first. |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | Size limit for one piece of content |
@@ -234,7 +233,7 @@ List in `PLAINMOTE_TRUSTED_PROXIES` only the proxies that connect to the service
 In Cloudflare, also:
 
 1. Rate-limit writes to paths beginning with `/paste` (including `/paste/encrypted`). This is required when anonymous sharing is on.
-2. Rate-limit `/api/v1/`, `/oauth/register`, `/oauth/token` and `/mcp`. The service already limits these per IP (an IPv6 client by its /64) and per token/authorization; a limit at the entry point stops the traffic before it reaches the service.
+2. Rate-limit `/oauth/register`, `/oauth/token` and `/mcp`. The service already limits these per IP (an IPv6 client by its /64) and per MCP grant; a limit at the entry point stops the traffic before it reaches the service.
 3. Rate-limit `/d/*` if needed, but never enable `Cache Everything`.
 4. Keep the `Cache-Control: no-store` the service sends, so that no edge cache can bypass revocations and use limits.
 5. Do not also publish the container port to the internet; that would be an entry point around the tunnel and the rate limits.
@@ -260,7 +259,7 @@ The schema carries no backward compatibility guarantee yet. Once the new version
 - On SIGTERM, the service takes at most 10 seconds to shut down HTTP; Compose allows 15 seconds to exit.
 - Each process keeps at most max(4, number of CPUs) PostgreSQL connections; set `pool_max_conns` in `DATABASE_URL` to change it, such as `?pool_max_conns=10`.
 - The service provides no edge protection; rules against abuse of anonymous writes and public delivery belong at the entry point. `/d/*`, the sign-in pages and resource pages must not be cached by a CDN.
-- Replicas must share PostgreSQL, S3/R2 and the same `PLAINMOTE_TOKEN_KEY`. This state is held only in a single process's memory: the rate-limit counts of every API and of quick shares made without an account, the admin API's authentication failure counts, and the nonces of admin requests already used. With several replicas, rate limits are therefore counted per replica, and a signed admin request could be replayed to another replica within its validity window. If several replicas are needed, add rate limits at the entry point and route `/_admin/` to a single replica.
+- Replicas must share PostgreSQL, S3/R2 and the same `PLAINMOTE_TOKEN_KEY`. This state is held only in a single process's memory: rate limits for MCP, link writes and anonymous quick shares, the admin API's authentication failure counts, and the nonces of admin requests already used. With several replicas, rate limits are therefore counted per replica, and a signed admin request could be replayed to another replica within its validity window. If several replicas are needed, add rate limits at the entry point and route `/_admin/` to a single replica.
 
 ## 8. Time
 
@@ -321,20 +320,26 @@ Up to 200,000 receipts are retained globally across merges. New appends at capac
 
 #### Optional background compaction
 
-Set `PLAINMOTE_APPEND_COMPACTION=true` after upgrading all instances. This defaults off independently of the append API. The worker targets a single host with 2 GiB of RAM and 20 GiB of disk. See [local measurements](storage-load.md).
+Set `PLAINMOTE_APPEND_COMPACTION=true` after upgrading all instances. This defaults off independently of MCP collaboration. The worker targets a single host with 2 GiB of RAM and 20 GiB of disk. See [local measurements](storage-load.md).
 
 - Claim at most one head or history snapshot per minute across instances. Merge after five idle minutes at 512 entries or 256 KiB, or after 24 idle hours for smaller tails. Skip trash, suspended accounts, takedowns, sealed files and quick shares. Trash still counts. Continuous writers may hit capacity and need to pause.
 - With inline mode enabled, eligible results up to 64 KiB stay in PostgreSQL. Otherwise rewrite the complete object and verify by reading it back. Recheck state and revision before publishing. Conflicts leave newer writes intact. Links, timestamps, revisions and cursors stay valid. In-flight reads have two minutes to resume through the old key.
 - Each pass has a 45 second context and a 500 ms publication lock timeout. On error the instance waits five minutes. Check service logs for `append compaction`. Turn the flag off and restart to stop scheduling. Monitor disk, WAL and backups even after merges. Database space may only become available for reuse internally.
 
-Writable share links can append even with `PLAINMOTE_APPEND_API=false`. Before migrating back to object storage, stop accepting all writes, including share POST and PUT, and drain in-flight requests on every instance.
+Writable share links can append even when MCP collaboration is disabled. Before migrating back to object storage, stop accepting all writes, including share POST and PUT, and drain in-flight requests on every instance.
 
 #### Downgrade
 
-Disable MCP file collaboration, compaction, append API and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
+Disable MCP file collaboration, compaction and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
 
 ### MCP account access
 
 New grants apply across the account. Existing folder grants keep their original boundaries without a migration. Use the same `PLAINMOTE_TOKEN_KEY` on all instances and drain old instances before switching consent traffic. If a form is rejected during rollout, restart authorization from the app. The new handler never treats an old form as approval for the entire account.
 
 Disabling collaboration leaves ordinary MCP tools available. Before downgrading to a release without folder support, review public links issued under legacy folder grants and revoke any that should no longer work. See [account access](mcp.md#account-access).
+
+### Upgrading from personal access tokens
+
+This release removes `/api/v1/`. Requests return 404. Review scripts that use personal access tokens. For individual files, use [share links](share-links.md). Manage the account’s files on the web or through [MCP](mcp.md). Remove `PLAINMOTE_APPEND_API` from the environment and keep `PLAINMOTE_TOKEN_KEY`.
+
+Back up the database and stop all old instances before starting the new release. Startup drops the `api_tokens` table and its credentials. Old instances depend on that table. Rolling back the image alone cannot restore the tokens. MCP grants, web sessions, share links and signed `/_admin/v1/` requests remain independent.

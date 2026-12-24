@@ -220,13 +220,13 @@ func TestMCPAuthorization(t *testing.T) {
 	if _, err := db.ResourceForOwner(grantCtx, alice.ID, file.ID); err != nil {
 		t.Fatal(err)
 	}
-	// Not a token for the HTTP API.
+	// The retired HTTP endpoint must stay unavailable even with an MCP token.
 	request := httptest.NewRequest(http.MethodGet, "https://cfg.test/api/v1/me", nil)
 	request.Header.Set("Authorization", "Bearer "+access)
 	apiResponse := httptest.NewRecorder()
 	app.handler.ServeHTTP(apiResponse, request)
-	if apiResponse.Code != http.StatusUnauthorized {
-		t.Fatalf("an MCP token reached the CLI API: %d", apiResponse.Code)
+	if apiResponse.Code != http.StatusNotFound {
+		t.Fatalf("retired endpoint returned: %d", apiResponse.Code)
 	}
 
 	if response, body := tokenCall(app, exchange); response.Code != http.StatusBadRequest || body["error"] != "invalid_grant" {
@@ -255,9 +255,9 @@ func TestMCPAuthorization(t *testing.T) {
 		t.Fatalf("refresh: %d %v", response.Code, refreshed)
 	}
 	devices := client.do(http.MethodGet, accountDevicesPath, nil).Body.String()
-	if strings.Contains(devices, "edit_app=") || !strings.Contains(devices, "Entire account · Read") ||
+	if strings.Contains(devices, "edit_app=") || strings.Contains(devices, "Entire account") ||
 		!strings.Contains(devices, "Test App") || !strings.Contains(devices, "revoke_app=") {
-		t.Fatal("the authorized apps page does not list the app")
+		t.Fatal("the authorized apps page does not list the app cleanly")
 	}
 	if response := call(app, http.MethodPost, oauthRevokePath, "application/x-www-form-urlencoded",
 		url.Values{"token": {refreshed["refresh_token"].(string)}, "client_id": {clientID}}.Encode()); response.Code != http.StatusOK {
@@ -407,7 +407,7 @@ func TestAppRevocationStaysWithinTheAccount(t *testing.T) {
 	if page := bobClient.do(http.MethodGet, accountDevicesPath+"?revoke_app="+grants[0].ID, nil).Body.String(); strings.Contains(page, "Alice&#39;s App") || strings.Contains(page, "Alice's App") {
 		t.Fatal("bob's page shows alice's app")
 	}
-	bobClient.do(http.MethodPost, accountTokensPath, url.Values{"csrf": {bobClient.csrf}, "action": {"revoke_app"}, "grant": {grants[0].ID}})
+	bobClient.do(http.MethodPost, accountRevokeAppPath, url.Values{"csrf": {bobClient.csrf}, "action": {"revoke_app"}, "grant": {grants[0].ID}})
 	if grants, _ := db.ListOAuthGrants(ctx, alice.ID, now); len(grants) != 1 {
 		t.Fatal("bob revoked alice's app")
 	}

@@ -56,7 +56,7 @@ func (a *App) handleAccountKeyring(w http.ResponseWriter, r *http.Request) {
 			a.serverError(w, "read keyring", err)
 			return
 		}
-		a.writeAPI(w, http.StatusOK, keyringJSON(keyring))
+		a.writeJSON(w, http.StatusOK, keyringJSON(keyring))
 		return
 	case http.MethodPost:
 	default:
@@ -120,7 +120,7 @@ func (a *App) handleAccountKeyring(w http.ResponseWriter, r *http.Request) {
 		text, status := a.writeErrorText("write keyring", err)
 		a.keyringFail(w, status, "refused", localizePageError(locale, text))
 	default:
-		a.writeAPI(w, http.StatusOK, keyringJSON(keyring))
+		a.writeJSON(w, http.StatusOK, keyringJSON(keyring))
 	}
 }
 

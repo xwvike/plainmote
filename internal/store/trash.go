@@ -21,7 +21,7 @@ func (d *Store) TrashResource(ctx context.Context, ownerID, id string, now time.
 	return d.trashResource(ctx, ownerID, id, now, false)
 }
 
-// TrashPlainResource applies the API and MCP restriction under the same lock as deletion.
+// TrashPlainResource applies the MCP restriction under the same lock as deletion.
 func (d *Store) TrashPlainResource(ctx context.Context, ownerID, id string, now time.Time) (int, error) {
 	return d.trashResource(ctx, ownerID, id, now, true)
 }

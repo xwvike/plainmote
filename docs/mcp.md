@@ -125,7 +125,7 @@ A request over a limit is answered `429`.
 
 One app can append log entries while another reads just the additions. PlainMote saves the confirmed read position for each grant, instance and file. Acknowledging a page only advances that position. Other clients can still read and write the file. Each app decides when to connect and how to process the text.
 
-After upgrading every instance, enable `PLAINMOTE_MCP_COLLABORATION=true` to opt in. Personal-token appends and background compaction have independent switches. Before downgrading, also disable MCP file collaboration and follow the [merge procedure](deployment.md).
+After upgrading every instance, enable `PLAINMOTE_MCP_COLLABORATION=true` to opt in. Background compaction has its own switch. Before downgrading, also disable MCP file collaboration and follow the [merge procedure](deployment.md).
 
 Give each app its own grant for independent revocation and reading positions. Request `append` to add text, `read` to read it or `read append` for both. Avoid giving an app that only appends text the `write` scope, which allows full replacements. Links created via MCP start read-only and reflect appended text. The append scope grants no permission to change link access.
 

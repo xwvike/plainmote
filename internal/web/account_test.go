@@ -57,7 +57,7 @@ func TestAccountPageIsReachableFromTheTopBar(t *testing.T) {
 	}
 	page := client.do(http.MethodGet, "/account", nil)
 	body := page.Body.String()
-	for _, link := range []string{`href="/account/sign-in"`, `href="/account/security"`, `href="/account/devices"`, `href="/account/data"`, `href="/developers/mcp"`, `href="/developers/api"`} {
+	for _, link := range []string{`href="/account/sign-in"`, `href="/account/security"`, `href="/account/devices"`, `href="/account/data"`, `href="/developers/mcp"`, `href="/developers/curl"`} {
 		if page.Code != http.StatusOK || !strings.Contains(body, link) {
 			t.Fatalf("account page: %d, the side navigation lacks %s", page.Code, link)
 		}
@@ -301,7 +301,7 @@ func TestUntitledNamesFollowTheReadersLanguage(t *testing.T) {
 	}
 }
 
-func TestAccountTokensRejectsOversizedBody(t *testing.T) {
+func TestRevokeAppRejectsOversizedBody(t *testing.T) {
 	db, user, _ := testDatabase(t)
 	client := signedIn(t, db, user)
 
@@ -311,10 +311,10 @@ func TestAccountTokensRejectsOversizedBody(t *testing.T) {
 		contentType string
 		body        string
 	}{
-		{"urlencoded", "application/x-www-form-urlencoded", "csrf=" + client.csrf + "&action=create&name=" + big},
+		{"urlencoded", "application/x-www-form-urlencoded", "csrf=" + client.csrf + "&action=revoke_app&grant=" + big},
 		{"multipart", "multipart/form-data; boundary=bound", "--bound\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n" + client.csrf + "\r\n--bound\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n" + big + "\r\n--bound--\r\n"},
 	} {
-		req := httptest.NewRequest(http.MethodPost, "https://cfg.test"+accountTokensPath, strings.NewReader(tc.body))
+		req := httptest.NewRequest(http.MethodPost, "https://cfg.test"+accountRevokeAppPath, strings.NewReader(tc.body))
 		req.Header.Set("Content-Type", tc.contentType)
 		req.AddCookie(&http.Cookie{Name: sessionCookie, Value: client.session})
 		req.AddCookie(&http.Cookie{Name: csrfCookie, Value: client.csrf})

@@ -263,7 +263,7 @@ func (a *App) handlePaste(w http.ResponseWriter, r *http.Request) {
 
 	if !wantsHTML(r) {
 		if wantsUploadJSON(r) {
-			a.writeAPI(w, http.StatusCreated, map[string]string{"location": pasteResultPrefix + resource.ID})
+			a.writeJSON(w, http.StatusCreated, map[string]string{"location": pasteResultPrefix + resource.ID})
 			return
 		}
 		// A terminal gets the address and nothing else, so it can be piped on
@@ -275,7 +275,7 @@ func (a *App) handlePaste(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wantsUploadJSON(r) {
-		a.writeAPI(w, http.StatusCreated, map[string]string{"location": pasteResultPrefix + resource.ID})
+		a.writeJSON(w, http.StatusCreated, map[string]string{"location": pasteResultPrefix + resource.ID})
 		return
 	}
 	http.Redirect(w, r, pasteResultPrefix+resource.ID, http.StatusSeeOther)
@@ -544,7 +544,7 @@ func (a *App) refusePaste(w http.ResponseWriter, r *http.Request, content, filen
 func (a *App) refusePasteWith(w http.ResponseWriter, r *http.Request, content, filename, ttl, message string, status int) {
 	if wantsUploadJSON(r) {
 		w.Header().Add("Vary", "Accept-Language")
-		a.writeAPI(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, message)})
+		a.writeJSON(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, message)})
 		return
 	}
 	if !wantsHTML(r) {

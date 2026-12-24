@@ -244,17 +244,6 @@ func TestInlineTextRequiresOptIn(t *testing.T) {
 	}
 }
 
-func TestAppendAPIOptIn(t *testing.T) {
-	setRequiredEnvironment(t)
-	for _, s := range []string{"", "false", "true", "bad"} {
-		t.Setenv("PLAINMOTE_APPEND_API", s)
-		cfg, err := Load()
-		if (err != nil) != (s == "bad") || cfg.AppendAPI != (s == "true") {
-			t.Fatalf("flag %q: enabled=%v err=%v", s, cfg.AppendAPI, err)
-		}
-	}
-}
-
 func TestAppendCompactionOptIn(t *testing.T) {
 	setRequiredEnvironment(t)
 	for _, s := range []string{"", "false", "true", "bad"} {
@@ -268,11 +257,10 @@ func TestAppendCompactionOptIn(t *testing.T) {
 
 func TestMCPCollaborationOptIn(t *testing.T) {
 	setRequiredEnvironment(t)
-	t.Setenv("PLAINMOTE_APPEND_API", "false")
 	for _, s := range []string{"", "true", "false", "bad"} {
 		t.Setenv("PLAINMOTE_MCP_COLLABORATION", s)
 		cfg, err := Load()
-		if (err != nil) != (s == "bad") || cfg.MCPCollaboration != (s == "true") || cfg.AppendAPI {
+		if (err != nil) != (s == "bad") || cfg.MCPCollaboration != (s == "true") {
 			t.Fatal(s, err)
 		}
 	}

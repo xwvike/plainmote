@@ -6,29 +6,7 @@ import (
 	"strings"
 )
 
-// APIListLimit is the most resources one listing returns to the command line.
-const APIListLimit = 500
-
-// APIResources lists an account's resources for the command line, with what
-// it shows and needs to pick one: size, version, type. query narrows by name
-// or filename and tag to those carrying it, as the resource list does.
-func (d *Store) APIResources(ctx context.Context, ownerID, query, tag string) ([]Resource, error) {
-	if !validUUIDs(ownerID) {
-		return nil, ErrNotFound
-	}
-	query = strings.TrimSpace(query)
-	pattern := "%" + escapeLikePattern(query) + "%"
-	var tags []string
-	if tag = strings.TrimSpace(tag); tag != "" {
-		tags = []string{tag}
-	}
-	return d.apiResources(ctx, `
-WHERE `+resourceFilterSQL+`
-ORDER BY r.updated_at DESC, r.id
-LIMIT $6`, ownerID, query, pattern, "", tags, APIListLimit)
-}
-
-// ResolveResources finds what a reference typed on the command line can mean:
+// ResolveResources finds what a resource reference can mean:
 // a full id, an id prefix of at least six characters, or an exact name or
 // filename. Every match comes back, so a reference that names two resources
 // is reported as ambiguous instead of picking one.
@@ -46,7 +24,7 @@ func (d *Store) ResolveResources(ctx context.Context, ownerID, ref string) ([]Re
 	}
 	params := []any{ownerID, ref, prefix}
 	clause := projectClause(ctx, &params)
-	return d.apiResources(ctx, `
+	return d.matchingResources(ctx, `
 WHERE r.owner_id = $1 AND (r.id::text = lower($2) OR ($3 <> '' AND r.id::text LIKE $3 ESCAPE '\') OR r.name = $2 OR r.filename = $2)
   AND `+liveResource+clause+`
 ORDER BY r.updated_at DESC, r.id
@@ -62,7 +40,7 @@ func isIDPrefix(value string) bool {
 	return true
 }
 
-func (d *Store) apiResources(ctx context.Context, where string, args ...any) ([]Resource, error) {
+func (d *Store) matchingResources(ctx context.Context, where string, args ...any) ([]Resource, error) {
 	rows, err := d.db.Query(ctx, `
 SELECT `+resourceColumns+`
 FROM resources r

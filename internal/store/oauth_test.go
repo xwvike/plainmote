@@ -217,12 +217,9 @@ func TestOAuthTokensStayWithTheirOwnerAndKind(t *testing.T) {
 	if user, access, err := db.OAuthAccessUser(ctx, bobTokens.AccessToken, "", now); err != nil || user.ID != bob.ID || !access.Has(OAuthScopeShare) {
 		t.Fatalf("bob's token reads as %+v %+v", user, access)
 	}
-	// A refresh token is not an access token, and neither is a CLI token.
+	// A refresh token is not an access token.
 	if _, _, err := db.OAuthAccessUser(ctx, aliceTokens.RefreshToken, "", now); !errors.Is(err, ErrNotFound) {
 		t.Fatal("a refresh token was taken as an access token")
-	}
-	if _, _, err := db.TokenUser(ctx, aliceTokens.AccessToken, "", now); !errors.Is(err, ErrNotFound) {
-		t.Fatal("an MCP token was taken by the command line's interface")
 	}
 	if _, _, err := db.OAuthAccessUser(ctx, aliceTokens.AccessToken, "", now.Add(OAuthAccessLifetime+time.Minute)); !errors.Is(err, ErrNotFound) {
 		t.Fatal("an access token outlived its hour")

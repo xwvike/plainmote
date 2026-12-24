@@ -14,20 +14,14 @@ import (
 
 const developersPath = "/developers"
 
-// developerPages are the pages for someone connecting tools or AI apps, in the
-// order the side navigation lists them: the MCP server, the HTTP API, and
-// quick shares with curl where the deployment takes them.
+// Share links work with curl even when anonymous quick shares are disabled.
 func (a *App) developerPages() []string {
-	pages := []string{"mcp", "api"}
-	if a.cfg.AnonymousEnabled {
-		pages = append(pages, "curl")
-	}
-	return pages
+	return []string{"mcp", "curl"}
 }
 
 // developersMovedPages are earlier addresses of a developer page: the page
 // for AI assistants became the MCP server's, which kept its llms.txt part.
-var developersMovedPages = map[string]string{"ai": "mcp"}
+var developersMovedPages = map[string]string{"ai": "mcp", "api": "curl"}
 
 // handleDevelopers serves /developers/<page>; /developers itself leads to
 // the first. The pages are found by search where the deployment has public
@@ -65,9 +59,6 @@ func (a *App) handleDevelopers(w http.ResponseWriter, r *http.Request) {
 		data.User, data.SignedIn, data.CSRF = user, true, csrfValue(r)
 	}
 	switch page {
-	case "api":
-		data.AppendAPI = a.cfg.AppendAPI
-		data.APIDocsURL = apiDocsURL(a.cfg.SourceURL, locale)
 	case "curl":
 		data.PasteTTL = pasteDefaultTTL
 		data.MaxPaste = store.AnonymousMaxBytes
@@ -76,20 +67,6 @@ func (a *App) handleDevelopers(w http.ResponseWriter, r *http.Request) {
 		data.MCPClients = mcpClients(a.mcpResource(r))
 	}
 	a.renderTemplate(w, r, http.StatusOK, "developers.html", data)
-}
-
-// apiDocsURL is the API reference in the source, where the source is on
-// GitHub and so its address is known; elsewhere the page goes without.
-func apiDocsURL(source, locale string) string {
-	parsed, err := url.Parse(source)
-	if err != nil || parsed.Scheme != "https" || parsed.Host != "github.com" {
-		return ""
-	}
-	file := "api.md"
-	if strings.HasPrefix(locale, "zh") {
-		file = "api.zh-CN.md"
-	}
-	return strings.TrimRight(source, "/") + "/blob/main/docs/" + file
 }
 
 // mcpClient is one app on the MCP server page: how to add the server to it,

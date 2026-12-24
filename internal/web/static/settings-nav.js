@@ -9,8 +9,8 @@ const ACCOUNT_PATHS = new Set([
   "/account/data",
   "/account/trash",
 ]);
-const DEV_PATH_RE = /^(?:\/(?:zh-cn|zh-tw|ja|fr|de|en))?\/developers\/(?:mcp|api|curl)$/i;
-const ACTION_PARAMS = ["delete", "revoke", "revoke_app", "new_token", "purge", "empty"];
+const DEV_PATH_RE = /^(?:\/(?:zh-cn|zh-tw|ja|fr|de|en))?\/developers\/(?:mcp|curl)$/i;
+const ACTION_PARAMS = ["delete", "revoke_app", "purge", "empty"];
 
 function isSettingsURL(url) {
   if (url.origin !== window.location.origin) return false;

@@ -130,7 +130,7 @@ ALTER TABLE resources ADD COLUMN IF NOT EXISTS sealed_meta BYTEA;
 -- The labels its owner put on a resource, in plain text even on an encrypted
 -- one. One spelling per account: a tag differing only in case is the same tag.
 ALTER TABLE resources ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}';
--- A resource moved to the trash: invisible to lists, links, CLI and MCP,
+-- A resource moved to the trash: invisible to lists, links and MCP,
 -- kept for TrashRetention so its owner can restore it, and still counted
 -- toward the account's quota until it is permanently deleted or ages out.
 ALTER TABLE resources ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
@@ -232,7 +232,7 @@ ALTER TABLE links ADD COLUMN IF NOT EXISTS terms_at TIMESTAMPTZ;
 ALTER TABLE links ADD COLUMN IF NOT EXISTS sealed_key BYTEA;
 ALTER TABLE links ADD COLUMN IF NOT EXISTS owner_key BYTEA;
 -- The MCP app a link was made by, as it was named when it made it; empty for
--- a link made on the site or from the command line.
+-- a link the owner created on the site.
 ALTER TABLE links ADD COLUMN IF NOT EXISTS created_by_app TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS links_resource_idx ON links(resource_id);
 
@@ -257,8 +257,8 @@ UPDATE resources SET name = '' WHERE name IN ('未命名资源', '匿名内容')
 -- browser, wrapped twice - by the key the master password derives and by the
 -- recovery key - and the salt and cost of that derivation. Neither the
 -- password, the recovery key nor the account key itself ever reaches here;
--- what is kept is only good for unwrapping with one of them, in a browser or
--- the command line. version moves with every change, so two devices cannot
+-- what is kept is only good for unwrapping with one of them, in a browser.
+-- The version changes on every update, so two devices cannot
 -- overwrite each other. lock_minutes is how long an unlocked browser keeps the
 -- key while idle.
 CREATE TABLE IF NOT EXISTS keyrings (
@@ -420,28 +420,9 @@ ALTER TABLE admin_audit ADD COLUMN IF NOT EXISTS detail JSONB;
 CREATE INDEX IF NOT EXISTS admin_audit_at_idx ON admin_audit(at DESC);
 CREATE INDEX IF NOT EXISTS admin_audit_target_idx ON admin_audit(target_id, at DESC);
 
--- Personal access tokens for the HTTP API. Only the hash is kept: the token
--- itself is shown once on creation and never stored. scope is 'read' or
--- 'write'; expires_at is NULL when the token does not expire.
-CREATE TABLE IF NOT EXISTS api_tokens (
-  id UUID PRIMARY KEY,
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  token_hash TEXT NOT NULL UNIQUE,
-  scope TEXT NOT NULL,
-  device_name TEXT NOT NULL DEFAULT '',
-  device_os TEXT NOT NULL DEFAULT '',
-  client_version TEXT NOT NULL DEFAULT '',
-  created_at TIMESTAMPTZ NOT NULL,
-  expires_at TIMESTAMPTZ,
-  last_used_at TIMESTAMPTZ,
-  last_used_ip TEXT NOT NULL DEFAULT ''
-);
-ALTER TABLE api_tokens ALTER COLUMN expires_at DROP NOT NULL;
-CREATE INDEX IF NOT EXISTS api_tokens_user_idx ON api_tokens(user_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS api_tokens_expiry_idx ON api_tokens(expires_at) WHERE expires_at IS NOT NULL;
-
--- Device authorization grants are no longer used now that API tokens are
--- created directly in account settings.
+-- Retire personal credentials, including non-expiring tokens. MCP uses
+-- separate OAuth grants and tokens.
+DROP TABLE IF EXISTS api_tokens;
 DROP TABLE IF EXISTS device_grants;
 
 -- The authorization server for MCP clients (OAuth 2.1). A client is either

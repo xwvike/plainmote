@@ -873,13 +873,6 @@ body.modal-share .acts { gap: 10px; }
 .dlg .field input:not([type="radio"]):not([type="checkbox"]), .dlg .field select { width: 100%; box-sizing: border-box; }
 .dlg .err:empty, .dlg .hint:empty { display: none; }
 .dlg .check { display: flex; align-items: center; gap: 9px; font-size: 13px; }
-.token-scopes { display: grid; gap: 8px; }
-.token-scope { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--field); cursor: pointer; transition: border-color .14s, background .14s; }
-.token-scope:has(input:checked) { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 6%, var(--panel)); }
-.token-scope input[type="radio"] { width: 14px; height: 14px; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
-.token-scope > span { flex: 1; display: grid; gap: 2px; min-width: 0; }
-.token-scope b { font-size: 13px; font-weight: 600; color: var(--ink); }
-.token-scope small { font-size: 12px; color: var(--ink3); line-height: 1.45; }
 .first-run-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 2px; }
 .rk { display: block; padding: 12px 14px; border: 1px solid var(--term-line); border-radius: var(--r); background: var(--term); color: var(--term-ink); font: 500 13.5px/1.8 var(--mono); letter-spacing: .04em; overflow-wrap: anywhere; user-select: all; }
 .rk-acts { display: flex; gap: 8px; margin: 0; }
@@ -2264,13 +2257,9 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 .more-body .points { margin-top: 8px; }
 .first-run { justify-items: start; gap: 10px; padding: 24px 20px; }
 .first-run > b { font-size: 14px; font-weight: 600; }
-ol.steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0; padding: 0; list-style: none; counter-reset: step; font-size: 13px; }
-ol.steps > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; min-width: 0; counter-increment: step; }
-ol.steps > li > p { color: var(--ink2); }
-ol.steps > li > p::before { content: counter(step) "."; display: inline-block; min-width: 18px; font: 600 12px var(--mono); color: var(--accent); }
-.api-table th { background: var(--panel); font-weight: 500; color: var(--ink3); }
-.api-table td.mono { font: 400 12px var(--mono); white-space: nowrap; }
-.api-table td:last-child { color: var(--ink2); }
+.tool-table th { background: var(--panel); font-weight: 500; color: var(--ink3); }
+.tool-table td.mono { font: 400 12px var(--mono); white-space: nowrap; }
+.tool-table td:last-child { color: var(--ink2); }
 .ex { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; min-width: 0; }
 .ex > p { font-size: 13px; color: var(--ink2); }
 @media (max-width: 760px) {

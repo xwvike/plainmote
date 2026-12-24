@@ -142,7 +142,6 @@ func (a *App) templateSet() *template.Template {
 		"join":               strings.Join,
 		"add":                func(a, b int) int { return a + b },
 		"grantSource":        grantSource,
-		"grantScope":         grantScope,
 		"trashPurgeAt":       trashPurgeAt,
 		"fileKind":           fileKindForResource,
 		"markdownPreview":    markdownPreview,
@@ -668,15 +667,6 @@ func (a *App) basePageWithError(r *http.Request, user User, message string) page
 	data := a.basePage(r, user)
 	data.Error = message
 	return data
-}
-
-// Use the owner’s language for the authorized app’s permissions.
-func grantScope(locale, scope string) string {
-	names := strings.Fields(scope)
-	for i, name := range names {
-		names[i] = translate(locale, "grant_"+name)
-	}
-	return strings.Join(names, " / ")
 }
 
 // grantSource is where an MCP app comes from, as the authorized apps list

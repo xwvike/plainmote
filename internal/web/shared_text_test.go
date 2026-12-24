@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-
-	"plainmote/internal/store"
 )
 
 func TestPublicTextWrites(t *testing.T) {
@@ -99,7 +97,7 @@ func TestSharePermissionScale(t *testing.T) {
 	check := func(permission string) {
 		t.Helper()
 		page := c.do("GET", settings, nil).Body.String()
-		if !strings.Contains(page, `aria-describedby="permission-help"`) || !strings.Contains(page, `id="permission-help"`) || !strings.Contains(page, `href="/developers/api#link-writes"`) {
+		if !strings.Contains(page, `aria-describedby="permission-help"`) || !strings.Contains(page, `id="permission-help"`) || !strings.Contains(page, `href="/developers/curl#link-writes"`) {
 			t.Fatal("missing guidance for writable links")
 		}
 		if strings.Count(page, `name="permission"`) != 3 || !strings.Contains(page, `name="permission" value="`+permission+`" checked`) {
@@ -120,13 +118,7 @@ func TestSharePermissionScale(t *testing.T) {
 		if err != nil || len(links) != 1 || links[0].Token != l.Token || links[0].Permission != p {
 			t.Fatal("link or permission changed unexpectedly")
 		}
-		if p != "read" {
-			token := issueToken(t, db, u, store.TokenScopeRead)
-			list := callAPI(t, c.app, apiCall{method: "GET", path: apiPrefix + "resources/" + r.ID + "/links", token: token})
-			if list.Code != 200 || strings.Contains(list.Body.String(), l.Token) {
-				t.Fatal("read token must not obtain writable URL")
-			}
-		}
+
 	}
 }
 

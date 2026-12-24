@@ -74,7 +74,7 @@ func (a *App) handleResourceMetadata(w http.ResponseWriter, r *http.Request) {
 		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	a.writeAPI(w, http.StatusOK, map[string]any{
+	a.writeJSON(w, http.StatusOK, map[string]any{
 		"resource":                 a.mcpResource(r),
 		"authorization_servers":    []string{a.baseURL(r)},
 		"scopes_supported":         a.oauthScopes(),
@@ -93,7 +93,7 @@ func (a *App) handleAuthServerMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := a.baseURL(r)
-	a.writeAPI(w, http.StatusOK, map[string]any{
+	a.writeJSON(w, http.StatusOK, map[string]any{
 		"issuer":                                         base,
 		"authorization_endpoint":                         base + oauthAuthorizePath,
 		"token_endpoint":                                 base + oauthTokenPath,
@@ -120,7 +120,7 @@ type oauthError struct {
 
 func (a *App) oauthFail(w http.ResponseWriter, status int, code, description string) {
 	w.Header().Set("Pragma", "no-cache")
-	a.writeAPI(w, status, oauthError{Error: code, Description: description})
+	a.writeJSON(w, status, oauthError{Error: code, Description: description})
 }
 
 // readOAuthForm parses a form-encoded body and nothing else: a token or a code
@@ -200,7 +200,7 @@ func (a *App) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 	if client.ClientURI != "" {
 		response["client_uri"] = client.ClientURI
 	}
-	a.writeAPI(w, http.StatusCreated, response)
+	a.writeJSON(w, http.StatusCreated, response)
 }
 
 // errClientUnknown is a client id that names no client this server can use.
@@ -546,7 +546,7 @@ func (a *App) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Pragma", "no-cache")
-	a.writeAPI(w, http.StatusOK, map[string]any{
+	a.writeJSON(w, http.StatusOK, map[string]any{
 		"access_token":  tokens.AccessToken,
 		"token_type":    "Bearer",
 		"expires_in":    tokens.ExpiresIn,

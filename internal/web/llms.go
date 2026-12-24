@@ -67,6 +67,7 @@ curl --data-binary @app.log '%[1]s/paste?ttl=1d&filename=app.log'
 - Responses carry an `+"`ETag`"+` (and `+"`Last-Modified`"+` for stored content): a client that polls a link can send `+"`If-None-Match`"+` and gets `+"`304`"+` with no body while the content is unchanged. `+"`HEAD`"+` is answered too. Successful reads (including HEAD and 304) and writes count toward the use limit. Replaying an append receipt does not consume another use.
 - A link to end-to-end encrypted content carries its key after `+"`#`"+`, which is never sent to the server, or is opened with a four-character code. A GET returns only ciphertext, as `+"`%s`"+`; a browser opening the full link decrypts it.
 `, base, store.SealedContentType)
+	fmt.Fprintf(&text, "- See %s/developers/curl#link-writes for curl examples.\n", base)
 
 	text.WriteString("\n## Accounts\n\n")
 	if providers := a.providerLabels(); providers != "" {
@@ -76,20 +77,6 @@ curl --data-binary @app.log '%[1]s/paste?ttl=1d&filename=app.log'
 - Owners can create a separate link for each recipient and review access logs.
 - End-to-end encryption is optional, under a master password only the owner knows. The browser encrypts the file, its name and filename before upload. Tags and access records remain visible to the service.
 `, legalBytes(a.cfg.MaxContent))
-
-	fmt.Fprintf(&text, `
-## HTTP API
-
-- Base `+"`%[1]s/api/v1/`"+`. JSON by default. Content reads and writes use raw bytes. Uploads can use multipart forms. Errors are `+"`{\"error\": \"<code>\", \"message\": \"...\"}`"+`.
-- Authentication is a personal access token (`+"`pmt_...`"+`) in `+"`Authorization: Bearer`"+`, created directly under Settings › Authorized apps (`+"`%[1]s/account/devices`"+`) with read or write scope and a chosen expiry (30 days, 90 days, 1 year, or never). Revocable at any time.
-- Reading: `+"`GET /me`"+`; `+"`GET /resources?q=&tag=&kind=`"+` lists, `+"`GET /resources/{id}`"+` describes, `+"`GET /resources/{id}/content`"+` returns raw bytes (optional `+"`?version=N`"+`), `+"`GET /resources/{id}/versions`"+` lists version history, `+"`GET /resources/{id}/links`"+` lists active share links (read-only tokens do not receive writable URLs), `+"`GET /tags`"+` lists tags with counts.
-- Writing, with a `+"`write`"+` token: `+"`POST /resources`"+` creates a resource from JSON (fields include `+"`filename`"+`, `+"`name`"+`, `+"`content`"+` and `+"`tags`"+`) or a multipart form; `+"`PATCH /resources/{id}`"+` updates name, filename or tags; `+"`PUT /resources/{id}/content`"+` saves a new version (optional `+"`If-Match: \"v<version>\"`"+` for conflict detection); `+"`DELETE /resources/{id}`"+` moves an unencrypted resource to the trash and revokes its links; `+"`POST /resources/{id}/links`"+` creates a share link and `+"`DELETE /resources/{id}/links/{link_id}`"+` revokes it%[2]s.
-- Encrypted resources cannot be shared or deleted via API; their content is returned as ciphertext. Access logs and trash management remain web-only.
-- `+"`%[1]s/developers/api`"+` presents the HTTP API with copyable examples.
-`, base, a.llmsQuickShareAPI())
-	if a.cfg.AppendAPI {
-		text.WriteString("- `POST /resources/{id}/appends` (write) appends 1–65536 raw UTF-8 bytes without a header or newline. Use a fresh UUID in `Idempotency-Key` per append. Retry identical requests within 24 hours only. `GET /resources/{id}/increments` (read) returns text in pages. Keep the cursor to resume.\n")
-	}
 
 	fmt.Fprintf(&text, `
 ## MCP server
@@ -125,11 +112,4 @@ func (a *App) providerLabels() string {
 		labels = append(labels, p.label)
 	}
 	return strings.Join(labels, " or ")
-}
-
-func (a *App) llmsQuickShareAPI() string {
-	if !a.cfg.AnonymousEnabled {
-		return ""
-	}
-	return "; `POST /quick-shares` with `content` and optional `filename` and `ttl` makes a quick share and returns `share_url`"
 }

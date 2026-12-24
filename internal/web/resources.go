@@ -145,7 +145,7 @@ func (a *App) handleNewResource(w http.ResponseWriter, r *http.Request, user Use
 			text = "content is too large"
 		}
 		if wantsUploadJSON(r) {
-			a.writeAPI(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
+			a.writeJSON(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
 			return
 		}
 		data := a.basePageWithError(r, user, text)
@@ -182,7 +182,7 @@ func (a *App) handleNewResource(w http.ResponseWriter, r *http.Request, user Use
 		if err == nil {
 			location := appendModalParam("/resources/"+resource.ID+"?created=1", modalMode)
 			if wantsUploadJSON(r) {
-				a.writeAPI(w, http.StatusCreated, map[string]string{"location": location})
+				a.writeJSON(w, http.StatusCreated, map[string]string{"location": location})
 				return
 			}
 			http.Redirect(w, r, location, http.StatusSeeOther)
@@ -191,7 +191,7 @@ func (a *App) handleNewResource(w http.ResponseWriter, r *http.Request, user Use
 	}
 	text, status := a.writeErrorText("create resource", err)
 	if wantsUploadJSON(r) {
-		a.writeAPI(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
+		a.writeJSON(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
 		return
 	}
 	body, recovered := editableText(form.Content, form.Filename, form.ContentEncoding)
@@ -398,7 +398,7 @@ func (a *App) handleResource(w http.ResponseWriter, r *http.Request, user User, 
 				text = "content is too large"
 			}
 			if wantsUploadJSON(r) {
-				a.writeAPI(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
+				a.writeJSON(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
 				return
 			}
 			a.renderResourcePage(w, r, user, resource, text, status, nil, nil)
@@ -467,7 +467,7 @@ func (a *App) handleResource(w http.ResponseWriter, r *http.Request, user User, 
 		}
 		if conflict := (*store.VersionConflict)(nil); errors.As(err, &conflict) {
 			if wantsUploadJSON(r) {
-				a.writeAPI(w, http.StatusConflict, map[string]string{"message": localizePageError(requestLanguage(r).Locale, conflict.Error())})
+				a.writeJSON(w, http.StatusConflict, map[string]string{"message": localizePageError(requestLanguage(r).Locale, conflict.Error())})
 				return
 			}
 			// Nothing was written, and nothing is lost: the page comes back
@@ -485,7 +485,7 @@ func (a *App) handleResource(w http.ResponseWriter, r *http.Request, user User, 
 		if err != nil {
 			text, status := a.writeErrorText("update resource", err)
 			if wantsUploadJSON(r) {
-				a.writeAPI(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
+				a.writeJSON(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
 				return
 			}
 			// The refused page comes back carrying the submission, not the
@@ -517,7 +517,7 @@ func (a *App) handleResource(w http.ResponseWriter, r *http.Request, user User, 
 		}
 		location := appendModalParam("/resources/"+resourceID+"?"+values.Encode(), modalModeFromRequest(r))
 		if wantsUploadJSON(r) {
-			a.writeAPI(w, http.StatusOK, map[string]string{"location": location})
+			a.writeJSON(w, http.StatusOK, map[string]string{"location": location})
 			return
 		}
 		http.Redirect(w, r, location, http.StatusSeeOther)

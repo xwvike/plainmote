@@ -144,11 +144,11 @@ func TestMCPAcceptsOnlyItsOwnAccessTokens(t *testing.T) {
 		t.Fatalf("no token: %d %q", response.Code, challenge)
 	}
 
-	cli := issueToken(t, db, alice, store.TokenScopeRead)
+	legacy := "pmt_" + strings.Repeat("a", 43)
 	tokens := mcpToken(t, db, alice, "read", testMCPResource)
 	elsewhere := mcpToken(t, db, alice, "read", "https://other.test/mcp")
 	for name, token := range map[string]string{
-		"an API token":                   cli,
+		"a retired personal token":       legacy,
 		"a refresh token":                tokens.RefreshToken,
 		"a token for another server":     elsewhere.AccessToken,
 		"an access token with a char on": tokens.AccessToken + "x",
@@ -164,15 +164,6 @@ func TestMCPAcceptsOnlyItsOwnAccessTokens(t *testing.T) {
 	if response, answer := list.send(app); response.Code != http.StatusOK || len(answer["result"].(map[string]any)["tools"].([]any)) != len(mcpTools) {
 		t.Fatalf("a good token: %d %s", response.Code, response.Body)
 	}
-	// The MCP token is no key to the HTTP API either.
-	request := httptest.NewRequest(http.MethodGet, "https://cfg.test/api/v1/me", nil)
-	request.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
-	recorder := httptest.NewRecorder()
-	app.handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusUnauthorized {
-		t.Fatalf("the MCP token opened /api/v1: %d", recorder.Code)
-	}
-
 	grants, err := db.ListOAuthGrants(ctx, alice.ID, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)

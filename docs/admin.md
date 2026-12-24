@@ -27,8 +27,8 @@ The interface has the following limits:
 
 | Operation | What users see |
 | --- | --- |
-| Suspend an account | All of the account's sign-in sessions, API tokens and MCP grants end immediately, and the sign-in page shows the reason on the next attempt; all of its share links stop delivering. No data is deleted |
-| Unsuspend an account | The account can sign in again; share links resume with their original expiry and use limits; API tokens and MCP apps must be created or authorized again |
+| Suspend an account | All of the account's sign-in sessions and MCP grants end immediately, and the sign-in page shows the reason on the next attempt; all of its share links stop delivering. No data is deleted |
+| Unsuspend an account | The account can sign in again; share links resume with their original expiry and use limits; MCP apps require fresh authorization |
 | Take down a resource | All of the resource's share links stop delivering; the owner sees the reason on the resource page, the resource list shows it as taken down, and the owner can no longer create share links for it or copy its earlier versions into new resources, but can still edit or delete it. A quick share made without signing in has no owner to notify and is deleted instead; a signed-in user's quick share is treated as a resource |
 | Restore a resource | Share links resume with their original expiry and use limits |
 | Delete a resource | The same as deletion by the owner: content, earlier versions and share links are deleted; access history is kept |
@@ -317,7 +317,7 @@ The separate admin dashboard shows three views of storage on the Overview page. 
 | R2 bucket usage | Sampled object count, payload and metadata bytes, and requests in the selected interval | `GET /_admin/v1/storage/r2` |
 | Reconcile bucket | A read-only check for missing, unreferenced or incorrectly sized objects | `GET /_admin/v1/storage/reconcile` |
 
-For example, start with a 10 KiB object in R2, append 4 KiB through the API and store a second 3 KiB file entirely in PostgreSQL. With no other files or history the tracked total is 17 KiB. Before compaction, reconciliation expects one 10 KiB object. It subtracts pending append bytes and skips inline bodies. R2 reports metadata separately and its sample may reflect an earlier point in time.
+For example, start with a 10 KiB object in R2, append 4 KiB through MCP and store a second 3 KiB file entirely in PostgreSQL. With no other files or history the tracked total is 17 KiB. Before compaction, reconciliation expects one 10 KiB object. It subtracts pending append bytes and skips inline bodies. R2 reports metadata separately and its sample may reflect an earlier point in time.
 
 Overview does not show the storage location of each file or the pending append count. See the [deployment guide](deployment.md#small-text-storage-and-rollback) for database checks, migration and compaction.
 

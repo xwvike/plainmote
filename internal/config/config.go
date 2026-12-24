@@ -28,7 +28,6 @@ type Config struct {
 	BlobSecretKey    string
 	PublicURL        string
 	AnonymousEnabled bool
-	AppendAPI        bool
 	MCPCollaboration bool
 	AppendCompaction bool
 	// DevLogin enables a loopback-only local sign-in shortcut for development.
@@ -166,10 +165,6 @@ func Load() (Config, error) {
 	}
 	cfg.MaxContent = int64(maxContentMiB) << 20
 	cfg.MCPCollaboration, err = parseBool("PLAINMOTE_MCP_COLLABORATION", false)
-	if err != nil {
-		return Config{}, err
-	}
-	cfg.AppendAPI, err = parseBool("PLAINMOTE_APPEND_API", false)
 	if err != nil {
 		return Config{}, err
 	}

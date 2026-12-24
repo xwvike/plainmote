@@ -392,7 +392,7 @@
               <label><input type="radio" name="permission" value="append"{{if eq .FocusShare.Link.Permission "append"}} checked{{end}}><i></i><span>{{tr .Locale "share_append"}}</span></label>
               <label><input type="radio" name="permission" value="edit"{{if eq .FocusShare.Link.Permission "edit"}} checked{{end}}><i></i><span>{{tr .Locale "share_edit"}}</span></label>
             </span>
-            <p class="hint" id="permission-help">{{tr .Locale "share_permission_help"}} <a href="{{.LocalePrefix}}/developers/api#link-writes" target="_blank" rel="noopener">{{tr .Locale "dev_guide_writable"}} →</a></p>
+            <p class="hint" id="permission-help">{{tr .Locale "share_permission_help"}} <a href="{{.LocalePrefix}}/developers/curl#link-writes" target="_blank" rel="noopener">{{tr .Locale "dev_guide_writable"}} →</a></p>
           </dd>
           {{end}}
           <dt>{{tr .Locale "lifetime"}}</dt>

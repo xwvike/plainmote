@@ -7,6 +7,42 @@ import (
 	"plainmote/internal/store"
 )
 
+type requestLimits struct {
+	shareWrites  *windowLimiter
+	authFailures *windowLimiter // bad tokens, per address
+
+	// MCP clients registering themselves, and metadata documents fetched,
+	// per address.
+	registrations   *windowLimiter
+	clientDocuments *windowLimiter
+	// MCP calls, per authorization and per address, and the share links and
+	// trash moves an authorization makes.
+	mcpCalls     *windowLimiter
+	mcpAddresses *windowLimiter
+	mcpShares    *windowLimiter
+	mcpDeletes   *windowLimiter
+	// Quick shares made without an account, and the bytes they hold, per
+	// address. Every one of them comes out of a single pool the whole
+	// deployment shares, which one address must not be able to drain.
+	pastes     *windowLimiter
+	pasteBytes *windowLimiter
+}
+
+func newRequestLimits() *requestLimits {
+	return &requestLimits{
+		shareWrites:     newWindowLimiter(60, time.Minute),
+		authFailures:    newWindowLimiter(30, time.Minute),
+		registrations:   newWindowLimiter(20, time.Hour),
+		clientDocuments: newWindowLimiter(30, 10*time.Minute),
+		mcpCalls:        newWindowLimiter(300, time.Minute),
+		mcpAddresses:    newWindowLimiter(600, time.Minute),
+		mcpShares:       newWindowLimiter(30, time.Hour),
+		mcpDeletes:      newWindowLimiter(30, time.Hour),
+		pastes:          newWindowLimiter(120, time.Hour),
+		pasteBytes:      newWindowLimiter(256<<20, 24*time.Hour),
+	}
+}
+
 // addressKey is what a limit counts a client address as: see store.AddressKey.
 func addressKey(ip string) string { return store.AddressKey(ip) }
 

@@ -157,8 +157,7 @@ Google 登录是可选的，可以和 GitHub 同时用，也可以单独用。�
 | `PLAINMOTE_TRUSTED_PROXIES` | 空 | 可信代理的 IP 或 CIDR，逗号分隔（见第 5 节） |
 | `PLAINMOTE_VISITOR_LOCATION` | 空 | 设为 `cloudflare` 时，按 Cloudflare 的位置请求头在访问记录中记下访问者的大致位置（见第 5 节） |
 | `PLAINMOTE_SESSION_TTL` | `720h` | 登录会话有效期 |
-| `PLAINMOTE_APPEND_API` | `false` | 允许个人令牌追加和增量读取。 |
-| `PLAINMOTE_MCP_COLLABORATION` | `false` | 启用 [MCP 文件协作](mcp.zh-CN.md)，与个人令牌 API 独立。 |
+| `PLAINMOTE_MCP_COLLABORATION` | `false` | 启用 [MCP 文件协作](mcp.zh-CN.md)。 |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | 后台合并静置的追加记录。 |
 | `PLAINMOTE_INLINE_TEXT` | `false` | 将新写入的非空 UTF-8 小文本（最多 64 KiB）存入 PostgreSQL。开启前阅读下方回滚说明。 |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | 单份内容的大小上限 |
@@ -234,7 +233,7 @@ PlainMote 只提供 HTTP，不处理 TLS。用 Cloudflare Tunnel 接入 Cloudfla
 在 Cloudflare 中还要：
 
 1. 对 `/paste` 开头的路径（包括 `/paste/encrypted`）设置写入限流。开放匿名分享时必须设置。
-2. 对 `/api/v1/`、`/oauth/register`、`/oauth/token` 和 `/mcp` 设置限流。服务自身已按 IP（IPv6 按 /64 计）及令牌/授权限流；入口层限流可以在流量到达服务之前拦下。
+2. 对 `/oauth/register`、`/oauth/token` 和 `/mcp` 设置限流。服务自身已按 IP（IPv6 按 /64 计）及 MCP 授权限流；入口层限流可以在流量到达服务之前拦下。
 3. 按需对 `/d/*` 设置访问限流，但不要启用 `Cache Everything`。
 4. 保留服务发出的 `Cache-Control: no-store`，避免边缘缓存绕过撤销和次数限制。
 5. 不要再把容器端口直接暴露到公网，否则会出现一个绕过 Tunnel 和限流的入口。
@@ -321,20 +320,26 @@ docker compose run --rm --no-deps plainmote migrate-storage --to inline --limit 
 
 #### 可选后台合并
 
-所有实例升级后可设置 `PLAINMOTE_APPEND_COMPACTION=true`，默认关闭，独立于追加 API。按 2 GiB 内存、20 GiB 磁盘的单机预算设计，无需增加服务。参考[本地压测](storage-load.md)。
+所有实例升级后可设置 `PLAINMOTE_APPEND_COMPACTION=true`，默认关闭。按 2 GiB 内存、20 GiB 磁盘的单机预算设计，无需增加服务。参考[本地压测](storage-load.md)。
 
 - 每分钟最多认领一个当前或历史版本。静置 5 分钟且累积至少 512 条或 256 KiB 时合并，静置 24 小时后的小批量也会合并。跳过回收站、下架、停用账号、加密和快速分享。持续写入可能先触及限额，需暂停写入等待合并。回收站仍计费。
 - 开启内联时，符合条件且合并后不超过 64 KiB 的文本写入 PostgreSQL。其他正文整份上传新对象并回读校验。发布时再次检查版本和权限状态。冲突时保留原数据，稍后重选。版本、时间、游标和分享链接不变。在途读取可在两分钟内按旧快照续读。
 - 单次合并限时 45 秒，发布锁等待上限 500 毫秒。失败时该实例等待 5 分钟，查看服务日志中的 `append compaction`。关闭开关并重启即可停止调度。合并不保证文件系统立即释放空间，仍需监控数据库、WAL 和备份。不要依赖自动合并完成降级。
 
-即使设置了 `PLAINMOTE_APPEND_API=false`，可写分享链接仍能追加。迁回对象存储前，先停止接收所有写入，包括分享链接的 POST 和 PUT，并排空所有实例上正在处理的请求。
+可写分享链接的追加功能独立于 MCP 开关。迁回对象存储前，先停止接收所有写入，包括分享链接的 POST 和 PUT，并排空所有实例上正在处理的请求。
 
 #### 降级
 
-关闭所有实例的 MCP 文件协作、自动合并、追加 API 和小文本开关，排空请求并停服，用兼容的新镜像执行上面的 `--to object` 批次直到预览为零。该操作也会把 S3 基础对象及追加记录合成完整对象，清理已合并记录，保留游标。未合并前旧版只能看到基础内容，禁止直接降级。备份要包含数据库中的追加数据和对应对象。
+关闭所有实例的 MCP 文件协作、自动合并和小文本开关，排空请求并停服，用兼容的新镜像执行上面的 `--to object` 批次直到预览为零。该操作也会把 S3 基础对象及追加记录合成完整对象，清理已合并记录，保留游标。未合并前旧版只能看到基础内容，禁止直接降级。备份要包含数据库中的追加数据和对应对象。
 
 ### MCP 账号授权
 
 新授权覆盖整个账号。已有文件夹授权保持原范围，无需迁移。所有实例使用相同的 `PLAINMOTE_TOKEN_KEY`。切换前排空旧实例，避免混用两个版本的授权表单。更新期间遇到失效的表单，需从应用重新发起授权。旧表单不会被视为同意整个账号的访问。
 
 关闭协作开关仍可使用普通 MCP 工具。降级到不支持文件夹授权的版本前，请检查原文件夹授权创建的公开链接，并撤销不应继续生效的链接。详见[账号授权](mcp.zh-CN.md#账号授权)。
+
+### 从支持个人访问令牌的版本升级
+
+本版本移除 `/api/v1/`，原地址返回 404。检查依赖个人令牌的脚本。单文件读写可使用[分享链接](share-links.zh-CN.md)，账号级管理可使用网页或 [MCP](mcp.zh-CN.md)。删除旧配置项 `PLAINMOTE_APPEND_API`，保留 `PLAINMOTE_TOKEN_KEY`。
+
+先备份数据库并停止所有旧实例，再启动新版。首次初始化会删除 `api_tokens` 表及其中的个人令牌，旧实例无法继续使用这张表。仅回滚镜像不会恢复这些令牌。MCP 授权、网页会话、分享链接和 `/_admin/v1/` 的签名认证保持独立。

@@ -21,11 +21,11 @@
 </body>
 </html>{{end}}
 
-{{define "dev-title"}}{{if eq .Section "dev-api"}}{{tr .Locale "dev_api_title"}}{{else if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_title"}}{{else}}{{tr .Locale "dev_mcp_title"}}{{end}}{{end}}
+{{define "dev-title"}}{{if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_title"}}{{else}}{{tr .Locale "dev_mcp_title"}}{{end}}{{end}}
 {{/* The curl page is found by what people search for; its heading and the
      navigation keep the short name. */}}
-{{define "dev-search-title"}}{{if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_search_title"}}{{else}}{{template "dev-title" .}} · {{tr .Locale "dev_title"}}{{end}}{{end}}
-{{define "dev-lede"}}{{if eq .Section "dev-api"}}{{tr .Locale "dev_api_lede"}}{{else if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_lede"}}{{else}}{{tr .Locale "dev_mcp_lede"}}{{end}}{{end}}
+{{define "dev-search-title"}}{{if and .Anonymous (eq .Section "dev-curl")}}{{tr .Locale "dev_curl_search_title"}}{{else}}{{template "dev-title" .}} · {{tr .Locale "dev_title"}}{{end}}{{end}}
+{{define "dev-lede"}}{{if eq .Section "dev-curl"}}{{if .Anonymous}}{{tr .Locale "dev_curl_lede"}}{{else}}{{tr .Locale "dev_guide_writable"}}{{end}}{{else}}{{tr .Locale "dev_mcp_lede"}}{{end}}{{end}}
 
 {{define "developers-section"}}
     <div class="settings-body">
@@ -36,76 +36,43 @@
       {{if .MCPCollaboration}}<a href="#agents">{{tr .Locale "dev_guide_agents"}}</a>{{end}}
       <a href="#tools">{{tr .Locale "dev_mcp_tools"}}</a>
       {{end}}
-      <a href="{{.LocalePrefix}}/developers/api#link-writes">{{tr .Locale "dev_guide_writable"}}</a>
-      {{if eq .Section "dev-api"}}
-      <a href="#endpoints">{{tr .Locale "dev_api_endpoints"}}</a>
-      <a href="#rules">{{tr .Locale "dev_api_rules"}}</a>
-      {{end}}
+      <a href="{{.LocalePrefix}}/developers/curl#link-writes">{{tr .Locale "dev_guide_writable"}}</a>
     </nav>
-    {{if eq .Section "dev-api"}}
-      <section class="panel ruled">
-        <div class="pt"><span class="sec">{{tr .Locale "dev_api_auth_title"}}</span></div>
-        <div class="pb">
-          <ol class="steps">
-            <li><p>{{tr .Locale "dev_api_step_create"}} <a href="/account/devices">{{tr .Locale "devices_title"}} →</a></p></li>
-            <li><p>{{tr .Locale "dev_api_step_call"}}</p>
-              <div class="snip">
-                <code class="term-block"><b>$</b> curl -H "Authorization: Bearer $PLAINMOTE_TOKEN" {{.BaseURL}}/api/v1/me</code>
-                <button type="button" class="sm" data-copy="curl -H &quot;Authorization: Bearer $PLAINMOTE_TOKEN&quot; {{.BaseURL}}/api/v1/me">{{template "copy-label" .}}</button>
-              </div></li>
-          </ol>
-        </div>
-      </section>
-
+    {{if eq .Section "dev-curl"}}
+      {{if .Anonymous}}
       <section class="panel ruled">
         <div class="pt"><span class="sec">{{tr .Locale "dev_curl_examples"}}</span></div>
         <div class="pb">
-          <div class="ex">
-            <p>{{tr .Locale "dev_api_ex_list"}}</p>
-            <div class="snip">
-              <code class="term-block"><b>$</b> curl -H "Authorization: Bearer $PLAINMOTE_TOKEN" {{.BaseURL}}/api/v1/resources</code>
-              <button type="button" class="sm" data-copy="curl -H &quot;Authorization: Bearer $PLAINMOTE_TOKEN&quot; {{.BaseURL}}/api/v1/resources">{{template "copy-label" .}}</button>
-            </div>
-          </div>
-          <div class="ex">
-            <p>{{tr .Locale "dev_api_ex_create"}}</p>
-            <div class="snip">
-              <code class="term-block"><b>$</b> curl -X POST {{.BaseURL}}/api/v1/resources \
-    -H "Authorization: Bearer $PLAINMOTE_TOKEN" \
-    -H "Content-Type: application/json" \
-    -d '{"filename":"nginx.conf","content":"listen 80;\n","tags":["prod"]}'</code>
-              <button type="button" class="sm" data-copy="curl -X POST {{.BaseURL}}/api/v1/resources -H &quot;Authorization: Bearer $PLAINMOTE_TOKEN&quot; -H &quot;Content-Type: application/json&quot; -d '{&quot;filename&quot;:&quot;nginx.conf&quot;,&quot;content&quot;:&quot;listen 80;\n&quot;,&quot;tags&quot;:[&quot;prod&quot;]}'">{{template "copy-label" .}}</button>
-            </div>
-          </div>
-          <div class="ex">
-            <p>{{tr .Locale "dev_api_ex_read"}}</p>
-            <div class="snip">
-              <code class="term-block"><b>$</b> curl -H "Authorization: Bearer $PLAINMOTE_TOKEN" {{.BaseURL}}/api/v1/resources/{id}/content</code>
-              <button type="button" class="sm" data-copy="curl -H &quot;Authorization: Bearer $PLAINMOTE_TOKEN&quot; {{.BaseURL}}/api/v1/resources/{id}/content">{{template "copy-label" .}}</button>
-            </div>
-          </div>
-          <div class="ex">
-            <p>{{tr .Locale "dev_api_ex_update"}}</p>
-            <div class="snip">
-              <code class="term-block"><b>$</b> curl -X PUT {{.BaseURL}}/api/v1/resources/{id}/content \
-    -H "Authorization: Bearer $PLAINMOTE_TOKEN" \
-    --data-binary @nginx.conf</code>
-              <button type="button" class="sm" data-copy="curl -X PUT {{.BaseURL}}/api/v1/resources/{id}/content -H &quot;Authorization: Bearer $PLAINMOTE_TOKEN&quot; --data-binary @nginx.conf">{{template "copy-label" .}}</button>
-            </div>
-          </div>
-          <div class="ex">
-            <p>{{tr .Locale "dev_api_ex_share"}}</p>
-            <div class="snip">
-              <code class="term-block"><b>$</b> curl -X POST {{.BaseURL}}/api/v1/resources/{id}/links \
-    -H "Authorization: Bearer $PLAINMOTE_TOKEN" \
-    -H "Content-Type: application/json" \
-    -d '{"name":"prod-server","expires_in":"30d"}'</code>
-              <button type="button" class="sm" data-copy="curl -X POST {{.BaseURL}}/api/v1/resources/{id}/links -H &quot;Authorization: Bearer $PLAINMOTE_TOKEN&quot; -H &quot;Content-Type: application/json&quot; -d '{&quot;name&quot;:&quot;prod-server&quot;,&quot;expires_in&quot;:&quot;30d&quot;}'">{{template "copy-label" .}}</button>
-            </div>
+          <div class="ex"><p>{{tr .Locale "dev_curl_ex_pipe"}}</p><div class="snip"><code class="term-block"><b>$</b> tail -n 200 app.log | curl -F 'content=&lt;-' {{.BaseURL}}/paste</code><button type="button" class="sm" data-copy="tail -n 200 app.log | curl -F 'content=<-' {{.BaseURL}}/paste">{{template "copy-label" .}}</button></div></div>
+          <div class="ex"><p>{{tr .Locale "dev_curl_ex_file"}}</p><div class="snip"><code class="term-block"><b>$</b> curl -F content=@app.log {{.BaseURL}}/paste</code><button type="button" class="sm" data-copy="curl -F content=@app.log {{.BaseURL}}/paste">{{template "copy-label" .}}</button></div></div>
+          <div class="ex"><p>{{tr .Locale "dev_curl_ex_raw"}}</p><div class="snip"><code class="term-block"><b>$</b> curl --data-binary @app.log '{{.BaseURL}}/paste?ttl=1d&amp;filename=app.log'</code><button type="button" class="sm" data-copy="curl --data-binary @app.log '{{.BaseURL}}/paste?ttl=1d&filename=app.log'">{{template "copy-label" .}}</button></div></div>
+        </div>
+      </section>
+
+      <section class="panel ruled">
+        <div class="pt"><span class="sec">{{tr .Locale "dev_curl_params"}}</span></div>
+        <div class="pb">
+          <div class="kv-rows">
+            <div><span class="k mono">ttl</span><span class="v">{{printf (tr .Locale "dev_curl_ttl") .PasteTTL}}</span><span class="a"></span></div>
+            <div><span class="k mono">filename</span><span class="v">{{tr .Locale "dev_curl_filename"}}</span><span class="a"></span></div>
           </div>
         </div>
       </section>
 
+      <section class="panel ruled">
+        <div class="pt"><span class="sec">{{tr .Locale "dev_curl_response"}}</span></div>
+        <div class="pb">
+          <div class="kv-rows">
+            <div><span class="k"><span class="tag">201</span></span><span class="v">{{tr .Locale "dev_curl_ok"}}</span><span class="a"></span></div>
+            <div><span class="k"><span class="tag">400</span></span><span class="v">{{tr .Locale "dev_curl_refused"}}</span><span class="a"></span></div>
+            <div><span class="k"><span class="tag">429</span></span><span class="v">{{tr .Locale "dev_curl_limited"}}</span><span class="a"></span></div>
+            <div><span class="k">{{tr .Locale "dev_curl_size"}}</span><span class="v">{{printf (tr .Locale "dev_curl_size_v") (bytesText .MaxPaste)}}</span><span class="a"></span></div>
+            <div><span class="k">{{tr .Locale "dev_curl_type"}}</span><span class="v">{{tr .Locale "dev_curl_type_v"}}</span><span class="a"></span></div>
+          </div>
+          <p class="hint">{{tr .Locale "dev_curl_hint"}} {{tr .Locale "dev_guide_quick"}}</p>
+        </div>
+      </section>
+      {{end}}
       <section class="panel ruled" id="link-writes">
         <div class="pt"><h2 class="sec">{{tr .Locale "dev_guide_writable"}}</h2></div>
         <div class="pb">
@@ -150,89 +117,6 @@
               <button type="button" class="sm" data-copy="{{ $command }}">{{template "copy-label" .}}</button>
             </div>
           </div>
-        </div>
-      </section>
-
-      <section class="panel ruled" id="endpoints">
-        <div class="pt"><span class="sec">{{tr .Locale "dev_api_endpoints"}}</span></div>
-        <div class="pb dev-sheet">
-          <div class="table-scroll"><table class="api-table">
-            <thead><tr><th>{{tr .Locale "dev_api_request"}}</th><th>{{tr .Locale "cli_scope"}}</th><th>{{tr .Locale "dev_api_purpose"}}</th></tr></thead>
-            <tbody>
-              <tr><td class="mono">GET /api/v1/resources</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_list"}}</td></tr>
-              <tr><td class="mono">POST /api/v1/resources</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_create"}}</td></tr>
-              <tr><td class="mono">GET /api/v1/resources/{id}</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_get"}}</td></tr>
-              <tr><td class="mono">PATCH /api/v1/resources/{id}</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_patch"}}</td></tr>
-              <tr><td class="mono">DELETE /api/v1/resources/{id}</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_delete"}}</td></tr>
-              <tr><td class="mono">GET /api/v1/resources/{id}/content</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_read"}}</td></tr>
-              <tr><td class="mono">PUT /api/v1/resources/{id}/content</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_save"}}</td></tr>
-              {{if .AppendAPI}}
-              <tr><td class="mono">POST /api/v1/resources/{id}/appends</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_append"}}</td></tr>
-              <tr><td class="mono">GET /api/v1/resources/{id}/increments</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_increments"}}</td></tr>
-              {{end}}
-              <tr><td class="mono">GET /api/v1/resources/{id}/versions</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_versions"}}</td></tr>
-              <tr><td class="mono">GET /api/v1/resources/{id}/links</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_links_list"}}</td></tr>
-              <tr><td class="mono">POST /api/v1/resources/{id}/links</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_links_create"}}</td></tr>
-              <tr><td class="mono">DELETE /api/v1/resources/{id}/links/{link_id}</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_links_revoke"}}</td></tr>
-              <tr><td class="mono">GET /api/v1/tags</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_tags"}}</td></tr>
-              {{if .Anonymous}}<tr><td class="mono">POST /api/v1/quick-shares</td><td><span class="tag">write</span></td><td>{{tr .Locale "dev_api_quick"}}</td></tr>{{end}}
-              <tr><td class="mono">GET /api/v1/me</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_me"}}</td></tr>
-              <tr><td class="mono">DELETE /api/v1/token</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_api_revoke"}}</td></tr>
-            </tbody>
-          </table></div>
-        </div>
-      </section>
-
-      <section class="panel ruled" id="rules">
-        <div class="pt"><span class="sec">{{tr .Locale "dev_api_rules"}}</span></div>
-        <div class="pb">
-          <div class="kv-rows">
-            <div><span class="k">{{tr .Locale "dev_api_rule_format"}}</span><span class="v">{{tr .Locale "dev_api_rule_format_v"}}</span><span class="a"></span></div>
-            <div><span class="k">{{tr .Locale "dev_api_rule_errors"}}</span><span class="v"><code class="mono">{"error": "&lt;code&gt;", "message": "…"}</code></span><span class="a"></span></div>
-            <div><span class="k">{{tr .Locale "dev_api_rule_token"}}</span><span class="v">{{tr .Locale "dev_api_rule_token_v"}}</span><span class="a"></span></div>
-            <div><span class="k">{{tr .Locale "dev_api_rule_limit"}}</span><span class="v">{{tr .Locale "dev_api_rule_limit_v"}}</span><span class="a"></span></div>
-            <div><span class="k">{{tr .Locale "dev_api_rule_sealed"}}</span><span class="v">{{tr .Locale "dev_api_rule_sealed_v"}}</span><span class="a"></span></div>
-            <div><span class="k">{{tr .Locale "dev_api_rule_not"}}</span><span class="v">{{tr .Locale "dev_api_rule_not_v"}}</span><span class="a"></span></div>
-          </div>
-          <ul class="points">
-            <li>{{tr .Locale "dev_guide_history"}} {{tr .Locale "dev_guide_trash"}}</li>
-            <li>{{tr .Locale "dev_guide_logs"}}</li>
-          </ul>
-          {{if .APIDocsURL}}<p class="hint">{{tr .Locale "dev_api_docs"}} <a href="{{.APIDocsURL}}" rel="noopener">docs/api.md</a></p>{{end}}
-        </div>
-      </section>
-
-    {{else if eq .Section "dev-curl"}}
-      <section class="panel ruled">
-        <div class="pt"><span class="sec">{{tr .Locale "dev_curl_examples"}}</span></div>
-        <div class="pb">
-          <div class="ex"><p>{{tr .Locale "dev_curl_ex_pipe"}}</p><div class="snip"><code class="term-block"><b>$</b> tail -n 200 app.log | curl -F 'content=&lt;-' {{.BaseURL}}/paste</code><button type="button" class="sm" data-copy="tail -n 200 app.log | curl -F 'content=<-' {{.BaseURL}}/paste">{{template "copy-label" .}}</button></div></div>
-          <div class="ex"><p>{{tr .Locale "dev_curl_ex_file"}}</p><div class="snip"><code class="term-block"><b>$</b> curl -F content=@app.log {{.BaseURL}}/paste</code><button type="button" class="sm" data-copy="curl -F content=@app.log {{.BaseURL}}/paste">{{template "copy-label" .}}</button></div></div>
-          <div class="ex"><p>{{tr .Locale "dev_curl_ex_raw"}}</p><div class="snip"><code class="term-block"><b>$</b> curl --data-binary @app.log '{{.BaseURL}}/paste?ttl=1d&amp;filename=app.log'</code><button type="button" class="sm" data-copy="curl --data-binary @app.log '{{.BaseURL}}/paste?ttl=1d&filename=app.log'">{{template "copy-label" .}}</button></div></div>
-        </div>
-      </section>
-
-      <section class="panel ruled">
-        <div class="pt"><span class="sec">{{tr .Locale "dev_curl_params"}}</span></div>
-        <div class="pb">
-          <div class="kv-rows">
-            <div><span class="k mono">ttl</span><span class="v">{{printf (tr .Locale "dev_curl_ttl") .PasteTTL}}</span><span class="a"></span></div>
-            <div><span class="k mono">filename</span><span class="v">{{tr .Locale "dev_curl_filename"}}</span><span class="a"></span></div>
-          </div>
-        </div>
-      </section>
-
-      <section class="panel ruled">
-        <div class="pt"><span class="sec">{{tr .Locale "dev_curl_response"}}</span></div>
-        <div class="pb">
-          <div class="kv-rows">
-            <div><span class="k"><span class="tag">201</span></span><span class="v">{{tr .Locale "dev_curl_ok"}}</span><span class="a"></span></div>
-            <div><span class="k"><span class="tag">400</span></span><span class="v">{{tr .Locale "dev_curl_refused"}}</span><span class="a"></span></div>
-            <div><span class="k"><span class="tag">429</span></span><span class="v">{{tr .Locale "dev_curl_limited"}}</span><span class="a"></span></div>
-            <div><span class="k">{{tr .Locale "dev_curl_size"}}</span><span class="v">{{printf (tr .Locale "dev_curl_size_v") (bytesText .MaxPaste)}}</span><span class="a"></span></div>
-            <div><span class="k">{{tr .Locale "dev_curl_type"}}</span><span class="v">{{tr .Locale "dev_curl_type_v"}}</span><span class="a"></span></div>
-          </div>
-          <p class="hint">{{tr .Locale "dev_curl_hint"}} {{tr .Locale "dev_guide_quick"}}</p>
         </div>
       </section>
 
@@ -284,8 +168,8 @@
       <section class="panel ruled" id="tools">
         <div class="pt"><span class="sec">{{tr .Locale "dev_mcp_tools"}}</span></div>
         <div class="pb dev-sheet">
-          <div class="table-scroll"><table class="api-table">
-            <thead><tr><th>{{tr .Locale "dev_mcp_tool"}}</th><th>{{tr .Locale "cli_scope"}}</th><th>{{tr .Locale "dev_api_purpose"}}</th></tr></thead>
+          <div class="table-scroll"><table class="tool-table">
+            <thead><tr><th>{{tr .Locale "dev_mcp_tool"}}</th><th>{{tr .Locale "mcp_scope"}}</th><th>{{tr .Locale "dev_mcp_purpose"}}</th></tr></thead>
             <tbody>
               <tr><td class="mono">list_resources</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_mcp_tool_list"}}</td></tr>
               <tr><td class="mono">list_tags</td><td><span class="tag">read</span></td><td>{{tr .Locale "dev_mcp_tool_tags"}}</td></tr>

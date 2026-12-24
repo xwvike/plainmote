@@ -47,7 +47,7 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !a.directUploadEnabled() {
-		a.writeAPI(w, http.StatusNotImplemented, map[string]string{"error": "direct_upload_disabled"})
+		a.writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "direct_upload_disabled"})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
@@ -59,13 +59,13 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 		CSRF       string `json:"csrf"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		a.writeAPI(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+		a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
 		return
 	}
 	locale := requestLanguage(r).Locale
 	now := time.Now().UTC()
 	if req.Size <= 0 {
-		a.writeAPI(w, http.StatusBadRequest, map[string]string{"error": "empty", "message": localizePageError(locale, "内容不能为空")})
+		a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty", "message": localizePageError(locale, "内容不能为空")})
 		return
 	}
 
@@ -76,17 +76,17 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 	switch req.Purpose {
 	case uploadPurposePaste:
 		if !a.cfg.AnonymousEnabled {
-			a.writeAPI(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+			a.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 			return
 		}
 		if req.Size > store.AnonymousMaxBytes {
 			msg := fmt.Sprintf("内容最大 %s", store.BytesText(store.AnonymousMaxBytes))
-			a.writeAPI(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, msg)})
+			a.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, msg)})
 			return
 		}
 		if signedIn {
 			if !a.checkCSRFValue(r, sessionID, req.CSRF) {
-				a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "csrf", "message": translate(locale, "e2ee_page_stale")})
+				a.writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf", "message": translate(locale, "e2ee_page_stale")})
 				return
 			}
 			ownerID = user.ID
@@ -103,7 +103,7 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 			if limited != nil {
 				wait := limited.retryIn(key, now)
 				w.Header().Set("Retry-After", strconv.Itoa(int(wait.Round(time.Second)/time.Second)))
-				a.writeAPI(w, http.StatusTooManyRequests, map[string]string{
+				a.writeJSON(w, http.StatusTooManyRequests, map[string]string{
 					"error":   "rate_limited",
 					"message": fmt.Sprintf(translate(locale, "paste_rate_limited"), waitText(locale, wait)),
 				})
@@ -115,27 +115,27 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 
 	case uploadPurposeSealedPaste:
 		if !a.cfg.AnonymousEnabled {
-			a.writeAPI(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+			a.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 			return
 		}
 		if !signedIn {
-			a.writeAPI(w, http.StatusUnauthorized, map[string]string{"error": "signed_out", "message": translate(locale, "e2ee_signed_out")})
+			a.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "signed_out", "message": translate(locale, "e2ee_signed_out")})
 			return
 		}
 		if !a.checkCSRFValue(r, sessionID, req.CSRF) {
-			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "csrf", "message": translate(locale, "e2ee_page_stale")})
+			a.writeJSON(w, http.StatusForbidden, map[string]string{"error": "csrf", "message": translate(locale, "e2ee_page_stale")})
 			return
 		}
 		if has, err := a.db.HasKeyring(r.Context(), user.ID); err != nil || !has {
-			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "no_keyring", "message": translate(locale, "e2ee_turned_off")})
+			a.writeJSON(w, http.StatusForbidden, map[string]string{"error": "no_keyring", "message": translate(locale, "e2ee_turned_off")})
 			return
 		}
 		if uuid.Validate(req.ResourceID) != nil {
-			a.writeAPI(w, http.StatusBadRequest, map[string]string{"error": "invalid_resource"})
+			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_resource"})
 			return
 		}
 		if req.Size <= store.SealedHeaderBytes || req.Size > store.AnonymousMaxBytes+store.SealedHeaderBytes {
-			a.writeAPI(w, http.StatusRequestEntityTooLarge, map[string]string{
+			a.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
 				"error":   "too_large",
 				"message": fmt.Sprintf(translate(locale, "e2ee_too_large"), store.BytesText(store.AnonymousMaxBytes)),
 			})
@@ -145,27 +145,27 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 
 	case uploadPurposeResourceCreate:
 		if !signedIn || !a.checkCSRFValue(r, sessionID, req.CSRF) {
-			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			a.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
 		if req.Size > a.cfg.MaxContent {
-			a.writeAPI(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, "uploaded file is too large")})
+			a.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, "uploaded file is too large")})
 			return
 		}
 		ownerID, resourceID = user.ID, uuid.NewString()
 
 	case uploadPurposeResourceSave:
 		if !signedIn || !a.checkCSRFValue(r, sessionID, req.CSRF) {
-			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			a.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
 		if req.Size > a.cfg.MaxContent {
-			a.writeAPI(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, "uploaded file is too large")})
+			a.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, "uploaded file is too large")})
 			return
 		}
 		res, err := a.db.ResourceForOwner(r.Context(), user.ID, req.ResourceID)
 		if errors.Is(err, store.ErrNotFound) {
-			a.writeAPI(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+			a.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 			return
 		}
 		if err != nil {
@@ -173,38 +173,38 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if res.QuickShare() || res.Sealed() {
-			a.writeAPI(w, http.StatusBadRequest, map[string]string{"error": "refused"})
+			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "refused"})
 			return
 		}
 		ownerID, resourceID, excludeResourceID, addResources = user.ID, res.ID, res.ID, 0
 
 	case uploadPurposeSealedCreate:
 		if !signedIn || !a.checkCSRFValue(r, sessionID, req.CSRF) {
-			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			a.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
 		if has, err := a.db.HasKeyring(r.Context(), user.ID); err != nil || !has {
-			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "no_keyring", "message": translate(locale, "e2ee_turned_off")})
+			a.writeJSON(w, http.StatusForbidden, map[string]string{"error": "no_keyring", "message": translate(locale, "e2ee_turned_off")})
 			return
 		}
 		if uuid.Validate(req.ResourceID) != nil {
-			a.writeAPI(w, http.StatusBadRequest, map[string]string{"error": "invalid_resource"})
+			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_resource"})
 			return
 		}
 		if req.Size <= store.SealedHeaderBytes || req.Size > a.cfg.MaxContent+store.SealedHeaderBytes {
-			a.writeAPI(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, "uploaded file is too large")})
+			a.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, "uploaded file is too large")})
 			return
 		}
 		ownerID, resourceID = user.ID, req.ResourceID
 
 	case uploadPurposeSealedSave:
 		if !signedIn || !a.checkCSRFValue(r, sessionID, req.CSRF) {
-			a.writeAPI(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			a.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 			return
 		}
 		res, err := a.db.ResourceForOwner(r.Context(), user.ID, req.ResourceID)
 		if errors.Is(err, store.ErrNotFound) {
-			a.writeAPI(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+			a.writeJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 			return
 		}
 		if err != nil {
@@ -212,17 +212,17 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !res.Sealed() {
-			a.writeAPI(w, http.StatusBadRequest, map[string]string{"error": "refused"})
+			a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "refused"})
 			return
 		}
 		if req.Size <= store.SealedHeaderBytes || req.Size > a.cfg.MaxContent+store.SealedHeaderBytes {
-			a.writeAPI(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, "uploaded file is too large")})
+			a.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "too_large", "message": localizePageError(locale, "uploaded file is too large")})
 			return
 		}
 		ownerID, resourceID, excludeResourceID, addResources = user.ID, res.ID, res.ID, 0
 
 	default:
-		a.writeAPI(w, http.StatusBadRequest, map[string]string{"error": "invalid_purpose"})
+		a.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_purpose"})
 		return
 	}
 
@@ -232,11 +232,11 @@ func (a *App) handleUploadPresign(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		text, status := a.writeErrorText("begin staged upload", err)
-		a.writeAPI(w, status, map[string]string{"error": "refused", "message": localizePageError(locale, text)})
+		a.writeJSON(w, status, map[string]string{"error": "refused", "message": localizePageError(locale, text)})
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	a.writeAPI(w, http.StatusOK, map[string]any{
+	a.writeJSON(w, http.StatusOK, map[string]any{
 		"url":         presigned.URL,
 		"headers":     presigned.Headers,
 		"token":       token,

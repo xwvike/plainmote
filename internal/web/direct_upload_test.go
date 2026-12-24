@@ -3,11 +3,11 @@ package web
 import (
 	"bytes"
 	"context"
-	"errors"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -478,49 +478,6 @@ func TestDirectUploadEndToEnd(t *testing.T) {
 		t.Fatalf("expected 400 for tampered upload_token, got %d %s", badRec.Code, badRec.Body.String())
 	}
 
-	// P2 #5: API link listing omits incomplete url for key-in-fragment sealed links
-	// and provides base_url + owner_key + sealed=true instead.
-	fragLinkID := uuid.NewString()
-	ownerKey := bytes.Repeat([]byte{0x44}, 60)
-	linkKey := bytes.Repeat([]byte{0x55}, 60)
-	if _, err := db.CreateSealedShare(context.Background(), user.ID, sealedID, fragLinkID, "frag", 0, 0, linkKey, ownerKey); err != nil {
-		t.Fatalf("create sealed fragment share: %v", err)
-	}
-	codeLinkID := uuid.NewString()
-	codeSealedKey := bytes.Repeat([]byte{0x66}, 16+60)
-	codeOwnerKey := bytes.Repeat([]byte{0x77}, 12+4+16)
-	if _, err := db.CreateSealedShare(context.Background(), user.ID, sealedID, codeLinkID, "code", 0, 0, codeSealedKey, codeOwnerKey); err != nil {
-		t.Fatalf("create sealed code share: %v", err)
-	}
-	apiTok := issueToken(t, db, user, store.TokenScopeRead)
-	linksRec := callAPI(t, app, apiCall{method: http.MethodGet, path: apiPrefix + "resources/" + sealedID + "/links", token: apiTok})
-	if linksRec.Code != http.StatusOK {
-		t.Fatalf("api list sealed links: %d %s", linksRec.Code, linksRec.Body.String())
-	}
-	var linksOut struct {
-		Links []apiLink `json:"links"`
-	}
-	if err := json.Unmarshal(linksRec.Body.Bytes(), &linksOut); err != nil {
-		t.Fatalf("decode links: %v", err)
-	}
-	if len(linksOut.Links) != 2 {
-		t.Fatalf("expected 2 sealed links, got %d", len(linksOut.Links))
-	}
-	for _, l := range linksOut.Links {
-		if !l.Sealed || l.OwnerKey == "" {
-			t.Fatalf("sealed link missing metadata: %+v", l)
-		}
-		if l.ID == fragLinkID {
-			if l.URL != "" || l.BaseURL == "" || l.CodeLink {
-				t.Fatalf("fragment-key sealed link must omit url and set base_url: %+v", l)
-			}
-		}
-		if l.ID == codeLinkID {
-			if l.URL == "" || l.BaseURL != "" || !l.CodeLink {
-				t.Fatalf("code sealed link must include url and code_link=true: %+v", l)
-			}
-		}
-	}
 }
 
 func newMultipartForm(buf *bytes.Buffer, fields map[string]string) string {

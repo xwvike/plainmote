@@ -11,20 +11,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// The authorization server MCP clients sign in through. It is separate from
-// the command line's tokens on purpose: a token issued here names the MCP
-// endpoint as its audience and is refused by the command line's interface,
-// and a command line token is refused here.
-
-// What an MCP client may do. append can stand alone; write saves and
-// creates; share makes and ends share links, which put content in front of
-// people outside the account, so it is asked for on its own.
+// OAuth access tokens are bound to the MCP endpoint.
 const (
 	OAuthScopeAppend = "append"
 	OAuthScopeRead   = "read"
@@ -171,7 +165,21 @@ func scopeWithin(scope, grant string) bool {
 }
 
 // oauthText keeps what a client says about itself short and printable.
-func oauthText(value string) string { return deviceText(value) }
+func oauthText(value string) string {
+	var out strings.Builder
+	count := 0
+	for _, r := range strings.TrimSpace(value) {
+		if !unicode.IsPrint(r) {
+			continue
+		}
+		if count == 64 {
+			break
+		}
+		out.WriteRune(r)
+		count++
+	}
+	return out.String()
+}
 
 // clientURI keeps a client's home page only when it is an https address.
 func clientURI(raw string) string {
@@ -562,7 +570,7 @@ WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_has
 	// Written at most once a minute, the address with it: an app calling
 	// from a pool of addresses would otherwise write on nearly every call.
 	ip = limitAccessText(ip, accessIPMaxBytes)
-	if !lastUsed.Valid || now.Sub(lastUsed.Time) >= tokenTouchEvery {
+	if !lastUsed.Valid || now.Sub(lastUsed.Time) >= time.Minute {
 		if _, err := d.db.Exec(ctx, `UPDATE oauth_grants SET last_used_at = $2, last_used_ip = $3 WHERE id = $1`, access.GrantID, now, ip); err != nil {
 			return User{}, OAuthAccess{}, fmt.Errorf("record token use: %w: %w", ErrInternal, err)
 		}

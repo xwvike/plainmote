@@ -32,7 +32,7 @@ type App struct {
 	handler    http.Handler
 	probes     probeLog
 	admin      *adminGate
-	limits     *apiLimits
+	limits     *requestLimits
 	// untrustedProxy says once that a peer not trusted as a proxy sent the
 	// headers one would.
 	untrustedProxy sync.Once
@@ -61,7 +61,6 @@ type Config struct {
 	CloudflareLocation bool
 	RegistrationMode   auth.RegistrationMode
 	AnonymousEnabled   bool
-	AppendAPI          bool
 	MCPCollaboration   bool
 	DevLogin           bool
 	LogRetention       time.Duration
@@ -114,23 +113,9 @@ type pageData struct {
 	Alternates   []alternate
 	LocalePrefix string
 	LegalPrefix  string
-	APIDocsURL   string
 	// The MCP server page: how to add the server to each app.
 	MCPClients       []mcpClient
-	AppendAPI        bool
 	MCPCollaboration bool
-	// APITokens are the account page's personal access tokens, RevokeToken
-	// the one its revoke dialog is about, and NewTokenOpen / CreatedToken
-	// drive the create-token dialog.
-	APITokens        []store.APIToken
-	RevokeToken      store.APIToken
-	NewTokenOpen     bool
-	TokenName        string
-	TokenScope       string
-	TokenTTL         string
-	TokenError       string
-	CreatedToken     string
-	CreatedTokenInfo store.APIToken
 	// OAuthGrants are the MCP apps the account let in, and RevokeGrant the
 	// one its revoke dialog is about. OAuth is the consent page's request.
 	OAuthGrants  []store.OAuthGrant
@@ -367,7 +352,7 @@ type linkView struct {
 
 func (a *App) routes() http.Handler {
 	if a.limits == nil {
-		a.limits = newAPILimits()
+		a.limits = newRequestLimits()
 	}
 	if a.clientDocs == nil {
 		a.clientDocs = upstream.New(clientDocumentMaxBytes)
@@ -392,11 +377,10 @@ func (a *App) routes() http.Handler {
 	}
 	mux.HandleFunc(accountExportPath, a.handleAccountExport)
 	mux.HandleFunc(accountDeletePath, a.handleAccountDelete)
-	mux.HandleFunc(accountTokensPath, a.handleAccountTokens)
+	mux.HandleFunc(accountRevokeAppPath, a.handleRevokeApp)
 	mux.HandleFunc(accountKeyringPath, a.handleAccountKeyring)
 	mux.HandleFunc(accountIdentitiesPath, a.handleAccountIdentities)
 	mux.HandleFunc(deliveryPrefix, a.handlePublic)
-	mux.HandleFunc(apiPrefix, a.handleAPI)
 	mux.HandleFunc(mcpPath, a.handleMCP)
 	mux.HandleFunc(wellKnownResource, a.handleResourceMetadata)
 	mux.HandleFunc(wellKnownResource+mcpPath, a.handleResourceMetadata)

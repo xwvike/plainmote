@@ -69,8 +69,8 @@ func (d *Store) CreateQuickShareWithFallbackUpload(ctx context.Context, ownerID,
 	return d.insertQuickShare(ctx, ownerID, resource, Link{}, content, ttl, now)
 }
 
-// CreateSealedQuickShare stores a quick share encrypted in the browser - or
-// the command line - under the master password: an encrypted resource, under
+// CreateSealedQuickShare stores a quick share encrypted in the browser
+// under the master password: an encrypted resource, under
 // the id its encryption is bound to, with its one link under the id that
 // link's keys are bound to. Its owner can open it, show its link again and
 // keep it, as with any encrypted resource; the service reads none of it.

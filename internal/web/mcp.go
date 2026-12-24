@@ -292,17 +292,17 @@ func (a *App) mcpChallenge(w http.ResponseWriter, r *http.Request, invalid bool,
 		code = "invalid_token"
 	}
 	w.Header().Set("WWW-Authenticate", challenge)
-	a.writeAPI(w, http.StatusUnauthorized, oauthError{Error: code, Description: description})
+	a.writeJSON(w, http.StatusUnauthorized, oauthError{Error: code, Description: description})
 }
 
 // mcpUser authenticates a request by its access token, which must have been
-// issued for this endpoint. An HTTP API token is not one.
+// issued for this endpoint.
 func (a *App) mcpUser(w http.ResponseWriter, r *http.Request) (User, store.OAuthAccess, bool) {
 	now := time.Now().UTC()
 	ip := a.clientIP(r)
 	if a.limits.authFailures.blocked(addressKey(ip), now) {
 		w.Header().Set("Retry-After", "60")
-		a.writeAPI(w, http.StatusTooManyRequests, oauthError{Error: "rate_limited", Description: "too many failed attempts; try again in a minute"})
+		a.writeJSON(w, http.StatusTooManyRequests, oauthError{Error: "rate_limited", Description: "too many failed attempts; try again in a minute"})
 		return User{}, store.OAuthAccess{}, false
 	}
 	header := r.Header.Get("Authorization")
@@ -323,7 +323,7 @@ func (a *App) mcpUser(w http.ResponseWriter, r *http.Request) (User, store.OAuth
 	}
 	if !a.limits.mcpCalls.allow(access.GrantID, now) || !a.limits.mcpAddresses.allow(addressKey(ip), now) {
 		w.Header().Set("Retry-After", "60")
-		a.writeAPI(w, http.StatusTooManyRequests, oauthError{Error: "rate_limited", Description: "too many requests; slow down"})
+		a.writeJSON(w, http.StatusTooManyRequests, oauthError{Error: "rate_limited", Description: "too many requests; slow down"})
 		return User{}, store.OAuthAccess{}, false
 	}
 	return user, access, true

@@ -126,14 +126,14 @@ func TestPublicPagesAreIndexable(t *testing.T) {
 	}
 	want := []string{
 		"https://plainmote.link/", "https://plainmote.link/about", "https://plainmote.link/privacy", "https://plainmote.link/terms", "https://plainmote.link/contact",
-		"https://plainmote.link/developers/mcp", "https://plainmote.link/developers/api", "https://plainmote.link/developers/curl",
+		"https://plainmote.link/developers/mcp", "https://plainmote.link/developers/curl",
 		"https://plainmote.link/zh-cn/", "https://plainmote.link/zh-tw/", "https://plainmote.link/ja/", "https://plainmote.link/fr/", "https://plainmote.link/de/",
 		"https://plainmote.link/zh-cn/about", "https://plainmote.link/zh-cn/privacy", "https://plainmote.link/zh-cn/terms", "https://plainmote.link/zh-cn/contact",
-		"https://plainmote.link/zh-cn/developers/mcp", "https://plainmote.link/zh-cn/developers/api", "https://plainmote.link/zh-cn/developers/curl",
-		"https://plainmote.link/zh-tw/developers/mcp", "https://plainmote.link/zh-tw/developers/api", "https://plainmote.link/zh-tw/developers/curl",
-		"https://plainmote.link/ja/developers/mcp", "https://plainmote.link/ja/developers/api", "https://plainmote.link/ja/developers/curl",
-		"https://plainmote.link/fr/developers/mcp", "https://plainmote.link/fr/developers/api", "https://plainmote.link/fr/developers/curl",
-		"https://plainmote.link/de/developers/mcp", "https://plainmote.link/de/developers/api", "https://plainmote.link/de/developers/curl",
+		"https://plainmote.link/zh-cn/developers/mcp", "https://plainmote.link/zh-cn/developers/curl",
+		"https://plainmote.link/zh-tw/developers/mcp", "https://plainmote.link/zh-tw/developers/curl",
+		"https://plainmote.link/ja/developers/mcp", "https://plainmote.link/ja/developers/curl",
+		"https://plainmote.link/fr/developers/mcp", "https://plainmote.link/fr/developers/curl",
+		"https://plainmote.link/de/developers/mcp", "https://plainmote.link/de/developers/curl",
 	}
 	if strings.Join(locs, " ") != strings.Join(want, " ") {
 		t.Fatalf("sitemap lists %v, want %v", locs, want)
@@ -283,19 +283,17 @@ func TestLLMsTextFollowsTheDeployment(t *testing.T) {
 			t.Errorf("llms.txt does not name the MCP tool %s", tool.Name)
 		}
 	}
-	for _, appendAPI := range []bool{false, true} {
-		for _, collaboration := range []bool{false, true} {
-			cfg := Config{AnonymousEnabled: true, AppendAPI: appendAPI, MCPCollaboration: collaboration}
-			doc := get(cfg, "/llms.txt").Body.String()
-			for marker, want := range map[string]bool{
-				"covers every tool": false, "defaults to read": true, "Links start read-only": true,
-				"/resources/{id}/appends": appendAPI, "/resources/{id}/increments": appendAPI,
-				"`agent_identity`": collaboration, "`append_resource`": collaboration,
-				"`read_increments`": collaboration, "`ack_increments`": collaboration,
-			} {
-				if strings.Contains(doc, marker) != want {
-					t.Errorf("llms.txt: want %q present=%t with append API=%t, collaboration=%t", marker, want, appendAPI, collaboration)
-				}
+	for _, collaboration := range []bool{false, true} {
+		cfg := Config{AnonymousEnabled: true, MCPCollaboration: collaboration}
+		doc := get(cfg, "/llms.txt").Body.String()
+		for marker, want := range map[string]bool{
+			"covers every tool": false, "defaults to read": true, "Links start read-only": true,
+			"/api/v1/": false, "HTTP API": false, "pmt_": false,
+			"`agent_identity`": collaboration, "`append_resource`": collaboration,
+			"`read_increments`": collaboration, "`ack_increments`": collaboration,
+		} {
+			if strings.Contains(doc, marker) != want {
+				t.Errorf("llms.txt: want %q present=%t with collaboration=%t", marker, want, collaboration)
 			}
 		}
 	}

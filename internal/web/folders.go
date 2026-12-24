@@ -164,7 +164,7 @@ func (a *App) handleFolders(w http.ResponseWriter, r *http.Request, user User, s
 			text = "not found"
 		}
 		if wantsJSON(r) {
-			a.writeAPI(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
+			a.writeJSON(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
 			return
 		}
 		http.Redirect(w, r, folderDashboardURL(returnFolder, url.Values{"error": {text}}), http.StatusSeeOther)
@@ -172,7 +172,7 @@ func (a *App) handleFolders(w http.ResponseWriter, r *http.Request, user User, s
 	okRedirect := func(targetFolder string, extra url.Values) {
 		loc := folderDashboardURL(targetFolder, extra)
 		if wantsJSON(r) {
-			a.writeAPI(w, http.StatusOK, map[string]string{"location": loc})
+			a.writeJSON(w, http.StatusOK, map[string]string{"location": loc})
 			return
 		}
 		http.Redirect(w, r, loc, http.StatusSeeOther)
@@ -188,7 +188,7 @@ func (a *App) handleFolders(w http.ResponseWriter, r *http.Request, user User, s
 			return
 		}
 		if wantsJSON(r) {
-			a.writeAPI(w, http.StatusCreated, map[string]string{
+			a.writeJSON(w, http.StatusCreated, map[string]string{
 				"id":       folder.ID,
 				"location": folderDashboardURL(parentID, nil),
 			})
@@ -272,7 +272,7 @@ func (a *App) handleMoveResource(w http.ResponseWriter, r *http.Request, user Us
 			text = "not found"
 		}
 		if wantsJSON(r) {
-			a.writeAPI(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
+			a.writeJSON(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
 			return
 		}
 		http.Redirect(w, r, folderDashboardURL(returnFolder, url.Values{"error": {text}}), http.StatusSeeOther)
@@ -280,7 +280,7 @@ func (a *App) handleMoveResource(w http.ResponseWriter, r *http.Request, user Us
 	}
 	loc := folderDashboardURL(returnFolder, nil)
 	if wantsJSON(r) {
-		a.writeAPI(w, http.StatusOK, map[string]string{"location": loc})
+		a.writeJSON(w, http.StatusOK, map[string]string{"location": loc})
 		return
 	}
 	http.Redirect(w, r, loc, http.StatusSeeOther)
@@ -317,7 +317,7 @@ func (a *App) handleRenameResource(w http.ResponseWriter, r *http.Request, user 
 			text = "not found"
 		}
 		if wantsJSON(r) {
-			a.writeAPI(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
+			a.writeJSON(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
 			return
 		}
 		http.Redirect(w, r, folderDashboardURL(returnFolder, url.Values{"error": {text}}), http.StatusSeeOther)
@@ -325,7 +325,7 @@ func (a *App) handleRenameResource(w http.ResponseWriter, r *http.Request, user 
 	}
 	loc := folderDashboardURL(returnFolder, nil)
 	if wantsJSON(r) {
-		a.writeAPI(w, http.StatusOK, map[string]string{"location": loc})
+		a.writeJSON(w, http.StatusOK, map[string]string{"location": loc})
 		return
 	}
 	http.Redirect(w, r, loc, http.StatusSeeOther)

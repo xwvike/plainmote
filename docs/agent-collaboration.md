@@ -2,7 +2,7 @@
 
 Discussion draft, 2026-12-17 · [简体中文](agent-collaboration.zh-CN.md)
 
-These notes record the early design for file collaboration. PlainMote hosts and delivers files and controls access. Apps decide when to run and how to process the files. The [HTTP API](api.md) now supports opt-in personal append and incremental reads. Owners can also allow append or edit on individual text links. Public appends include a visible header. See the [MCP guide](mcp.md) for current tools and permissions.
+These notes record the early design for file collaboration. PlainMote hosts and delivers files and controls access. Apps decide when to run and how to process the files. MCP supports optional appends and incremental reads. Owners can allow append or edit on individual text links. Public appends include a visible header. See the [MCP guide](mcp.md) for current tools and permissions.
 
 ## Start with an asynchronous handoff
 

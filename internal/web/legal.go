@@ -50,8 +50,6 @@ type legalView struct {
 	HistoryKeep      int
 	HistoryRetention time.Duration
 	TrashRetention   time.Duration
-	// Default lifetime of a personal access token when an expiry is chosen.
-	TokenLifetime time.Duration
 	// How long an app grant lasts without a token refresh.
 	AppIdle time.Duration
 }
@@ -106,7 +104,6 @@ func (a *App) serveLegal(w http.ResponseWriter, r *http.Request, page string) {
 		HistoryKeep:      store.HistoryKeep,
 		HistoryRetention: store.HistoryRetention,
 		TrashRetention:   store.TrashRetention,
-		TokenLifetime:    store.TokenLifetime,
 		AppIdle:          store.OAuthRefreshLifetime,
 	}
 	a.renderTemplate(w, r, http.StatusOK, "legal.html", data)

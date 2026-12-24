@@ -340,11 +340,7 @@ func (d *Store) AdminSuspendUser(ctx context.Context, actor AdminActor, id, reas
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
 			return fmt.Errorf("end sessions: %w: %w", ErrInternal, err)
 		}
-		// API tokens and MCP apps too: a suspension ends every way in, and lifting it
-		// asks each one to reauthorize rather than quietly waking them.
-		if _, err := tx.Exec(ctx, `DELETE FROM api_tokens WHERE user_id = $1`, id); err != nil {
-			return fmt.Errorf("end tokens: %w: %w", ErrInternal, err)
-		}
+		// Lifting a suspension must not reactivate earlier MCP grants.
 		if _, err := tx.Exec(ctx, `DELETE FROM oauth_grants WHERE user_id = $1`, id); err != nil {
 			return fmt.Errorf("end app grants: %w: %w", ErrInternal, err)
 		}

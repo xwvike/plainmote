@@ -171,7 +171,7 @@ func (a *App) handleSealedIndex(w http.ResponseWriter, r *http.Request, user Use
 		out = append(out, entry{ID: e.ID, SealedKey: encode(e.SealedKey), SealedMeta: encode(e.SealedMeta)})
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	a.writeAPI(w, http.StatusOK, map[string]any{"resources": out})
+	a.writeJSON(w, http.StatusOK, map[string]any{"resources": out})
 }
 
 func (a *App) handleSealedCreate(w http.ResponseWriter, r *http.Request, user User, sessionID string) {
@@ -213,7 +213,7 @@ func (a *App) handleSealedCreate(w http.ResponseWriter, r *http.Request, user Us
 		a.sealedFail(w, r, http.StatusBadRequest, "refused", err)
 		return
 	}
-	a.writeAPI(w, http.StatusCreated, map[string]string{"location": appendModalParam("/resources/"+resource.ID+"?created=1", modalModeFromRequest(r))})
+	a.writeJSON(w, http.StatusCreated, map[string]string{"location": appendModalParam("/resources/"+resource.ID+"?created=1", modalModeFromRequest(r))})
 }
 
 func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user User, sessionID, resourceID string) {
@@ -316,14 +316,14 @@ func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user Us
 	switch {
 	case errors.As(err, &conflict):
 		w.Header().Set("Content-Type", "application/json")
-		a.writeAPI(w, http.StatusConflict, map[string]any{"error": "conflict", "current_version": conflict.Current,
+		a.writeJSON(w, http.StatusConflict, map[string]any{"error": "conflict", "current_version": conflict.Current,
 			"message": localizePageError(requestLanguage(r).Locale, conflict.Error())})
 	case errors.Is(err, store.ErrNotFound):
 		a.keyringFail(w, http.StatusNotFound, "not_found", "")
 	case err != nil:
 		a.sealedFail(w, r, http.StatusBadRequest, "refused", err)
 	default:
-		a.writeAPI(w, http.StatusOK, answer)
+		a.writeJSON(w, http.StatusOK, answer)
 	}
 }
 

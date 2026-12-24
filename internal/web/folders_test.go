@@ -18,7 +18,7 @@ func TestPrivateSSRSections(t *testing.T) {
 	db, user, res := testDatabase(t)
 	c := newVersionClient(t, db, user)
 	cookies := []*http.Cookie{{Name: sessionCookie, Value: c.session}, {Name: csrfCookie, Value: c.csrf}}
-	for _, path := range []string{accountSecurityPath, accountDevicesPath, "/developers/api"} {
+	for _, path := range []string{accountSecurityPath, accountDevicesPath, "/developers/curl"} {
 		rec := httptestRequest(c.app, http.MethodGet, path, nil, cookies, partsHeader, "settings")
 		body := rec.Body.String()
 		if rec.Code != http.StatusOK || !strings.Contains(body, `class="settings-body"`) ||

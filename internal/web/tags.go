@@ -70,7 +70,7 @@ func (a *App) handleResourceTags(w http.ResponseWriter, r *http.Request, user Us
 		}
 		text, status := a.writeErrorText("tag resource", err)
 		if wantsJSON(r) {
-			a.writeAPI(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
+			a.writeJSON(w, status, map[string]string{"message": localizePageError(requestLanguage(r).Locale, text)})
 			return
 		}
 		a.renderResourcePage(w, r, user, resource, text, status, nil, nil)
@@ -80,7 +80,7 @@ func (a *App) handleResourceTags(w http.ResponseWriter, r *http.Request, user Us
 		if updated == nil {
 			updated = []string{}
 		}
-		a.writeAPI(w, http.StatusOK, map[string]any{"tags": updated})
+		a.writeJSON(w, http.StatusOK, map[string]any{"tags": updated})
 		return
 	}
 	http.Redirect(w, r, "/resources/"+resourceID, http.StatusSeeOther)
@@ -115,46 +115,6 @@ func containsFold(tags []string, tag string) bool {
 		}
 	}
 	return false
-}
-
-// apiListTags is every tag on the account's resources, with how many carry
-// each.
-func (a *App) apiListTags(w http.ResponseWriter, r *http.Request, user User) {
-	tags, err := a.db.AccountTags(r.Context(), user.ID)
-	if err != nil {
-		a.apiRefused(w, "list tags", err)
-		return
-	}
-	type apiTag struct {
-		Name  string `json:"name"`
-		Count int    `json:"count"`
-	}
-	views := make([]apiTag, 0, len(tags))
-	for _, tag := range tags {
-		views = append(views, apiTag{Name: tag.Name, Count: tag.Count})
-	}
-	a.writeAPI(w, http.StatusOK, map[string]any{"tags": views})
-}
-
-// apiRetag takes tags off a resource and puts others on, in one request.
-func (a *App) apiRetag(w http.ResponseWriter, r *http.Request, user User, id string) {
-	var request struct {
-		Add    []string `json:"add"`
-		Remove []string `json:"remove"`
-	}
-	if !a.readAPIJSON(w, r, &request) {
-		return
-	}
-	resource, err := a.db.ResourceForOwner(r.Context(), user.ID, id)
-	if err != nil {
-		a.apiRefused(w, "tag resource", err)
-		return
-	}
-	if resource.Tags, err = a.db.ChangeResourceTags(r.Context(), user.ID, resource.ID, request.Add, request.Remove); err != nil {
-		a.apiRefused(w, "tag resource", err)
-		return
-	}
-	a.writeAPI(w, http.StatusOK, a.apiResourceView(r, resource))
 }
 
 func (a *App) mcpListTags(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {

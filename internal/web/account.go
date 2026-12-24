@@ -33,9 +33,9 @@ const (
 
 // The forms those pages post to.
 const (
-	accountExportPath = "/account/export"
-	accountDeletePath = "/account/delete"
-	accountTokensPath = "/account/tokens"
+	accountExportPath    = "/account/export"
+	accountDeletePath    = "/account/delete"
+	accountRevokeAppPath = "/account/devices/revoke"
 	// accountIdentitiesPath links and unlinks sign-in methods.
 	accountIdentitiesPath = "/account/identities"
 )
@@ -102,10 +102,6 @@ func (a *App) renderAccount(w http.ResponseWriter, r *http.Request, user User, s
 		})
 	}
 	if section == "account" || section == "devices" {
-		group.Go(func() (err error) {
-			data.APITokens, err = a.db.ListAPITokens(ctx, user.ID, now)
-			return err
-		})
 		group.Go(func() (err error) {
 			data.OAuthGrants, err = a.db.ListOAuthGrants(ctx, user.ID, now)
 			return err
@@ -176,20 +172,6 @@ func (a *App) renderAccount(w http.ResponseWriter, r *http.Request, user User, s
 			data.Notice, data.Error = identityFlash(r)
 		}
 	case "devices":
-		if r.URL.Query().Get("new_token") == "1" {
-			data.NewTokenOpen = true
-			data.TokenScope = store.TokenScopeRead
-			data.TokenTTL = "90d"
-		}
-		// The revoke dialog opens over the list, for a token or an app that
-		// is still on it.
-		if id := r.URL.Query().Get("revoke"); id != "" {
-			for _, token := range data.APITokens {
-				if token.ID == id {
-					data.RevokeToken = token
-				}
-			}
-		}
 		if id := r.URL.Query().Get("revoke_app"); id != "" {
 			for _, grant := range data.OAuthGrants {
 				if grant.ID == id {
@@ -296,19 +278,10 @@ func (a *App) handleAccountIdentities(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// tokenTTLChoices maps the form values on the create-token dialog to lifetimes.
-// Zero means the token does not expire.
-var tokenTTLChoices = map[string]time.Duration{
-	"30d":   30 * 24 * time.Hour,
-	"90d":   90 * 24 * time.Hour,
-	"365d":  365 * 24 * time.Hour,
-	"never": 0,
-}
-
 const accountFormMaxBytes = 16 << 10
 
-// handleAccountTokens manages personal access tokens and MCP grants.
-func (a *App) handleAccountTokens(w http.ResponseWriter, r *http.Request) {
+// handleRevokeApp disconnects one of the signed-in owner’s MCP apps.
+func (a *App) handleRevokeApp(w http.ResponseWriter, r *http.Request) {
 	user, sessionID, ok := a.requireUser(w, r)
 	if !ok {
 		return
@@ -334,90 +307,16 @@ func (a *App) handleAccountTokens(w http.ResponseWriter, r *http.Request) {
 		writePlainError(w, http.StatusForbidden, "invalid csrf token")
 		return
 	}
-	// Already gone is what was asked for: another tab may have revoked it.
-	if len(r.PostForm["action"]) != 1 {
-		writePlainError(w, http.StatusBadRequest, "invalid action")
+	if len(r.PostForm["action"]) != 1 || r.PostForm.Get("action") != "revoke_app" || len(r.PostForm["grant"]) != 1 {
+		writePlainError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
-	switch r.PostForm.Get("action") {
-	case "create":
-		a.handleCreateAPIToken(w, r, user)
-		return
-	case "revoke":
-		if err := a.db.RevokeAPIToken(r.Context(), user.ID, r.FormValue("token")); err != nil && !errors.Is(err, store.ErrNotFound) {
-			a.serverError(w, "revoke token", err)
-			return
-		}
-	case "revoke_app":
-		if err := a.db.RevokeOAuthGrant(r.Context(), user.ID, r.FormValue("grant")); err != nil && !errors.Is(err, store.ErrNotFound) {
-			a.serverError(w, "revoke app", err)
-			return
-		}
-	default:
-		writePlainError(w, http.StatusBadRequest, "unknown action")
+	// Another tab may already have revoked it.
+	if err := a.db.RevokeOAuthGrant(r.Context(), user.ID, r.PostForm.Get("grant")); err != nil && !errors.Is(err, store.ErrNotFound) {
+		a.serverError(w, "revoke app", err)
 		return
 	}
 	http.Redirect(w, r, accountDevicesPath, http.StatusSeeOther)
-}
-
-func (a *App) handleCreateAPIToken(w http.ResponseWriter, r *http.Request, user User) {
-	ctx := r.Context()
-	now := time.Now().UTC()
-	locale := requestLanguage(r).Locale
-	name := strings.TrimSpace(r.FormValue("name"))
-	scope := r.FormValue("scope")
-	if scope != store.TokenScopeRead && scope != store.TokenScopeWrite {
-		scope = store.TokenScopeRead
-	}
-	ttlValue := r.FormValue("ttl")
-	ttl, ttlOK := tokenTTLChoices[ttlValue]
-
-	render := func(status int, tokenErr, secret string, created store.APIToken) {
-		account, err := a.db.Account(ctx, user.ID)
-		if err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		data := a.basePage(r, user)
-		data.Active = "account"
-		data.Section = "devices"
-		data.Account = account
-		if data.APITokens, err = a.db.ListAPITokens(ctx, user.ID, now); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if data.OAuthGrants, err = a.db.ListOAuthGrants(ctx, user.ID, now); err != nil {
-			a.renderError(w, http.StatusInternalServerError, err)
-			return
-		}
-		if tokenErr != "" {
-			data.NewTokenOpen = true
-			data.TokenName = name
-			data.TokenScope = scope
-			data.TokenTTL = ttlValue
-			data.TokenError = tokenErr
-		} else {
-			data.CreatedToken = secret
-			data.CreatedTokenInfo = created
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		a.renderTemplate(w, r, status, "account.html", data)
-	}
-
-	if !ttlOK {
-		render(http.StatusBadRequest, localizePageError(locale, store.ErrBadTokenTTL.Error()), "", store.APIToken{})
-		return
-	}
-	secret, token, err := a.db.CreateAPIToken(ctx, user.ID, name, scope, ttl, now)
-	if store.IsRefusal(err) {
-		render(http.StatusBadRequest, localizePageError(locale, err.Error()), "", store.APIToken{})
-		return
-	}
-	if err != nil {
-		a.serverError(w, "create token", err)
-		return
-	}
-	render(http.StatusOK, "", secret, token)
 }
 
 // handleAccountDelete takes two steps: the username typed out, then a dialog
