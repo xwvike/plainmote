@@ -484,13 +484,12 @@ func TestMCPServerPage(t *testing.T) {
 	app.cfg.MCPCollaboration = true
 	enabled := get("/developers/mcp").Body.String()
 	for _, tool := range app.mcpToolList() {
-		label := `<span class="tag">` + tool.scope + `</span>`
-		if tool.scope == "" {
-			label = translate("en", "dev_mcp_any_grant")
+		if !strings.Contains(enabled, `<td class="mono">`+tool.Name+`</td>`) {
+			t.Errorf("missing tool %s", tool.Name)
 		}
-		if !strings.Contains(enabled, `<td class="mono">`+tool.Name+`</td><td>`+label+`</td>`) {
-			t.Errorf("missing or incorrect scope for %s", tool.Name)
-		}
+	}
+	if strings.Contains(enabled, `<span class="tag">read</span>`) || strings.Contains(enabled, `<span class="tag">append</span>`) {
+		t.Error("the MCP guide should not show internal scope tags")
 	}
 	// Locale prefixes exist only where there are public pages.
 	app.cfg.AnonymousEnabled = true

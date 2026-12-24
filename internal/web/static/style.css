@@ -873,7 +873,6 @@ body.modal-share .acts { gap: 10px; }
 .dlg .field input:not([type="radio"]):not([type="checkbox"]), .dlg .field select { width: 100%; box-sizing: border-box; }
 .dlg .err:empty, .dlg .hint:empty { display: none; }
 .dlg .check { display: flex; align-items: center; gap: 9px; font-size: 13px; }
-.first-run-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 2px; }
 .rk { display: block; padding: 12px 14px; border: 1px solid var(--term-line); border-radius: var(--r); background: var(--term); color: var(--term-ink); font: 500 13.5px/1.8 var(--mono); letter-spacing: .04em; overflow-wrap: anywhere; user-select: all; }
 .rk-acts { display: flex; gap: 8px; margin: 0; }
 
@@ -2159,7 +2158,6 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 .snip > button { position: static; margin: 8px 8px 8px 4px; align-self: start; }
 .dev-list {
   display: grid;
-  grid-template-columns: minmax(136px, 1.3fr) max-content minmax(92px, .85fr) minmax(112px, 1.1fr) minmax(84px, .8fr) max-content;
   column-gap: 14px;
   overflow-x: auto;
 }
@@ -2171,7 +2169,6 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 }
 .dev-list > div {
   display: grid; grid-column: 1 / -1;
-  grid-template-columns: minmax(136px, 1.3fr) max-content minmax(92px, .85fr) minmax(112px, 1.1fr) minmax(84px, .8fr) max-content;
   column-gap: 14px; align-items: center; padding: 11px 16px;
   border-top: 1px solid var(--line); font-size: 13px; transition: background .12s;
 }
@@ -2190,7 +2187,6 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 .dev-list .nm { display: grid; gap: 2px; min-width: 0; }
 .dev-list .nm b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dev-list .nm span, .dev-list .tm { min-width: 0; font: 400 11px var(--mono); color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dev-list .tag { white-space: nowrap; }
 .dev-list .act { text-align: right; white-space: nowrap; }
 
 .tag.qs { background: color-mix(in oklab, var(--sand) 15%, var(--panel)); color: var(--sand-ink); }
@@ -2257,6 +2253,7 @@ body.modal-versions .vl .acts { gap: 4px 10px; }
 .more-body .points { margin-top: 8px; }
 .first-run { justify-items: start; gap: 10px; padding: 24px 20px; }
 .first-run > b { font-size: 14px; font-weight: 600; }
+.first-run > .hint { margin-top: 0; }
 .tool-table th { background: var(--panel); font-weight: 500; color: var(--ink3); }
 .tool-table td.mono { font: 400 12px var(--mono); white-space: nowrap; }
 .tool-table td:last-child { color: var(--ink2); }
