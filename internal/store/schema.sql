@@ -487,6 +487,8 @@ ALTER TABLE oauth_tokens ALTER COLUMN expires_at DROP NOT NULL;
 DELETE FROM oauth_grants WHERE expires_at IS NOT NULL AND expires_at <= now();
 UPDATE oauth_grants SET expires_at = NULL WHERE code_used_at IS NOT NULL AND expires_at IS NOT NULL;
 UPDATE oauth_tokens SET expires_at = NULL WHERE kind = 'refresh' AND expires_at IS NOT NULL;
+UPDATE oauth_grants SET scope = 'mcp' WHERE scope <> 'mcp';
+UPDATE oauth_tokens SET scope = 'mcp' WHERE scope <> 'mcp';
 
 -- Pending and recently committed direct-to-object-storage uploads. Each row
 -- reserves the account's quota under a staging/<id> key until committed or

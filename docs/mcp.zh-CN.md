@@ -71,7 +71,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 | 工具 | 参数 | 作用 |
 | --- | --- | --- |
 | `list_resources` | `query`、`kind`（`resource` 或 `quick_share`）、`tag`、`cursor` | 按更新时间从近到远列出资源及其标签，每页 50 个；`query` 匹配名称和文件名，`tag` 只保留带有该标签的资源 |
-| `list_tags` | 无 | 列出授权范围内的标签及各自的资源数 |
+| `list_tags` | 无 | 列出账号中的标签及各自的资源数 |
 | `read_resource` | `resource`、`version`、`offset`、`limit` | 返回当前版本或历史版本的文本，每段 32 KiB；也可用 `limit` 指定 4 KiB 至 256 KiB |
 | `list_versions` | `resource` | 列出资源的版本，含每个版本的大小、相对上一版本的大小变化，以及可用时的 SHA-256 |
 | `diff_versions` | `resource`、`from`、`to` | 以带三行上下文的 unified diff 比较两个版本；默认比较当前版本与上一版本 |

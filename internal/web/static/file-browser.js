@@ -230,15 +230,27 @@ function closeNewMenu() {
   document.querySelector("[data-fb-new-trigger]")?.setAttribute("aria-expanded", "false");
 }
 
-function closeMenu() {
+function closeCrumbMenu() {
+  for (const openCrumb of document.querySelectorAll(".fb-crumb-more[open]")) {
+    openCrumb.open = false;
+  }
+}
+
+function closeContextMenus() {
   closeNewMenu();
   if (!menu) return;
   menu.hidden = true;
   activeMenuItem = null;
 }
 
+function closeMenu() {
+  closeCrumbMenu();
+  closeContextMenus();
+}
+
 function openNewMenuAt(x, y, alignRight = false) {
   if (!newMenu) return;
+  closeCrumbMenu();
   if (menu) {
     menu.hidden = true;
     activeMenuItem = null;
@@ -801,7 +813,7 @@ document.addEventListener("pointermove", (event) => {
   if (!dragState.active) {
     if (Math.hypot(dx, dy) < 6) return;
     dragState.active = true;
-    closeMenu();
+    closeContextMenus();
     setSelected(dragState.sourceEl);
     document.body.classList.add("fb-dragging");
     dragState.sourceEl.classList.add("is-dragging");
@@ -813,6 +825,21 @@ document.addEventListener("pointermove", (event) => {
   }
 
   dragState.ghost.style.transform = `translate3d(${event.clientX - dragState.offsetX}px, ${event.clientY - dragState.offsetY}px, 0)`;
+
+  const hoveredMore = document.elementsFromPoint(event.clientX, event.clientY)
+    .map((el) => el.closest?.(".fb-crumb-more"))
+    .find(Boolean);
+  if (hoveredMore && !hoveredMore.open) {
+    if (!dragState.springTimer) {
+      dragState.springTimer = setTimeout(() => {
+        hoveredMore.open = true;
+        if (dragState) dragState.springTimer = null;
+      }, 280);
+    }
+  } else if (dragState.springTimer) {
+    clearTimeout(dragState.springTimer);
+    dragState.springTimer = null;
+  }
 
   const nextTarget = findDropTarget(event.clientX, event.clientY, dragState.info);
   if (nextTarget !== dragState.target) {
@@ -836,6 +863,7 @@ function finishDrag(cancelled) {
   if (!dragState) return;
   const state = dragState;
   dragState = null;
+  if (state.springTimer) clearTimeout(state.springTimer);
   if (!state.active) return;
 
   suppressNextClick = true;
@@ -844,14 +872,15 @@ function finishDrag(cancelled) {
   document.body.classList.remove("fb-dragging");
   state.sourceEl.classList.remove("is-dragging");
   const target = !cancelled ? state.target : null;
+  const targetRect = target?.getBoundingClientRect() || null;
   clearDropTarget();
+  closeCrumbMenu();
 
-  if (target && state.ghost) {
-    const rect = target.getBoundingClientRect();
+  if (target && targetRect && state.ghost) {
     const gw = state.ghost.offsetWidth || 80;
     const gh = state.ghost.offsetHeight || 80;
     state.ghost.classList.add("is-dropping");
-    state.ghost.style.transform = `translate3d(${rect.left + (rect.width - gw) / 2}px, ${rect.top + (rect.height - gh) / 2}px, 0) scale(0.45)`;
+    state.ghost.style.transform = `translate3d(${targetRect.left + (targetRect.width - gw) / 2}px, ${targetRect.top + (targetRect.height - gh) / 2}px, 0) scale(0.45)`;
     state.ghost.style.opacity = "0";
     setTimeout(() => state.ghost?.remove(), 170);
     commitMove(state.info, target.dataset.dropFolder, state.sourceEl);
@@ -1300,7 +1329,13 @@ window.addEventListener("popstate", () => {
   }
 });
 
-document.addEventListener("scroll", closeMenu, { capture: true, passive: true });
+document.addEventListener("scroll", (event) => {
+  if (event.target instanceof Element && event.target.closest(".fb-crumb-more")) {
+    closeContextMenus();
+    return;
+  }
+  closeMenu();
+}, { capture: true, passive: true });
 window.addEventListener("resize", closeMenu, { passive: true });
 
 let crumbObserver = null;
@@ -1348,6 +1383,10 @@ function fitBreadcrumbs(force = false) {
       const label = links[i].textContent.trim();
       item.title = label;
       item.setAttribute("role", "menuitem");
+      if (links[i].hasAttribute("data-drop-folder")) {
+        item.dataset.dropFolder = links[i].dataset.dropFolder || "";
+        item.dataset.dropLabel = links[i].dataset.dropLabel || label;
+      }
       if (rootIcon) item.append(rootIcon.cloneNode(true));
       const text = document.createElement("span");
       text.textContent = label;

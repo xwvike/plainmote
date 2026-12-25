@@ -71,7 +71,7 @@ Tokens are stored only as digests. Suspending the account ends every authorizati
 | Tool | Arguments | Does |
 | --- | --- | --- |
 | `list_resources` | `query`, `kind` (`resource` or `quick_share`), `tag`, `cursor` | Lists resources with their tags, most recently updated first, 50 to a page; `query` matches names and filenames, `tag` keeps those carrying it |
-| `list_tags` | none | Lists tags within the grant and the number of matching resources for each |
+| `list_tags` | none | Lists tags in the account and the number of matching resources for each |
 | `read_resource` | `resource`, `version`, `offset`, `limit` | Returns the text of the current version or an earlier one, in parts of 32 KiB, or of `limit` bytes from 4 KiB to 256 KiB |
 | `list_versions` | `resource` | Lists a resource's versions, each with its size, size change and SHA-256 when available |
 | `diff_versions` | `resource`, `from`, `to` | Compares two versions as a unified diff with three lines of context; by default the current version and the one before it |

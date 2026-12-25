@@ -356,3 +356,31 @@ func TestDocumentClientsKeepTheirKind(t *testing.T) {
 		t.Fatalf("registered client now %+v", got)
 	}
 }
+
+func TestLegacyOAuthScopesUpgradeToMCP(t *testing.T) {
+	db, alice, _ := testDatabase(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	client, err := db.RegisterOAuthClient(ctx, "Legacy App", "", []string{"https://app.test/cb"}, "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens := grantFor(t, db, alice.ID, client, "read")
+	if _, err := db.db.Exec(ctx, `UPDATE oauth_grants SET scope = 'read'; UPDATE oauth_tokens SET scope = 'read'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.initializeSchema(ctx); err != nil {
+		t.Fatal(err)
+	}
+	grants, err := db.ListOAuthGrants(ctx, alice.ID, now)
+	if err != nil || len(grants) != 1 || grants[0].Scope != OAuthScopeMCP {
+		t.Fatalf("upgraded grant scope: %+v %v", grants, err)
+	}
+	var count int
+	if err := db.db.QueryRow(ctx, `SELECT count(*) FROM oauth_tokens WHERE scope <> $1`, OAuthScopeMCP).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("remaining legacy token scopes: %d %v", count, err)
+	}
+	if _, access, err := db.OAuthAccessUser(ctx, tokens.AccessToken, "", now); err != nil || access.Scope != OAuthScopeMCP {
+		t.Fatalf("access after upgrade: %+v %v", access, err)
+	}
+}

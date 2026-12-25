@@ -456,6 +456,11 @@ FOR UPDATE OF g, t
 		if _, err := tx.Exec(ctx, `UPDATE oauth_tokens SET used_at = $2 WHERE token_hash = $1`, oauthLookup(refreshToken, scoped), now); err != nil {
 			return err
 		}
+		if grantScope != OAuthScopeMCP {
+			if _, err := tx.Exec(ctx, `UPDATE oauth_grants SET scope = $2 WHERE id = $1`, grantID, OAuthScopeMCP); err != nil {
+				return err
+			}
+		}
 		tokens, err = issueOAuthTokens(ctx, tx, grantID, OAuthScopeMCP, OAuthScopeMCP, scoped, now)
 		return err
 	})

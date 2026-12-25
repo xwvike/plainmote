@@ -974,7 +974,8 @@ a.fb-crumb-item:hover,
 a.fb-crumb-menu-item:hover { background: var(--zebra); color: var(--ink); text-decoration: none; }
 .fb-crumb-item.on { color: var(--ink); font-weight: 600; flex: 0 1 auto; max-width: 240px; }
 .fb-crumb.is-measuring .fb-crumb-item.on { flex: none; }
-.fb-crumb-item.is-drop-target { background: var(--accent-s); color: var(--accent-d); outline: 1.5px dashed var(--accent); }
+.fb-crumb-item.is-drop-target,
+.fb-crumb-menu-item.is-drop-target { background: var(--accent-s); color: var(--accent-d); outline: 1.5px dashed var(--accent); }
 .fb-sep { flex: none; color: var(--ink3); font-size: 12px; user-select: none; padding: 0 1px; }
 .fb-crumb-item[hidden], .fb-sep[hidden], .fb-crumb-more[hidden] { display: none; }
 .fb-crumb-more { position: relative; flex: none; }
