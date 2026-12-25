@@ -44,9 +44,8 @@ var mcpSupportedVersions = []string{mcpModernVersion, mcpLegacyVersion}
 // differ in nothing the tools here use.
 var mcpLegacyVersions = map[string]bool{mcpLegacyVersion: true, "2025-06-18": true, "2025-03-26": true}
 
-// JSON-RPC error codes: the standard ones, the two the MCP specification
-// defines that are used here, and one of this server's own, outside the
-// reserved range, for a token without the scope a tool needs.
+// JSON-RPC error codes: the standard ones and the two the MCP specification
+// defines that are used here.
 const (
 	rpcParseError         = -32700
 	rpcInvalidRequest     = -32600
@@ -55,7 +54,6 @@ const (
 	rpcInternalError      = -32603
 	rpcHeaderMismatch     = -32020
 	rpcUnsupportedVersion = -32022
-	rpcInsufficientScope  = -31403
 )
 
 type rpcRequest struct {
@@ -285,7 +283,7 @@ func (a *App) mcpOrigin(r *http.Request, origin string) bool {
 
 // mcpChallenge is the 401 that sends a client to discover how to sign in.
 func (a *App) mcpChallenge(w http.ResponseWriter, r *http.Request, invalid bool, description string) {
-	challenge := `Bearer resource_metadata="` + a.baseURL(r) + wellKnownResource + mcpPath + `", scope="` + store.OAuthScopeRead + `"`
+	challenge := `Bearer resource_metadata="` + a.baseURL(r) + wellKnownResource + mcpPath + `", scope="` + store.OAuthScopeMCP + `"`
 	code := "unauthorized"
 	if invalid {
 		challenge += `, error="invalid_token"`

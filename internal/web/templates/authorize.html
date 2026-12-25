@@ -40,14 +40,14 @@
         <div class="scope">
           <b>{{tr $.Locale "device_can"}}</b>
           <ul>
-          {{if .Request.Has "read"}}<li>{{tr $.Locale "oauth_can_read"}}</li>{{end}}
-          {{if .Request.Has "append"}}<li>{{tr $.Locale "oauth_can_append"}}</li>{{end}}
-          {{if .Request.Has "write"}}<li>{{tr $.Locale "oauth_can_write"}}</li>{{end}}
-          {{if .Request.Has "share"}}<li>{{tr $.Locale "oauth_can_share"}}</li>{{end}}
+          <li>{{tr $.Locale "oauth_can_read"}}</li>
+          <li>{{tr $.Locale "oauth_can_write"}}</li>
+          <li>{{tr $.Locale "oauth_can_share"}}</li>
+          {{if $.MCPCollaboration}}<li>{{tr $.Locale "oauth_can_append"}}</li>{{end}}
           </ul>
           <b>{{tr $.Locale "device_cannot"}}</b>
           <ul><li>{{tr $.Locale "oauth_cannot"}}</li></ul>
-          {{if .Request.Has "read"}}<p class="hint">{{tr $.Locale "oauth_data_note"}}</p>{{end}}
+          <p class="hint">{{tr $.Locale "oauth_data_note"}}</p>
         </div>
         <div class="device-acts">
           <button type="submit" name="decision" value="deny" formnovalidate>{{tr $.Locale "device_deny"}}</button>

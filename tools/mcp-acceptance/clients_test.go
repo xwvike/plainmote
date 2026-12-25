@@ -120,8 +120,8 @@ func (f *fixture) token(t *testing.T, id, scope string, form url.Values) credent
 		Scope   string `json:"scope"`
 	}
 	must(t, json.Unmarshal(data, &result))
-	if result.Access == "" || result.Refresh == "" || result.Scope != scope {
-		t.Fatal("invalid token response or widened scopes")
+	if result.Access == "" || result.Refresh == "" || result.Scope != store.OAuthScopeMCP {
+		t.Fatalf("invalid token response or unexpected scope %q", result.Scope)
 	}
 	return credentials{id, result.Access, result.Refresh}
 }
@@ -255,10 +255,10 @@ func (c client) call(t *testing.T, name string, args obj) obj {
 
 func TestClientIdentity(t *testing.T) {
 	f := start(t)
-	dev := f.developer(t, f.grant(t, "Developer", "read write share append"))
+	dev := f.developer(t, f.grant(t, "Developer", ""))
 	qa := f.reviewer(t, f.grant(t, "Reviewer", "read append"))
 	a, b := dev.call(t, "agent_identity", obj{}), qa.call(t, "agent_identity", obj{})
-	if a["agent_id"] == nil || a["agent_id"] == b["agent_id"] || a["folder_id"] != "" || b["folder_id"] != "" || a["scope"] != "read write share append" || b["scope"] != "read append" {
+	if a["agent_id"] == nil || a["agent_id"] == b["agent_id"] || a["folder_id"] != "" || b["folder_id"] != "" || a["scope"] != store.OAuthScopeMCP || b["scope"] != store.OAuthScopeMCP {
 		t.Fatal("identity or scope mismatch")
 	}
 }

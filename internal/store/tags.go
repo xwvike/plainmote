@@ -78,7 +78,7 @@ func (d *Store) updateResourceTags(ctx context.Context, ownerID, id string, edit
 		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
 			return translateNotFound(err)
 		}
-		if err := checkProjectTx(ctx, tx, ownerID, id, OAuthScopeWrite); err != nil {
+		if err := checkProjectTx(ctx, tx, ownerID, id); err != nil {
 			return err
 		}
 		var current []string

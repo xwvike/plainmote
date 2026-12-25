@@ -53,7 +53,6 @@ func TestLiveAgents(t *testing.T) {
 	log := create("discussion.txt", "Review v1\n")
 	args := obj{"resource": log}
 	ref := obj{"resource": report}
-	qa.denied(t, "update_resource", obj{"resource": report, "base_version": 1, "content": "override"}, "403")
 	if qa.call(t, "list_resources", obj{"tag": "reconcile"})["total"] != float64(3) {
 		t.Fatal("file discovery")
 	}

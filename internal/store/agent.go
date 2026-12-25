@@ -30,18 +30,16 @@ func (a OAuthAccess) Agent(instance string) (Agent, error) {
 	return Agent{access: a, Instance: instance}, nil
 }
 
-// Lock the live grant and exact access token through publication. Never
-// substitute the wider grant scope for a narrowed refresh token.
-func (a Agent) check(ctx context.Context, tx pgx.Tx, owner, scope string) error {
-	if a.access.tokenHash == "" || !a.access.Has(scope) {
+// Lock the live grant and exact access token through publication.
+func (a Agent) check(ctx context.Context, tx pgx.Tx, owner string) error {
+	if a.access.tokenHash == "" {
 		return ErrNotFound
 	}
 	var ok bool
 	err := tx.QueryRow(ctx, `SELECT true FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id=g.id
  WHERE g.user_id=$1 AND g.id=$2 AND g.resource=$3 AND t.token_hash=$4 AND t.kind='access'
- AND g.folder_id IS NOT DISTINCT FROM NULLIF($6,'')::uuid AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp()) AND t.expires_at>clock_timestamp()
- AND t.scope=$7 AND $5=ANY(string_to_array(t.scope,' ')) AND $5=ANY(string_to_array(g.scope,' '))
- FOR SHARE OF g,t`, owner, a.access.GrantID, a.access.Resource, a.access.tokenHash, scope, a.access.FolderID, a.access.Scope).Scan(&ok)
+ AND g.folder_id IS NOT DISTINCT FROM NULLIF($5,'')::uuid AND (g.expires_at IS NULL OR g.expires_at>clock_timestamp()) AND t.expires_at>clock_timestamp()
+ FOR SHARE OF g,t`, owner, a.access.GrantID, a.access.Resource, a.access.tokenHash, a.access.FolderID).Scan(&ok)
 	return translateNotFound(err)
 }
 
@@ -84,7 +82,7 @@ func (d *Store) ReadAgentPage(ctx context.Context, owner, id string, a Agent, li
 	ctx = a.access.ProjectContext(ctx)
 	cp := checkpoint{Grant: a.access.GrantID, Instance: a.Instance}
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
-		if err := a.check(ctx, tx, owner, OAuthScopeRead); err != nil {
+		if err := a.check(ctx, tx, owner); err != nil {
 			return err
 		}
 		var err error
@@ -172,7 +170,7 @@ func (d *Store) AckAgentPage(ctx context.Context, owner, id string, a Agent, tok
 		if err := tx.QueryRow(ctx, "SELECT true FROM oauth_grants WHERE id=$1 AND user_id=$2 FOR UPDATE", cp.Grant, owner).Scan(&ok); err != nil {
 			return translateNotFound(err)
 		}
-		if err := a.check(ctx, tx, owner, OAuthScopeRead); err != nil {
+		if err := a.check(ctx, tx, owner); err != nil {
 			return err
 		}
 		params := []any{owner, id}

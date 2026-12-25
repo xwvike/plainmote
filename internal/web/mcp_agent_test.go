@@ -28,16 +28,6 @@ func TestMCPCollaboration(t *testing.T) {
 		t.Fatal("tool enabled by default")
 	}
 	app.cfg.MCPCollaboration = true
-	for _, name := range []string{"read_resource", "read_increments", "ack_increments", "list_resources", "update_resource", "delete_resource", "share_resource"} {
-		if status, code := send(writer.AccessToken, name); status != http.StatusForbidden || code != rpcInsufficientScope {
-			t.Fatal(name, status, code)
-		}
-	}
-	for _, token := range []string{reader.AccessToken, old.AccessToken} {
-		if status, _ := send(token, "append_resource"); status != 403 {
-			t.Fatal("implicit append", status)
-		}
-	}
 	for _, version := range []string{mcpModernVersion, mcpLegacyVersion} {
 		res, _ := mcpRequest{token: reader.AccessToken, version: version, modern: version == mcpModernVersion, method: "tools/list"}.send(app)
 		if res.Code != 200 || !strings.Contains(res.Body.String(), "ack_increments") {
@@ -45,7 +35,7 @@ func TestMCPCollaboration(t *testing.T) {
 		}
 	}
 	identity := toolCall(t, app, writer.AccessToken, "agent_identity", map[string]any{})
-	if identity.isError || identity.structured["scope"] != "append" || identity.structured["agent_id"] == nil {
+	if identity.isError || identity.structured["scope"] != "mcp" || identity.structured["agent_id"] == nil {
 		t.Fatal(identity)
 	}
 	instance := uuid.NewString()
@@ -111,11 +101,11 @@ func TestMCPCollaboration(t *testing.T) {
 	}
 }
 
-func TestMCPStepUpAndBooleanErrors(t *testing.T) {
+func TestMCPBooleanErrorsAndDisabledCollaboration(t *testing.T) {
 	db, u, r := testDatabase(t)
 	app := newTestApp(db)
 	app.cfg.MCPCollaboration = true
-	tokens := mcpToken(t, db, u, "read append", testMCPResource)
+	tokens := mcpToken(t, db, u, "", testMCPResource)
 
 	// Non-boolean arguments should report "boolean", not "whole number".
 	out := toolCall(t, app, tokens.AccessToken, "read_increments", map[string]any{"resource": r.ID, "resync": "yes"})
@@ -123,21 +113,19 @@ func TestMCPStepUpAndBooleanErrors(t *testing.T) {
 		t.Fatalf("expected boolean type error, got %+v", out)
 	}
 
-	// If MCPCollaboration is later disabled, step-up challenges must not ask
-	// for the disabled append scope.
+	// Disabling MCPCollaboration hides collaboration tools while regular tools keep working.
 	app.cfg.MCPCollaboration = false
-	res, _ := mcpRequest{
+	res, answer := mcpRequest{
 		token:   tokens.AccessToken,
 		version: mcpModernVersion,
 		modern:  true,
 		method:  "tools/call",
-		params:  map[string]any{"name": "create_resource", "arguments": map[string]any{}},
+		params:  map[string]any{"name": "append_resource", "arguments": map[string]any{}},
 	}.send(app)
-	if res.Code != http.StatusForbidden {
-		t.Fatalf("got %d want 403", res.Code)
+	if res.Code != http.StatusOK || rpcCode(answer) != rpcInvalidParams {
+		t.Fatalf("disabled collaboration tool: %d %d", res.Code, rpcCode(answer))
 	}
-	www := res.Header().Get("WWW-Authenticate")
-	if !strings.Contains(www, `scope="read write"`) || strings.Contains(www, "append") {
-		t.Fatalf("unexpected WWW-Authenticate: %q", www)
+	if created := toolCall(t, app, tokens.AccessToken, "create_resource", map[string]any{"content": "still works"}); created.isError {
+		t.Fatalf("regular tool failed with collaboration off: %v", created.texts)
 	}
 }

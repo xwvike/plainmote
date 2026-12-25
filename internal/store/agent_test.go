@@ -38,9 +38,6 @@ func TestAgentAppend(t *testing.T) {
 	add := func(agent Agent, key string) (AppendResult, error) {
 		return d.AppendAsAgent(ctx, u.ID, r.ID, key, []byte("hi"), 1024, agent)
 	}
-	if _, err := add(testAgent(t, d, u, "read write share"), key); !errors.Is(err, ErrNotFound) {
-		t.Fatal(err)
-	}
 	var wg sync.WaitGroup
 	var results [2]AppendResult
 	for i, agent := range []Agent{a, b} {

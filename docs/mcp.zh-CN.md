@@ -39,20 +39,11 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 
 ### 账号授权
 
-新连接适用于整个账号，包括所有文件夹和以后添加的文件。授权页列出应用申请的操作。核对应用来源、跳转地址和操作权限后，选择「允许」或「拒绝」。如果只需要读取，请使用仅申请读取权限的客户端配置。
+新连接适用于整个账号，包括所有文件夹和以后添加的文件。核对应用来源和跳转地址后，选择「允许」或「拒绝」。
 
-旧版已限定文件夹的连接仍受原范围限制，刷新令牌不会扩大范围。可在「设置 › 已授权应用」查看和撤销连接。撤销连接不会撤销已经发出的分享链接，请按需单独撤销。
+每个 MCP 连接使用统一的单一权限（`mcp`），涵盖当前启用的全部工具（读取、写入、分享，以及开启文件协作后的追加和增量读取）。客户端无需在配置中额外指定 `oauth.scope`；省略 `scope` 或传入旧版范围名（`read`、`write`、`share`、`append`）都会授予相同的完整 MCP 权限。
 
-### 权限范围
-
-| 范围 | 允许 |
-| --- | --- |
-| `read` | 列出和读取资源及其版本 |
-| `append` | 凭资源 ID 追加 UTF-8 文本，可单独申请，不包含读取、编辑或分享 |
-| `write` | 新建资源、保存新版本、管理标签以及将未加密资源移至回收站 |
-| `share` | 创建和撤销分享链接 |
-
-未指定 `scope` 时默认为 `read`。申请 `write` 或 `share` 时会同时申请 `read`。只有开启 MCP 文件协作后才能申请 `append`。客户端应以令牌响应中的 `scope` 为准。刷新不能增加授权时未申请的权限。工具出现在列表中不代表有权调用。
+旧版已限定文件夹的连接仍受原文件夹范围限制，刷新令牌不会扩大文件夹范围。可在「设置 › 已授权应用」查看和撤销连接。撤销连接不会撤销已经发出的分享链接，请按需单独撤销。
 
 应用无法永久删除数据，也无法触碰回收站：经由 `delete_resource` 删除的资源会进入回收站并保留 30 天，仅所有者可在网页端恢复或永久删除。`delete_resource` 带有 `destructiveHint` 标注，创建分享链接的 `share_resource` 带有 `destructiveHint` 和 `openWorldHint` 标注，供客户端在执行前向用户确认。
 
@@ -77,20 +68,20 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 
 ## 工具
 
-| 工具 | 权限 | 参数 | 作用 |
-| --- | --- | --- | --- |
-| `list_resources` | `read` | `query`、`kind`（`resource` 或 `quick_share`）、`tag`、`cursor` | 按更新时间从近到远列出资源及其标签，每页 50 个；`query` 匹配名称和文件名，`tag` 只保留带有该标签的资源 |
-| `list_tags` | `read` | 无 | 列出授权范围内的标签及各自的资源数 |
-| `read_resource` | `read` | `resource`、`version`、`offset`、`limit` | 返回当前版本或历史版本的文本，每段 32 KiB；也可用 `limit` 指定 4 KiB 至 256 KiB |
-| `list_versions` | `read` | `resource` | 列出资源的版本，含每个版本的大小、相对上一版本的大小变化，以及可用时的 SHA-256 |
-| `diff_versions` | `read` | `resource`、`from`、`to` | 以带三行上下文的 unified diff 比较两个版本；默认比较当前版本与上一版本 |
-| `create_resource` | `write` | `content`、`filename`、`name`、`tags` | 以文本新建资源 |
-| `edit_resource` | `write` | `resource`、`base_version`、`edits` | 将文本中的各处 `old_text` 替换为对应的 `new_text`，结果保存为新版本 |
-| `update_resource` | `write` | `resource`、`base_version`、`content`、`name`、`filename` | 将文本保存为新版本，沿用资源原有的编码和换行符 |
-| `tag_resource` | `write` | `resource`、`add`、`remove` | 添加、移除标签；内容和版本不变 |
-| `delete_resource` | `write` | `resource` | 将普通资源或快速分享移入回收站并撤销其全部分享链接（保留 30 天，仅可在网页端恢复或永久删除；不支持加密资源） |
-| `share_resource` | `share` | `resource`、`name`、`expires_in`、`max_uses` | 创建分享链接并返回其地址 |
-| `unshare_resource` | `share` | `resource`、`link` | 撤销一条链接；省略 `link` 时撤销该资源的全部链接 |
+| 工具 | 参数 | 作用 |
+| --- | --- | --- |
+| `list_resources` | `query`、`kind`（`resource` 或 `quick_share`）、`tag`、`cursor` | 按更新时间从近到远列出资源及其标签，每页 50 个；`query` 匹配名称和文件名，`tag` 只保留带有该标签的资源 |
+| `list_tags` | 无 | 列出授权范围内的标签及各自的资源数 |
+| `read_resource` | `resource`、`version`、`offset`、`limit` | 返回当前版本或历史版本的文本，每段 32 KiB；也可用 `limit` 指定 4 KiB 至 256 KiB |
+| `list_versions` | `resource` | 列出资源的版本，含每个版本的大小、相对上一版本的大小变化，以及可用时的 SHA-256 |
+| `diff_versions` | `resource`、`from`、`to` | 以带三行上下文的 unified diff 比较两个版本；默认比较当前版本与上一版本 |
+| `create_resource` | `content`、`filename`、`name`、`tags` | 以文本新建资源 |
+| `edit_resource` | `resource`、`base_version`、`edits` | 将文本中的各处 `old_text` 替换为对应的 `new_text`，结果保存为新版本 |
+| `update_resource` | `resource`、`base_version`、`content`、`name`、`filename` | 将文本保存为新版本，沿用资源原有的编码和换行符 |
+| `tag_resource` | `resource`、`add`、`remove` | 添加、移除标签；内容和版本不变 |
+| `delete_resource` | `resource` | 将普通资源或快速分享移入回收站并撤销其全部分享链接（保留 30 天，仅可在网页端恢复或永久删除；不支持加密资源） |
+| `share_resource` | `resource`、`name`、`expires_in`、`max_uses` | 创建分享链接并返回其地址 |
+| `unshare_resource` | `resource`、`link` | 撤销一条链接；省略 `link` 时撤销该资源的全部链接 |
 
 - `resource` 可以是 ID、至少 6 个字符的 ID 前缀、完整的名称或文件名，也可以是资源页面或其某条分享链接的地址。以分享链接地址指定资源时，不消耗该链接的使用次数，也不要求该链接仍然有效。
 - `list_resources` 按更新时间倒序排列，时间相同时按资源 ID 倒序排列。下一页将 `next_cursor` 原样传给 `cursor`，保持筛选条件不变。翻页期间有新文件加入时，已读记录不会因此重复。列表实时变化，尚未读到的文件如果更新到游标之前，需要从第一页重新查看。升级前的偏移量游标已失效，请从第一页开始。
@@ -127,11 +118,11 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 
 所有实例完成升级后，可开启 `PLAINMOTE_MCP_COLLABORATION=true`。默认关闭。后台合并可单独开启。降级前也要关闭 MCP 文件协作，按[部署说明](deployment.zh-CN.md)合并追加数据。
 
-为各应用分别授权，方便独立撤销并记录读取进度。只追加文本用 `append`，只读取用 `read`，两者都需要时用 `read append`。只需追加时不要授予能覆盖全文的 `write`。MCP 创建的分享链接默认只读，持有人能看到追加后的内容。追加权限不允许修改链接权限。
+为各应用分别授权，方便独立撤销并记录读取进度。MCP 创建的分享链接默认只读，持有人能看到追加后的内容。
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
-| `agent_identity` | 可选 `instance_id` | 返回授权连接的 `agent_id`、实例、当前令牌范围和 `folder_id`（空字符串表示整个账号） |
+| `agent_identity` | 可选 `instance_id` | 返回授权连接的 `agent_id`、实例、范围（`mcp`）和 `folder_id`（空字符串表示整个账号） |
 | `append_resource` | `resource`、`request_id`、`text` | 原样追加 1 到 65536 字节的 UTF-8 文本，自行添加换行。返回身份、版本和是否重放 |
 | `read_increments` | `resource`，可选 `limit`、`resync` | 从已确认位置读取，默认 32768 字节，范围 4 到 65536。首次从头开始 |
 | `ack_increments` | `resource`、`ack` | 处理成功后提交该页的确认凭据，返回已确认字节位置 |

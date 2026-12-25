@@ -32,7 +32,7 @@ func (d *Store) trashResource(ctx context.Context, ownerID, id string, now time.
 	}
 	var revoked int
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
-		if err := checkProjectTx(ctx, tx, ownerID, id, OAuthScopeWrite); err != nil {
+		if err := checkProjectTx(ctx, tx, ownerID, id); err != nil {
 			return err
 		}
 		var encrypted bool

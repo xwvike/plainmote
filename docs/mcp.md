@@ -39,20 +39,11 @@ Apps are authorized with OAuth 2.1: the authorization code flow with PKCE (`S256
 
 ### Account access
 
-New connections cover the whole account, including every folder and files added later. Check the app’s origin, return address and requested actions, then allow or deny access. For read-only access, use a client configuration that requests only read access.
+New connections cover the whole account, including every folder and files added later. Check the app’s origin and return address, then allow or deny access.
 
-Existing folder grants retain their original boundaries, including after token refresh. Review or revoke connections in **Settings › Authorized apps**. Revoke existing share links separately.
+Every MCP connection uses a single unified scope (`mcp`) covering all enabled tools—reading, writing, sharing, and (when collaboration is enabled) appending and incremental reads. Clients do not need to configure separate OAuth scopes; omitting `scope` or passing legacy scope names (`read`, `write`, `share`, `append`) all authorize the same unified access.
 
-### Scopes
-
-| Scope | Allows |
-| --- | --- |
-| `read` | Listing and reading resources and their versions |
-| `append` | Append UTF-8 text by resource ID without granting read, edit or share access |
-| `write` | Creating resources, saving new versions, managing tags and moving unencrypted resources to the trash |
-| `share` | Creating and revoking share links |
-
-Omitting `scope` requests `read`. Requesting `write` or `share` also requests `read`. The `append` permission requires MCP file collaboration. Check the `scope` returned with the token. Refreshing cannot add permissions outside the grant. Seeing a tool in the list does not imply permission to use it.
+Existing folder grants retain their original folder boundaries, including after token refresh. Review or revoke connections in **Settings › Authorized apps**. Revoke existing share links separately.
 
 No tool permanently deletes anything or accesses the trash: `delete_resource` only moves unencrypted resources to the trash for 30 days (revoking active links), where only the owner can restore or permanently delete them on the web. `delete_resource` carries `destructiveHint`, and `share_resource` carries `destructiveHint` and `openWorldHint`, for the client to confirm with its user before running them.
 
@@ -77,20 +68,20 @@ Tokens are stored only as digests. Suspending the account ends every authorizati
 
 ## Tools
 
-| Tool | Scope | Arguments | Does |
-| --- | --- | --- | --- |
-| `list_resources` | `read` | `query`, `kind` (`resource` or `quick_share`), `tag`, `cursor` | Lists resources with their tags, most recently updated first, 50 to a page; `query` matches names and filenames, `tag` keeps those carrying it |
-| `list_tags` | `read` | none | Lists tags within the grant and the number of matching resources for each |
-| `read_resource` | `read` | `resource`, `version`, `offset`, `limit` | Returns the text of the current version or an earlier one, in parts of 32 KiB, or of `limit` bytes from 4 KiB to 256 KiB |
-| `list_versions` | `read` | `resource` | Lists a resource's versions, each with its size, size change and SHA-256 when available |
-| `diff_versions` | `read` | `resource`, `from`, `to` | Compares two versions as a unified diff with three lines of context; by default the current version and the one before it |
-| `create_resource` | `write` | `content`, `filename`, `name`, `tags` | Creates a resource from text |
-| `edit_resource` | `write` | `resource`, `base_version`, `edits` | Replaces parts of the text, each `old_text` with its `new_text`, and saves the result as a new version |
-| `update_resource` | `write` | `resource`, `base_version`, `content`, `name`, `filename` | Saves the text as a new version, keeping the resource's encoding and line endings |
-| `tag_resource` | `write` | `resource`, `add`, `remove` | Adds and removes tags; the content and version stay as they are |
-| `delete_resource` | `write` | `resource` | Moves a resource or quick share to the trash and revokes all of its share links (kept 30 days on the web; encrypted resources are refused) |
-| `share_resource` | `share` | `resource`, `name`, `expires_in`, `max_uses` | Creates a share link and returns its address |
-| `unshare_resource` | `share` | `resource`, `link` | Revokes one link, or every link of the resource when `link` is omitted |
+| Tool | Arguments | Does |
+| --- | --- | --- |
+| `list_resources` | `query`, `kind` (`resource` or `quick_share`), `tag`, `cursor` | Lists resources with their tags, most recently updated first, 50 to a page; `query` matches names and filenames, `tag` keeps those carrying it |
+| `list_tags` | none | Lists tags within the grant and the number of matching resources for each |
+| `read_resource` | `resource`, `version`, `offset`, `limit` | Returns the text of the current version or an earlier one, in parts of 32 KiB, or of `limit` bytes from 4 KiB to 256 KiB |
+| `list_versions` | `resource` | Lists a resource's versions, each with its size, size change and SHA-256 when available |
+| `diff_versions` | `resource`, `from`, `to` | Compares two versions as a unified diff with three lines of context; by default the current version and the one before it |
+| `create_resource` | `content`, `filename`, `name`, `tags` | Creates a resource from text |
+| `edit_resource` | `resource`, `base_version`, `edits` | Replaces parts of the text, each `old_text` with its `new_text`, and saves the result as a new version |
+| `update_resource` | `resource`, `base_version`, `content`, `name`, `filename` | Saves the text as a new version, keeping the resource's encoding and line endings |
+| `tag_resource` | `resource`, `add`, `remove` | Adds and removes tags; the content and version stay as they are |
+| `delete_resource` | `resource` | Moves a resource or quick share to the trash and revokes all of its share links (kept 30 days on the web; encrypted resources are refused) |
+| `share_resource` | `resource`, `name`, `expires_in`, `max_uses` | Creates a share link and returns its address |
+| `unshare_resource` | `resource`, `link` | Revokes one link, or every link of the resource when `link` is omitted |
 
 - A `resource` is an ID, an ID prefix of at least six characters, an exact name or filename, or the address of the resource's page or of one of its share links. Naming a resource by a share link's address neither uses up the link nor requires it to still work.
 - `list_resources` sorts by update time, then resource ID, both descending. Pass `next_cursor` as `cursor` with the same filters. Newer insertions do not shift results between pages. This is a live list. Restart from the first page to see files updated ahead of the cursor, or if you still have an offset cursor from an older release.
@@ -127,11 +118,11 @@ One app can append log entries while another reads just the additions. PlainMote
 
 After upgrading every instance, enable `PLAINMOTE_MCP_COLLABORATION=true` to opt in. Background compaction has its own switch. Before downgrading, also disable MCP file collaboration and follow the [merge procedure](deployment.md).
 
-Give each app its own grant for independent revocation and reading positions. Request `append` to add text, `read` to read it or `read append` for both. Avoid giving an app that only appends text the `write` scope, which allows full replacements. Links created via MCP start read-only and reflect appended text. The append scope grants no permission to change link access.
+Give each app its own grant for independent revocation and reading positions. Links created via MCP start read-only and reflect appended text.
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `agent_identity` | Optional `instance_id` | Grant ID as `agent_id`, instance, effective token scopes and `folder_id` (empty for the entire account) |
+| `agent_identity` | Optional `instance_id` | Grant ID as `agent_id`, instance, scope (`mcp`) and `folder_id` (empty for the entire account) |
 | `append_resource` | `resource`, `request_id`, `text` | Identity, version and replay flag. Supply 1–65536 UTF-8 bytes including desired newlines |
 | `read_increments` | `resource`, optional `limit` and `resync` | Read from the confirmed position, initially zero. Default 32768 bytes, range 4–65536 |
 | `ack_increments` | `resource`, `ack` | Confirm a processed page and return the committed byte position |

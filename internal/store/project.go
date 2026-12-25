@@ -31,10 +31,10 @@ func projectClause(ctx context.Context, args *[]any) string {
 		return ""
 	}
 	// A token may expire or be revoked between authentication and this query.
-	*args = append(*args, a.GrantID, a.tokenHash, a.Scope)
+	*args = append(*args, a.GrantID, a.tokenHash)
 	grant := fmt.Sprintf(` FROM oauth_grants g JOIN oauth_tokens t ON t.grant_id=g.id
- WHERE g.id=$%d AND t.token_hash=$%d AND t.scope=$%d AND t.kind='access'
- AND (g.expires_at IS NULL OR g.expires_at>now()) AND t.expires_at>now()`, len(*args)-2, len(*args)-1, len(*args))
+ WHERE g.id=$%d AND t.token_hash=$%d AND t.kind='access'
+ AND (g.expires_at IS NULL OR g.expires_at>now()) AND t.expires_at>now()`, len(*args)-1, len(*args))
 	if a.FolderID == "" {
 		return " AND r.owner_id IN (SELECT g.user_id" + grant + " AND g.folder_id IS NULL)"
 	}
@@ -44,7 +44,7 @@ func projectClause(ctx context.Context, args *[]any) string {
 
 // Folder and resource moves take the account lock. Check membership in a
 // fresh statement after acquiring it and keep the lock through commit.
-func checkProjectTx(ctx context.Context, tx pgx.Tx, owner, id, scope string) error {
+func checkProjectTx(ctx context.Context, tx pgx.Tx, owner, id string) error {
 	a := project(ctx)
 	if a.GrantID == "" {
 		return nil
@@ -53,7 +53,7 @@ func checkProjectTx(ctx context.Context, tx pgx.Tx, owner, id, scope string) err
 	if err := tx.QueryRow(ctx, "SELECT true FROM users WHERE id=$1 AND suspended_at IS NULL FOR SHARE", owner).Scan(&ok); err != nil {
 		return translateNotFound(err)
 	}
-	if err := (Agent{access: a}).check(ctx, tx, owner, scope); err != nil {
+	if err := (Agent{access: a}).check(ctx, tx, owner); err != nil {
 		return err
 	}
 	if id == "" {
@@ -75,7 +75,7 @@ func revokeDepartedLinks(ctx context.Context, tx pgx.Tx, owner string) error {
 
 func (d *Store) revokeProjectLinks(ctx context.Context, owner, id, link string) error {
 	return d.withTx(ctx, func(tx pgx.Tx) error {
-		if err := checkProjectTx(ctx, tx, owner, id, OAuthScopeShare); err != nil {
+		if err := checkProjectTx(ctx, tx, owner, id); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `UPDATE links SET revoked_at=now() WHERE resource_id=$1 AND revoked_at IS NULL

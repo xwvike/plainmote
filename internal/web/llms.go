@@ -81,7 +81,7 @@ curl --data-binary @app.log '%[1]s/paste?ttl=1d&filename=app.log'
 	fmt.Fprintf(&text, `
 ## MCP server
 
-- `+"`%[1]s%[2]s`"+` is a remote MCP server over Streamable HTTP. New connections apply across the account. The owner approves or denies the actions requested by the app. Check the scope returned by the token endpoint. If no scope is requested, access defaults to read. Write and share each include read. Listing a tool does not grant permission to call it.
+- `+"`%[1]s%[2]s`"+` is a remote MCP server over Streamable HTTP. New connections apply across the account under a single unified authorization (`+"`mcp`"+`) covering every enabled tool; clients do not need to configure separate OAuth scopes.
 - Read: `+"`list_resources`"+`, `+"`list_tags`"+`, `+"`read_resource`"+`, `+"`list_versions`"+` and `+"`diff_versions`"+`.
 - Write: `+"`create_resource`"+`, `+"`edit_resource`"+` (partial text edits), `+"`update_resource`"+` (replacement), `+"`tag_resource`"+` and `+"`delete_resource`"+`. Supply the base version for edits and replacements. Deletion moves unencrypted files to the trash for 30 days and revokes their links. Apps cannot manage the trash or permanently delete files.
 - Share: `+"`share_resource`"+` and `+"`unshare_resource`"+`. Anyone with a valid link can use it.
@@ -89,7 +89,7 @@ curl --data-binary @app.log '%[1]s/paste?ttl=1d&filename=app.log'
 - A grant stays active until the owner revokes it. Revoking a grant does not revoke existing share links. Revoke those separately. See `+"`%[1]s/developers/mcp`"+` for setup.
 `, base, mcpPath)
 	if a.cfg.MCPCollaboration {
-		text.WriteString("- `agent_identity` shows the grant, instance and scopes. `append_resource` (append) adds text exactly as supplied. Append can be granted alone without read access. With read access, use `read_increments` to read new text and `ack_increments` to save the file position after processing a page.\n")
+		text.WriteString("- `agent_identity` shows the grant and instance. `append_resource` adds text exactly as supplied. `read_increments` reads new text since the last confirmed offset, and `ack_increments` saves the file position after processing a page.\n")
 	}
 
 	if a.cfg.ContactEmail != "" {

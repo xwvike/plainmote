@@ -18,15 +18,15 @@ func (d *Store) AppendAsAgent(ctx context.Context, owner, id, requestID string, 
 func (w *agentWrite) authorize(ctx context.Context, tx pgx.Tx) (string, error) {
 	a := w.agent
 	if a.access.FolderID != "" {
-		if err := checkProjectTx(a.access.ProjectContext(ctx), tx, w.owner, w.id, OAuthScopeAppend); err != nil {
+		if err := checkProjectTx(a.access.ProjectContext(ctx), tx, w.owner, w.id); err != nil {
 			return "", err
 		}
-	} else if err := a.check(ctx, tx, w.owner, OAuthScopeAppend); err != nil {
+	} else if err := a.check(ctx, tx, w.owner); err != nil {
 		return "", err
 	}
 	return ":" + a.access.GrantID + ":" + a.Instance, nil
 }
 
 func (w *agentWrite) protectHistory() bool {
-	return w.agent.access.FolderID != "" || !w.agent.access.Has(OAuthScopeWrite)
+	return true
 }

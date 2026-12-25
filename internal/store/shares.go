@@ -215,7 +215,7 @@ func (d *Store) createShare(ctx context.Context, ownerID, resourceID, name strin
 	}
 	var link Link
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
-		if err := checkProjectTx(ctx, tx, ownerID, resourceID, OAuthScopeShare); err != nil {
+		if err := checkProjectTx(ctx, tx, ownerID, resourceID); err != nil {
 			return err
 		}
 		now := time.Now().UTC()

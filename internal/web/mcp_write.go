@@ -14,9 +14,8 @@ import (
 	"plainmote/internal/store"
 )
 
-// The tools that change something. Writing needs the write scope; making or
-// ending a share link needs share, which a token never has unless its owner
-// ticked it on the consent page.
+// The tools that change or share resources. All tools are available under a
+// single MCP authorization once approved on the consent page.
 //
 // A link is the one thing here that reaches past the account: anyone holding
 // its address can open what it points at. So the tool says so in its
@@ -56,7 +55,6 @@ var mcpWriteTools = []*mcpTool{
 		},
 		OutputSchema: mcpResourceOut,
 		Annotations:  mcpWriteAnnotations,
-		scope:        store.OAuthScopeWrite,
 		run:          (*App).mcpCreateResource,
 	},
 	{
@@ -81,7 +79,6 @@ var mcpWriteTools = []*mcpTool{
 		},
 		OutputSchema: mcpSaveOut,
 		Annotations:  mcpWriteAnnotations,
-		scope:        store.OAuthScopeWrite,
 		run:          (*App).mcpUpdateResource,
 	},
 	{
@@ -117,7 +114,6 @@ var mcpWriteTools = []*mcpTool{
 		},
 		OutputSchema: mcpSaveOut,
 		Annotations:  mcpWriteAnnotations,
-		scope:        store.OAuthScopeWrite,
 		run:          (*App).mcpEditResource,
 	},
 	{
@@ -138,7 +134,6 @@ var mcpWriteTools = []*mcpTool{
 		},
 		OutputSchema: mcpTagResourceOut,
 		Annotations:  map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
-		scope:        store.OAuthScopeWrite,
 		run:          (*App).mcpTagResource,
 	},
 	{
@@ -156,7 +151,6 @@ var mcpWriteTools = []*mcpTool{
 		},
 		OutputSchema: mcpDeleteResourceOut,
 		Annotations:  map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false},
-		scope:        store.OAuthScopeWrite,
 		run:          (*App).mcpDeleteResource,
 	},
 }
@@ -186,7 +180,6 @@ var mcpShareTools = []*mcpTool{
 		},
 		OutputSchema: mcpShareResourceOut,
 		Annotations:  map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": true},
-		scope:        store.OAuthScopeShare,
 		run:          (*App).mcpShareResource,
 	},
 	{
@@ -205,7 +198,6 @@ var mcpShareTools = []*mcpTool{
 		},
 		OutputSchema: mcpUnshareResourceOut,
 		Annotations:  map[string]any{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true, "openWorldHint": false},
-		scope:        store.OAuthScopeShare,
 		run:          (*App).mcpUnshareResource,
 	},
 }

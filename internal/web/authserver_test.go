@@ -155,12 +155,12 @@ func TestMCPAuthorization(t *testing.T) {
 	if page.Code != http.StatusOK || !strings.Contains(body, "Test App") || !strings.Contains(body, `name="client_id" value="`+clientID+`"`) {
 		t.Fatalf("consent page: %d", page.Code)
 	}
-	for _, want := range []string{`name="decision" value="allow_account"`, "Entire account", translate("en", "oauth_can_read")} {
+	for _, want := range []string{`name="decision" value="allow_account"`, "Entire account", translate("en", "oauth_can_read"), translate("en", "oauth_can_write"), translate("en", "oauth_can_share")} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing consent detail %q", want)
 		}
 	}
-	for _, unexpected := range []string{`name="project"`, `name="permission"`, `type="checkbox"`, "Create and revoke share links", "Manage tags and create", "Append text by file ID"} {
+	for _, unexpected := range []string{`name="project"`, `name="permission"`, `type="checkbox"`, "Append text by file ID"} {
 		if strings.Contains(body, unexpected) {
 			t.Errorf("unexpected consent detail %q", unexpected)
 		}
@@ -208,12 +208,12 @@ func TestMCPAuthorization(t *testing.T) {
 		t.Fatalf("exchange: %d %v", response.Code, tokens)
 	}
 
-	if tokens["scope"] != "read" || tokens["token_type"] != "Bearer" {
+	if tokens["scope"] != store.OAuthScopeMCP || tokens["token_type"] != "Bearer" {
 		t.Fatalf("tokens %v", tokens)
 	}
 	access, refresh := tokens["access_token"].(string), tokens["refresh_token"].(string)
 	user, granted, err := db.OAuthAccessUser(context.Background(), access, "", time.Now().UTC())
-	if err != nil || user.ID != alice.ID || granted.FolderID != "" || granted.Resource != testMCPResource || granted.Has(store.OAuthScopeShare) {
+	if err != nil || user.ID != alice.ID || granted.FolderID != "" || granted.Resource != testMCPResource || granted.Scope != store.OAuthScopeMCP {
 		t.Fatalf("the access token reads as %+v %+v %v", user, granted, err)
 	}
 	grantCtx := granted.ProjectContext(context.Background())
@@ -247,7 +247,7 @@ func TestMCPAuthorization(t *testing.T) {
 	back, _ = url.Parse(allowed.Header().Get("Location"))
 	exchange.Set("code", back.Query().Get("code"))
 	response, tokens = tokenCall(app, exchange)
-	if response.Code != http.StatusOK || tokens["scope"] != "read" {
+	if response.Code != http.StatusOK || tokens["scope"] != store.OAuthScopeMCP {
 		t.Fatalf("second exchange: %d %v", response.Code, tokens)
 	}
 	response, refreshed := tokenCall(app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {clientID}})
@@ -441,33 +441,38 @@ func TestConsentIsBoundToTheSessionThatSawIt(t *testing.T) {
 	}
 }
 
-func TestAppendOnlyConsent(t *testing.T) {
+func TestMCPCollaborationConsent(t *testing.T) {
 	db, u, _ := testDatabase(t)
 	c := signedIn(t, db, u)
 	redirect := "https://app.test/cb"
 	id := registerClient(t, c.app, redirect)
 	verifier, ch := testPKCE()
-	q := authorizeQueryFor(id, redirect, ch, "append")
+	q := authorizeQueryFor(id, redirect, ch, "")
 	target := oauthAuthorizePath + "?" + q.Encode()
-	if page := c.do("GET", target, nil); strings.Contains(page.Body.String(), `name="decision"`) {
-		t.Fatal("disabled consent")
+	page := c.do("GET", target, nil).Body.String()
+	if strings.Contains(page, "Append text") || !strings.Contains(page, "List and read") || !strings.Contains(page, "Create and revoke") {
+		t.Fatal("wrong default consent description")
 	}
 	c.app.cfg.MCPCollaboration = true
-	page := c.do("GET", target, nil).Body.String()
-	if !strings.Contains(page, "Append text") || strings.Contains(page, "List and read") || strings.Contains(page, "Save new content") || strings.Contains(page, "Create and revoke") {
-		t.Fatal("wrong grant description")
+	page = c.do("GET", target, nil).Body.String()
+	if !strings.Contains(page, "Append text") || !strings.Contains(page, "List and read") || !strings.Contains(page, "Manage tags") || !strings.Contains(page, "Create and revoke") {
+		t.Fatal("wrong collaboration consent description")
 	}
 	q.Set("consent", oauthField(t, page, "consent"))
 	q.Set("decision", "allow_account")
 	q.Set("csrf", c.csrf)
 	back, _ := url.Parse(c.do("POST", oauthAuthorizePath, q).Header().Get("Location"))
 	_, tokens := tokenCall(c.app, url.Values{"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")}, "client_id": {id}, "redirect_uri": {redirect}, "code_verifier": {verifier}, "resource": {testMCPResource}})
-	if tokens["scope"] != "append" {
-		t.Fatal("scope widened")
+	if tokens["scope"] != store.OAuthScopeMCP {
+		t.Fatalf("unexpected scope: %v", tokens["scope"])
 	}
-	_, result := tokenCall(c.app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {id}, "scope": {"read"}})
-	if result["error"] != "invalid_scope" {
-		t.Fatal("refresh escalated")
+	_, bad := tokenCall(c.app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {id}, "scope": {"admin"}})
+	if bad["error"] != "invalid_scope" {
+		t.Fatalf("unknown refresh scope accepted: %v", bad)
+	}
+	res, refreshed := tokenCall(c.app, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tokens["refresh_token"].(string)}, "client_id": {id}, "scope": {"read"}})
+	if res.Code != http.StatusOK || refreshed["scope"] != store.OAuthScopeMCP {
+		t.Fatalf("legacy refresh scope failed: %d %v", res.Code, refreshed)
 	}
 }
 
@@ -494,7 +499,7 @@ func TestOAuthAccountConsentIntegrity(t *testing.T) {
 	q.Set("consent", oauthField(t, page, "consent"))
 	for key, values := range map[string][]string{
 		"decision": {"allow"}, "project": {"account"}, "permission": {"read"},
-		"scope": {"read write share"}, "consent": {"broken"}, "state": {"changed"},
+		"scope": {"admin"}, "consent": {"broken"}, "state": {"changed"},
 	} {
 		saved := q[key]
 		q[key] = values

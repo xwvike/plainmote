@@ -287,7 +287,7 @@ func TestLLMsTextFollowsTheDeployment(t *testing.T) {
 		cfg := Config{AnonymousEnabled: true, MCPCollaboration: collaboration}
 		doc := get(cfg, "/llms.txt").Body.String()
 		for marker, want := range map[string]bool{
-			"covers every tool": false, "defaults to read": true, "Links start read-only": true,
+			"covering every enabled tool": true, "defaults to read": false, "Links start read-only": true,
 			"/api/v1/": false, "HTTP API": false, "pmt_": false,
 			"`agent_identity`": collaboration, "`append_resource`": collaboration,
 			"`read_increments`": collaboration, "`ack_increments`": collaboration,

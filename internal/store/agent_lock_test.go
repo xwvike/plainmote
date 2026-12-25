@@ -33,7 +33,7 @@ func TestAckWaitsForGrantBeforeLockingProjectResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
-	if err := checkProjectTx(access.ProjectContext(ctx), tx, u.ID, "", OAuthScopeAppend); err != nil {
+	if err := checkProjectTx(access.ProjectContext(ctx), tx, u.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)

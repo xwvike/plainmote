@@ -48,7 +48,6 @@ type mcpTool struct {
 	// successful call returns.
 	OutputSchema map[string]any `json:"outputSchema,omitempty"`
 	Annotations  map[string]any `json:"annotations"`
-	scope        string
 	run          func(a *App, x mcpExchange, args json.RawMessage) (mcpOutcome, error)
 }
 
@@ -109,7 +108,6 @@ var mcpReadTools = []*mcpTool{
 		},
 		OutputSchema: mcpListResourcesOut,
 		Annotations:  readOnlyTool,
-		scope:        store.OAuthScopeRead,
 		run:          (*App).mcpListResources,
 	},
 	{
@@ -119,7 +117,6 @@ var mcpReadTools = []*mcpTool{
 		InputSchema:  map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		OutputSchema: mcpListTagsOut,
 		Annotations:  readOnlyTool,
-		scope:        store.OAuthScopeRead,
 		run:          (*App).mcpListTags,
 	},
 	{
@@ -141,7 +138,6 @@ var mcpReadTools = []*mcpTool{
 		},
 		OutputSchema: mcpReadResourceOut,
 		Annotations:  readOnlyTool,
-		scope:        store.OAuthScopeRead,
 		run:          (*App).mcpReadResource,
 	},
 	{
@@ -158,7 +154,6 @@ var mcpReadTools = []*mcpTool{
 		},
 		OutputSchema: mcpListVersionsOut,
 		Annotations:  readOnlyTool,
-		scope:        store.OAuthScopeRead,
 		run:          (*App).mcpListVersions,
 	},
 	{
@@ -178,7 +173,6 @@ var mcpReadTools = []*mcpTool{
 		},
 		OutputSchema: mcpDiffVersionsOut,
 		Annotations:  readOnlyTool,
-		scope:        store.OAuthScopeRead,
 		run:          (*App).mcpDiffVersions,
 	},
 }
@@ -203,23 +197,6 @@ func (a *App) mcpCallTool(w http.ResponseWriter, x mcpExchange, req rpcRequest, 
 	tool := a.mcpToolNamed(params.Name)
 	if tool == nil {
 		a.mcpFail(w, req, http.StatusOK, rpcInvalidParams, "Unknown tool: "+clipText(params.Name, 100), nil)
-		return
-	}
-	if tool.scope != "" && !x.access.Has(tool.scope) {
-		// The client can ask its user for more: the challenge names the
-		// scope that would do, as the step-up flow expects, omitting any
-		// disabled scopes that the authorization server would refuse.
-		scopes := make([]string, 0, len(a.oauthScopes()))
-		for _, s := range a.oauthScopes() {
-			if x.access.Has(s) || s == tool.scope {
-				scopes = append(scopes, s)
-			}
-		}
-		wanted, _ := store.NormalizeOAuthScope(strings.Join(scopes, " "))
-		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+wanted+
-			`", resource_metadata="`+a.baseURL(x.r)+wellKnownResource+mcpPath+`"`)
-		a.mcpFail(w, req, http.StatusForbidden, rpcInsufficientScope,
-			"This app was not given the "+tool.scope+" permission that "+tool.Name+" needs. Its user can allow it by connecting the app again.", nil)
 		return
 	}
 	x.r = x.r.WithContext(x.access.ProjectContext(x.r.Context()))

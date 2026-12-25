@@ -28,7 +28,6 @@ func TestAccountAccessAcrossFolders(t *testing.T) {
 	must(t, err)
 	must(t, f.db.MoveResource(ctx, f.user.ID, f.private, sub.ID))
 	edit := obj{"resource": f.private, "base_version": 1, "content": "updated"}
-	reader.denied(t, "update_resource", edit, "403")
 	writer.call(t, "update_resource", edit)
 	must(t, f.db.MoveResource(ctx, f.user.ID, f.private, ""))
 	if reader.call(t, "read_resource", args)["text"] != "updated" {
@@ -71,9 +70,6 @@ func TestLegacyProjectIsolation(t *testing.T) {
 	if qa.call(t, "read_resource", obj{"resource": "private.txt"})["text"] != "inside" {
 		t.Fatal("name crossed boundary")
 	}
-	for tool, in := range map[string]obj{"update_resource": {"resource": id, "base_version": 1, "content": "oops"}, "delete_resource": args, "share_resource": args, "create_resource": {"filename": "oops.txt", "content": "oops"}} {
-		qa.denied(t, tool, in, "403")
-	}
 	req := appendArgs(id, "ok")
 	qa.call(t, "append_resource", req)
 	page := qa.call(t, "read_increments", args)
@@ -96,15 +92,12 @@ func TestLegacyProjectIsolation(t *testing.T) {
 	}
 }
 
-func TestAppendOnly(t *testing.T) {
+func TestAppendAttribution(t *testing.T) {
 	f := start(t)
-	dev := f.developer(t, f.grant(t, "Developer", "read write"))
-	qa := f.reviewer(t, f.grant(t, "Reporter", "append"))
+	dev := f.developer(t, f.grant(t, "Developer", ""))
+	qa := f.reviewer(t, f.grant(t, "Reporter", ""))
 	id := dev.call(t, "create_resource", obj{"filename": "log.txt", "content": "base"})["id"]
 	args := obj{"resource": id}
-	qa.denied(t, "read_resource", args, "403")
-	qa.denied(t, "read_increments", args, "403")
-	qa.denied(t, "list_resources", obj{}, "403")
 	spoof := appendArgs(id, "spoof")
 	spoof["agent_id"] = dev.call(t, "agent_identity", obj{})["agent_id"]
 	qa.rejected(t, "append_resource", spoof)

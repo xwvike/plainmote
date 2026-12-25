@@ -18,16 +18,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-// OAuth access tokens are bound to the MCP endpoint.
-const (
-	OAuthScopeAppend = "append"
-	OAuthScopeRead   = "read"
-	OAuthScopeWrite  = "write"
-	OAuthScopeShare  = "share"
-)
+// OAuth access tokens are bound to the MCP endpoint with a single unified scope.
+const OAuthScopeMCP = "mcp"
 
-// OAuthScopes is every scope, in the order a grant's scope is written.
-var OAuthScopes = []string{OAuthScopeRead, OAuthScopeWrite, OAuthScopeShare, OAuthScopeAppend}
+// OAuthScopes is the scope advertised by OAuth metadata endpoints.
+var OAuthScopes = []string{OAuthScopeMCP}
+
+// legacyOAuthScopes are historical scope names accepted from older client
+// configs and normalized to OAuthScopeMCP.
+var legacyOAuthScopes = []string{OAuthScopeMCP, "read", "write", "share", "append"}
 
 const (
 	OAuthCodeLifetime   = time.Minute
@@ -56,7 +55,7 @@ const (
 // these invalid_grant and says no more, and neither does this.
 var ErrOAuthGrant = errors.New("store: invalid grant")
 
-// ErrOAuthScope is a refresh asking for more than its grant holds.
+// ErrOAuthScope is a refresh asking for an unrecognized scope.
 var ErrOAuthScope = errors.New("store: invalid scope")
 
 type OAuthClient struct {
@@ -127,40 +126,16 @@ func ValidRedirectURI(raw string) bool {
 	return parsed.Host != "" || parsed.Path != ""
 }
 
-// NormalizeOAuthScope reads a space-separated scope. write and share imply read; append alone does not.
-// an unknown scope makes the whole request one that cannot be granted.
+// NormalizeOAuthScope validates a space-separated scope string. Empty requests
+// and legacy scope names ("read", "write", "share", "append", "mcp") all
+// normalize to OAuthScopeMCP; any unknown scope is rejected.
 func NormalizeOAuthScope(raw string) (string, bool) {
-	asked := map[string]bool{}
 	for _, scope := range strings.Fields(raw) {
-		if !slices.Contains(OAuthScopes, scope) {
+		if !slices.Contains(legacyOAuthScopes, scope) {
 			return "", false
 		}
-		asked[scope] = true
 	}
-	if len(asked) == 0 || asked[OAuthScopeWrite] || asked[OAuthScopeShare] {
-		asked[OAuthScopeRead] = true
-	}
-	var scopes []string
-	for _, scope := range OAuthScopes {
-		if asked[scope] {
-			scopes = append(scopes, scope)
-		}
-	}
-	return strings.Join(scopes, " "), true
-}
-
-// ScopeHas reports whether a scope as stored includes one scope.
-func ScopeHas(scope, want string) bool {
-	return slices.Contains(strings.Fields(scope), want)
-}
-
-func scopeWithin(scope, grant string) bool {
-	for _, s := range strings.Fields(scope) {
-		if !ScopeHas(grant, s) {
-			return false
-		}
-	}
-	return true
+	return OAuthScopeMCP, true
 }
 
 // oauthText keeps what a client says about itself short and printable.
@@ -422,7 +397,7 @@ FOR UPDATE OF g
 		if _, err := tx.Exec(ctx, `UPDATE oauth_grants SET code_used_at = $2, expires_at = NULL WHERE id = $1`, grantID, now); err != nil {
 			return err
 		}
-		tokens, err = issueOAuthTokens(ctx, tx, grantID, scope, scope, scoped, now)
+		tokens, err = issueOAuthTokens(ctx, tx, grantID, OAuthScopeMCP, OAuthScopeMCP, scoped, now)
 		return err
 	})
 	if err != nil {
@@ -472,19 +447,16 @@ FOR UPDATE OF g, t
 			refusedWith = ErrOAuthGrant
 			return nil
 		}
-		accessScope := grantScope
 		if strings.TrimSpace(scope) != "" {
-			narrowed, ok := NormalizeOAuthScope(scope)
-			if !ok || !scopeWithin(narrowed, grantScope) {
+			if _, ok := NormalizeOAuthScope(scope); !ok {
 				refusedWith = ErrOAuthScope
 				return nil
 			}
-			accessScope = narrowed
 		}
 		if _, err := tx.Exec(ctx, `UPDATE oauth_tokens SET used_at = $2 WHERE token_hash = $1`, oauthLookup(refreshToken, scoped), now); err != nil {
 			return err
 		}
-		tokens, err = issueOAuthTokens(ctx, tx, grantID, grantScope, accessScope, scoped, now)
+		tokens, err = issueOAuthTokens(ctx, tx, grantID, OAuthScopeMCP, OAuthScopeMCP, scoped, now)
 		return err
 	})
 	if err != nil {
@@ -521,8 +493,7 @@ VALUES($1, $3, 'access', $4, $6, $7), ($2, $3, 'refresh', $5, $6, NULL)
 	return tokens, nil
 }
 
-// OAuthAccess is what an access token allows: one client, one resource, the
-// scope it was issued with.
+// OAuthAccess is what an access token allows: one client, one resource.
 type OAuthAccess struct {
 	FolderID   string
 	tokenHash  string
@@ -532,9 +503,6 @@ type OAuthAccess struct {
 	Scope      string
 	Resource   string
 }
-
-// Has reports whether the token carries scope.
-func (a OAuthAccess) Has(scope string) bool { return ScopeHas(a.Scope, scope) }
 
 // OAuthAccessUser resolves an access token to its account. An expired token,
 // one whose grant was revoked and one whose account is suspended all read as
@@ -547,14 +515,15 @@ func (d *Store) OAuthAccessUser(ctx context.Context, token, ip string, now time.
 	var access OAuthAccess
 	var lastUsed pgtype.Timestamptz
 	err := d.db.QueryRow(ctx, `
-SELECT t.token_hash,COALESCE(g.folder_id::text,''), t.scope, g.id, g.client_id, g.client_name, g.resource, g.last_used_at,
+SELECT t.token_hash,COALESCE(g.folder_id::text,''), g.id, g.client_id, g.client_name, g.resource, g.last_used_at,
        u.id, COALESCE(u.github_id, ''), u.login, u.name, u.avatar_url
 FROM oauth_tokens t
 JOIN oauth_grants g ON g.id = t.grant_id
 JOIN users u ON u.id = g.user_id
 WHERE t.token_hash IN ($1,'project:'||$1) AND (g.folder_id IS NULL)=(t.token_hash=$1) AND t.kind = 'access' AND t.expires_at > $2 AND (g.expires_at IS NULL OR g.expires_at > $2) AND u.suspended_at IS NULL
-`, hashToken(token), now).Scan(&access.tokenHash, &access.FolderID, &access.Scope, &access.GrantID, &access.ClientID, &access.ClientName, &access.Resource,
+`, hashToken(token), now).Scan(&access.tokenHash, &access.FolderID, &access.GrantID, &access.ClientID, &access.ClientName, &access.Resource,
 		&lastUsed, &user.ID, &user.GitHubID, &user.Login, &user.Name, &user.AvatarURL)
+	access.Scope = OAuthScopeMCP
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, OAuthAccess{}, ErrNotFound
 	}
@@ -604,9 +573,6 @@ type OAuthGrant struct {
 	LastUsedAt  *time.Time
 	LastUsedIP  string
 }
-
-// Has reports whether the grant includes scope.
-func (g OAuthGrant) Has(scope string) bool { return ScopeHas(g.Scope, scope) }
 
 // ListOAuthGrants is every live grant of an account whose code was exchanged,
 // newest first.

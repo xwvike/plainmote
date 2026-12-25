@@ -140,7 +140,7 @@ func TestMCPAcceptsOnlyItsOwnAccessTokens(t *testing.T) {
 	response, _ := list.send(app)
 	challenge := response.Header().Get("WWW-Authenticate")
 	if response.Code != http.StatusUnauthorized || !strings.Contains(challenge, `resource_metadata="https://cfg.test/.well-known/oauth-protected-resource/mcp"`) ||
-		!strings.Contains(challenge, `scope="read"`) || strings.Contains(challenge, "invalid_token") {
+		!strings.Contains(challenge, `scope="mcp"`) || strings.Contains(challenge, "invalid_token") {
 		t.Fatalf("no token: %d %q", response.Code, challenge)
 	}
 

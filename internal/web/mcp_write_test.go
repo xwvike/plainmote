@@ -13,39 +13,29 @@ import (
 	"plainmote/internal/store"
 )
 
-// A token is turned away from a tool beyond its scope with the challenge
-// that lets its client ask for more, before the tool does anything.
-func TestMCPToolsNeedTheirScope(t *testing.T) {
+// A token authorized without specifying separate scopes can call every
+// enabled MCP tool without hitting insufficient_scope challenges.
+func TestMCPDefaultAuthorizationAllowsAllTools(t *testing.T) {
 	db, alice, example := testDatabase(t)
 	app := newTestApp(db)
-	ctx := context.Background()
-	read := mcpToken(t, db, alice, "read", testMCPResource).AccessToken
-	write := mcpToken(t, db, alice, "read write", testMCPResource).AccessToken
-	for _, c := range []struct {
-		token, tool, wants string
-		args               map[string]any
-	}{
-		{read, "create_resource", "read write", map[string]any{"content": "x"}},
-		{read, "update_resource", "read write", map[string]any{"resource": example.ID, "base_version": 1, "content": "x"}},
-		{read, "delete_resource", "read write", map[string]any{"resource": example.ID}},
-		{read, "share_resource", "read share", map[string]any{"resource": example.ID}},
-		{write, "share_resource", "read write share", map[string]any{"resource": example.ID}},
-		{write, "unshare_resource", "read write share", map[string]any{"resource": example.ID}},
-	} {
-		response, answer := mcpRequest{token: c.token, version: mcpModernVersion, modern: true, method: "tools/call",
-			params: map[string]any{"name": c.tool, "arguments": c.args}}.send(app)
-		challenge := response.Header().Get("WWW-Authenticate")
-		if response.Code != http.StatusForbidden || rpcCode(answer) != rpcInsufficientScope ||
-			!strings.Contains(challenge, `error="insufficient_scope"`) || !strings.Contains(challenge, `scope="`+c.wants+`"`) {
-			t.Errorf("%s with %q: %d %q", c.tool, c.wants, response.Code, challenge)
-		}
+	token := mcpToken(t, db, alice, "", testMCPResource).AccessToken
+
+	created := toolCall(t, app, token, "create_resource", map[string]any{"content": "hello", "filename": "note.txt"})
+	if created.isError {
+		t.Fatalf("create failed with default token: %v", created.texts)
 	}
-	resources, _, err := db.ListResources(ctx, alice.ID, "", 10, 0)
-	if err != nil || len(resources) != 1 || resources[0].Version != 1 {
-		t.Fatalf("a refused call changed something: %v %v", resources, err)
+	id, _ := created.structured["id"].(string)
+	if saved := toolCall(t, app, token, "update_resource", map[string]any{"resource": id, "base_version": 1, "content": "updated"}); saved.isError {
+		t.Fatalf("update failed with default token: %v", saved.texts)
 	}
-	if links, err := db.ListShares(ctx, alice.ID, example.ID, time.Now().UTC()); err != nil || len(links) != 0 {
-		t.Fatalf("a refused call made a link: %v %v", links, err)
+	if shared := toolCall(t, app, token, "share_resource", map[string]any{"resource": id}); shared.isError {
+		t.Fatalf("share failed with default token: %v", shared.texts)
+	}
+	if unshared := toolCall(t, app, token, "unshare_resource", map[string]any{"resource": id}); unshared.isError {
+		t.Fatalf("unshare failed with default token: %v", unshared.texts)
+	}
+	if deleted := toolCall(t, app, token, "delete_resource", map[string]any{"resource": example.ID}); deleted.isError {
+		t.Fatalf("delete failed with default token: %v", deleted.texts)
 	}
 }
 

@@ -55,7 +55,7 @@ func TestProjectGrantLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, got, err := d.OAuthAccessUser(ctx, refreshed.AccessToken, "", time.Now()); err != nil || got.FolderID != child.ID || got.Scope != "read" {
+	if _, got, err := d.OAuthAccessUser(ctx, refreshed.AccessToken, "", time.Now()); err != nil || got.FolderID != child.ID || got.Scope != OAuthScopeMCP {
 		t.Fatal("refresh lost scope", err)
 	}
 	grants, err := d.ListOAuthGrants(ctx, u.ID, time.Now())

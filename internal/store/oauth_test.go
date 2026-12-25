@@ -62,14 +62,18 @@ func TestRedirectURIs(t *testing.T) {
 }
 
 func TestOAuthScopes(t *testing.T) {
-	for in, want := range map[string]string{
-		"":           "read",
-		"write":      "read write",
-		"share read": "read share",
-		"append":     "append", "append read": "read append", "write append": "read write append",
-		"write share write": "read write share",
+	for _, in := range []string{
+		"",
+		"mcp",
+		"read",
+		"write",
+		"share read",
+		"append",
+		"append read",
+		"write append",
+		"write share write",
 	} {
-		if got, ok := NormalizeOAuthScope(in); !ok || got != want {
+		if got, ok := NormalizeOAuthScope(in); !ok || got != OAuthScopeMCP {
 			t.Errorf("NormalizeOAuthScope(%q) = %q, %v", in, got, ok)
 		}
 	}
@@ -151,11 +155,11 @@ func TestOAuthCodeExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tokens.Scope != "read write" || !strings.HasPrefix(tokens.AccessToken, OAuthAccessPrefix) || !strings.HasPrefix(tokens.RefreshToken, OAuthRefreshPrefix) {
+	if tokens.Scope != OAuthScopeMCP || !strings.HasPrefix(tokens.AccessToken, OAuthAccessPrefix) || !strings.HasPrefix(tokens.RefreshToken, OAuthRefreshPrefix) {
 		t.Fatalf("tokens %+v", tokens)
 	}
 	user, access, err := db.OAuthAccessUser(ctx, tokens.AccessToken, "203.0.113.5", now)
-	if err != nil || user.ID != alice.ID || access.Resource != testResource || !access.Has(OAuthScopeWrite) || access.Has(OAuthScopeShare) {
+	if err != nil || user.ID != alice.ID || access.Resource != testResource || access.Scope != OAuthScopeMCP {
 		t.Fatalf("access token reads as %+v %+v %v", user, access, err)
 	}
 
@@ -214,7 +218,7 @@ func TestOAuthTokensStayWithTheirOwnerAndKind(t *testing.T) {
 	if user, _, err := db.OAuthAccessUser(ctx, aliceTokens.AccessToken, "", now); err != nil || user.ID != alice.ID {
 		t.Fatalf("alice's token reads as %+v", user)
 	}
-	if user, access, err := db.OAuthAccessUser(ctx, bobTokens.AccessToken, "", now); err != nil || user.ID != bob.ID || !access.Has(OAuthScopeShare) {
+	if user, access, err := db.OAuthAccessUser(ctx, bobTokens.AccessToken, "", now); err != nil || user.ID != bob.ID || access.Scope != OAuthScopeMCP {
 		t.Fatalf("bob's token reads as %+v %+v", user, access)
 	}
 	// A refresh token is not an access token.
@@ -227,7 +231,7 @@ func TestOAuthTokensStayWithTheirOwnerAndKind(t *testing.T) {
 
 	// Each lists only its own; one cannot revoke the other's.
 	aliceGrants, err := db.ListOAuthGrants(ctx, alice.ID, now)
-	if err != nil || len(aliceGrants) != 1 || aliceGrants[0].Scope != "read" || aliceGrants[0].ClientName != "App" {
+	if err != nil || len(aliceGrants) != 1 || aliceGrants[0].Scope != OAuthScopeMCP || aliceGrants[0].ClientName != "App" {
 		t.Fatalf("alice's grants %+v %v", aliceGrants, err)
 	}
 	bobGrants, err := db.ListOAuthGrants(ctx, bob.ID, now)
@@ -270,21 +274,21 @@ func TestOAuthRefreshRotates(t *testing.T) {
 	if _, err := db.RefreshOAuthToken(ctx, first.RefreshToken, "pmc_other", "", "", now); !errors.Is(err, ErrOAuthGrant) {
 		t.Fatalf("another client refreshed: %v", err)
 	}
-	if _, err := db.RefreshOAuthToken(ctx, first.RefreshToken, client.ID, "write share", "", now); !errors.Is(err, ErrOAuthScope) {
-		t.Fatalf("a refresh widened the scope: %v", err)
+	if _, err := db.RefreshOAuthToken(ctx, first.RefreshToken, client.ID, "admin", "", now); !errors.Is(err, ErrOAuthScope) {
+		t.Fatalf("an unknown scope was accepted on refresh: %v", err)
 	}
-	narrowed, err := db.RefreshOAuthToken(ctx, first.RefreshToken, client.ID, "read", testResource, now)
-	if err != nil || narrowed.Scope != "read" {
-		t.Fatalf("a narrowing refresh: %+v %v", narrowed, err)
+	refreshed, err := db.RefreshOAuthToken(ctx, first.RefreshToken, client.ID, "read", testResource, now)
+	if err != nil || refreshed.Scope != OAuthScopeMCP {
+		t.Fatalf("refresh with legacy scope: %+v %v", refreshed, err)
 	}
-	if _, access, err := db.OAuthAccessUser(ctx, narrowed.AccessToken, "", now); err != nil || access.Has(OAuthScopeWrite) {
-		t.Fatalf("the narrowed token: %+v %v", access, err)
+	if _, access, err := db.OAuthAccessUser(ctx, refreshed.AccessToken, "", now); err != nil || access.Scope != OAuthScopeMCP {
+		t.Fatalf("refreshed token: %+v %v", access, err)
 	}
 
 	// Active grants do not expire from inactivity; refreshing much later still works.
 	later := now.Add(365 * 24 * time.Hour)
-	second, err := db.RefreshOAuthToken(ctx, narrowed.RefreshToken, client.ID, "", "", later)
-	if err != nil || second.Scope != "read write" {
+	second, err := db.RefreshOAuthToken(ctx, refreshed.RefreshToken, client.ID, "", "", later)
+	if err != nil || second.Scope != OAuthScopeMCP {
 		t.Fatalf("a later refresh: %+v %v", second, err)
 	}
 	grants, err := db.ListOAuthGrants(ctx, alice.ID, later.Add(365*24*time.Hour))

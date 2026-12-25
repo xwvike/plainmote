@@ -146,7 +146,7 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		if err != nil {
 			return err
 		}
-		if err := checkProjectTx(ctx, tx, ownerID, "", OAuthScopeWrite); err != nil {
+		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
 			return err
 		}
 		if err := checkDestinationFolder(ctx, tx, ownerID, folderID); err != nil {
@@ -682,7 +682,7 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		if err != nil {
 			return err
 		}
-		if err := checkProjectTx(ctx, tx, ownerID, id, OAuthScopeWrite); err != nil {
+		if err := checkProjectTx(ctx, tx, ownerID, id); err != nil {
 			return err
 		}
 		locked, err := lockContentTx(ctx, tx, ownerID, id)

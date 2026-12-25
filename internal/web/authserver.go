@@ -59,10 +59,7 @@ func openCORS(w http.ResponseWriter, r *http.Request, methods string) bool {
 }
 
 func (a *App) oauthScopes() []string {
-	if a.cfg.MCPCollaboration {
-		return store.OAuthScopes
-	}
-	return []string{store.OAuthScopeRead, store.OAuthScopeWrite, store.OAuthScopeShare}
+	return store.OAuthScopes
 }
 
 func (a *App) handleResourceMetadata(w http.ResponseWriter, r *http.Request) {
@@ -287,8 +284,6 @@ type authorizeRequest struct {
 	Resource    string
 }
 
-func (q authorizeRequest) Has(scope string) bool { return store.ScopeHas(q.Scope, scope) }
-
 // readAuthorize checks a request and names what is wrong with it, as a key of
 // the message to show. A problem is always shown here and never sent back to
 // the client: anyone can register a client, or publish a metadata document,
@@ -317,7 +312,7 @@ func (a *App) readAuthorize(r *http.Request) (authorizeRequest, string) {
 	}
 	request.Challenge = form.Get("code_challenge")
 	scope, scopeOK := store.NormalizeOAuthScope(form.Get("scope"))
-	if len(form["scope"]) > 1 || (!a.cfg.MCPCollaboration && store.ScopeHas(scope, store.OAuthScopeAppend)) {
+	if len(form["scope"]) > 1 {
 		return authorizeRequest{}, "oauth_bad_request"
 	}
 	request.Scope = scope
@@ -478,6 +473,7 @@ func (a *App) renderConsent(w http.ResponseWriter, r *http.Request, user User, s
 	}
 	data.ConsentProof = proof
 	data.Active = ""
+	data.MCPCollaboration = a.cfg.MCPCollaboration
 	data.OAuth = &consent
 	a.renderTemplate(w, r, http.StatusOK, "authorize.html", data)
 }
@@ -538,7 +534,7 @@ func (a *App) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		a.oauthFail(w, http.StatusBadRequest, "invalid_grant", "the code or refresh token is invalid, expired, used, or was issued to another client")
 		return
 	case errors.Is(err, store.ErrOAuthScope):
-		a.oauthFail(w, http.StatusBadRequest, "invalid_scope", "a refresh cannot add scopes")
+		a.oauthFail(w, http.StatusBadRequest, "invalid_scope", "unknown scope")
 		return
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "oauth token: %v\n", err)
