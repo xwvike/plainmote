@@ -99,7 +99,7 @@ Tokens are stored only as digests. Suspending the account ends every authorizati
 - `share_resource` takes `expires_in` as a duration such as `1h`, `24h` or `7d` (at most `30d`; default `7d`), and `max_uses` from `0` (no limit) to 1,000,000. An app cannot make a link that never expires; the owner can, on the resource's page. Links created by an app are marked in the resource's share list with the app's name.
 - A tag is free text of at most 24 characters; one differing only in case from a tag the account uses is that tag. Encrypted resources and quick shares can be tagged, and their tags are listed, as tags are not encrypted.
 - Binary content is described rather than returned. Text longer than a part is returned in parts; a unified diff longer than 32 KiB is cut short. Quick shares can be listed, read, tagged or moved to the trash, but not updated or shared again.
-- Every tool declares an `outputSchema` for its structured result.
+- Every tool declares an `outputSchema` for its structured result. Server-level `initialize.instructions` is intentionally kept brief (under ~300 characters) because some MCP clients append `initialize.instructions` onto every tool description in the model context.
 - A refusal, such as a conflict or a full quota, is returned as a tool result with `isError` set and a `snake_case:` error code prefix (`invalid_arguments:`, `not_found:`, `ambiguous_resource:`, `version_conflict:`, `edit_mismatch:`, `conflict:`, `content_too_large:`, `encrypted_resource:`, `read_only_resource:`, `rate_limited:`, `idempotency_conflict:`, `resync_required:`, `progress_conflict:`) followed by a message the model can act on. A resource of another account is reported exactly as one that does not exist.
 
 ## Encrypted resources

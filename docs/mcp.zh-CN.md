@@ -99,7 +99,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 - `share_resource` 的 `expires_in` 为 `1h`、`24h`、`7d` 等时长（最长 `30d`，默认 `7d`）；`max_uses` 为 `0`（不限）至 1,000,000。应用不能创建永不过期的链接，所有者可在资源页面上创建。由应用创建的链接会在资源的分享列表中标注创建它的应用名称。
 - 标签是最长 24 个字符的自由文本；与账号已用标签仅大小写不同的标签视为同一个。加密资源和快速分享也可以打标签；标签不加密，因此会在列表中显示。
 - 二进制内容只返回说明，不返回内容。超过一段长度的文本分段返回；超过 32 KiB 的 unified diff 会被截断。快速分享可以列出、读取、打标签或移至回收站，但不能修改或再次分享。
-- 每个工具都通过 `outputSchema` 声明其结构化结果的格式。
+- 每个工具都通过 `outputSchema` 声明其结构化结果的格式。服务端顶层 `initialize.instructions` 特意控制在约 300 字符以内，因为部分 MCP 客户端或适配层会将 `initialize.instructions` 拼接到每个工具的描述末尾。
 - 冲突、容量已满等拒绝情形以设置了 `isError` 的工具结果返回，并以固定的 `snake_case:` 错误码开头（`invalid_arguments:`、`not_found:`、`ambiguous_resource:`、`version_conflict:`、`edit_mismatch:`、`conflict:`、`content_too_large:`、`encrypted_resource:`、`read_only_resource:`、`rate_limited:`、`idempotency_conflict:`、`resync_required:`、`progress_conflict:`），后接供模型据此处理的说明。其他账号的资源与不存在的资源返回完全相同的结果。
 
 ## 加密资源

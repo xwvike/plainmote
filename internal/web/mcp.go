@@ -422,10 +422,9 @@ func clipText(value string, max int) string {
 	return value[:cut] + "…"
 }
 
-const mcpInstructions = "PlainMote stores this account's files, folders, tags, version snapshots and share links. " +
-	"Addressing: `resource` accepts a UUID (or 6+ char prefix), exact name/filename, or a resource/share URL on this server (passing a share URL never consumes a use). " +
-	"`folder` and `parent` accept a folder UUID, a slash path like /work/logs, or / for the root directory. " +
-	"Versions & appends: `edit_resource` and `update_resource` require `base_version` (from `read_resource`) and save the replaced content as a history snapshot (up to 10 snapshots kept for 30 days; oldest trimmed first if quota is full). " +
-	"When collaboration tools are enabled, `append_resource` advances `version` in place WITHOUT creating a separate history snapshot (intermediate pre-append versions do not appear in `list_versions`), while `read_increments` and `ack_increments` track per-grant/instance byte cursors. " +
-	"Errors: tool refusals return `isError: true` prefixed with a machine-readable code (`version_conflict:`, `not_found:`, `invalid_arguments:`, `edit_mismatch:`, `conflict:`, `content_too_large:`, `encrypted_resource:`, `read_only_resource:`, `rate_limited:`, `idempotency_conflict:`, `resync_required:`, `progress_conflict:`). " +
-	"Safety: only call `delete_resource`, `delete_folder` (30-day web trash) or `share_resource` (public link) when the user asks. End-to-end encrypted resources are browser-only placeholders; never ask for the master password."
+// Keep mcpInstructions concise: some MCP clients (such as Codex CLI) append
+// initialize.instructions onto every registered tool's description, multiplying
+// its length across the full tool list.
+const mcpInstructions = "PlainMote manages account files, folders, tags, snapshots and links (share URLs as `resource` consume no uses). " +
+	"Tool errors start with `snake_case:` codes (e.g. `version_conflict:`, `ambiguous_resource:`). " +
+	"Only delete/share when asked; never ask for the master password."

@@ -199,3 +199,19 @@ func TestMCPErrorPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPInstructionsStayCompactAndDistinctFromTools(t *testing.T) {
+	if len(mcpInstructions) > 320 {
+		t.Fatalf("mcpInstructions grew to %d bytes; keep <= 320 because some clients append it to every tool description", len(mcpInstructions))
+	}
+	for _, want := range []string{"version_conflict:", "ambiguous_resource:", "master password"} {
+		if !strings.Contains(mcpInstructions, want) {
+			t.Errorf("mcpInstructions missing %q", want)
+		}
+	}
+	for _, tool := range mcpCollaborationTools {
+		if strings.Contains(tool.Description, mcpInstructions) || strings.Contains(tool.Description, "\n\n") {
+			t.Errorf("tool %s description unexpectedly embeds multi-paragraph server instructions: %q", tool.Name, tool.Description)
+		}
+	}
+}
