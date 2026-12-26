@@ -45,7 +45,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 
 旧版已限定文件夹的连接仍受原文件夹范围限制，刷新令牌不会扩大文件夹范围。可在「设置 › 已授权应用」查看和撤销连接。撤销连接不会撤销已经发出的分享链接，请按需单独撤销。
 
-应用无法永久删除数据，也无法触碰回收站：经由 `delete_resource` 删除的资源会进入回收站并保留 30 天，仅所有者可在网页端恢复或永久删除。`delete_resource` 带有 `destructiveHint` 标注，创建分享链接的 `share_resource` 带有 `destructiveHint` 和 `openWorldHint` 标注，供客户端在执行前向用户确认。
+应用无法永久删除数据，也无法触碰回收站：经由 `delete_resource` 和 `delete_folder` 删除的未加密资源会进入回收站并保留 30 天（同时撤销分享链接），仅所有者可在网页端恢复或永久删除。`delete_resource` 和 `delete_folder` 带有 `destructiveHint` 标注，创建分享链接的 `share_resource` 带有 `destructiveHint` 和 `openWorldHint` 标注，供客户端在执行前向用户确认。
 
 ### 有效期与撤销
 
@@ -70,31 +70,37 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 
 | 工具 | 参数 | 作用 |
 | --- | --- | --- |
-| `list_resources` | `query`、`kind`（`resource` 或 `quick_share`）、`tag`、`cursor` | 按更新时间从近到远列出资源及其标签，每页 50 个；`query` 匹配名称和文件名，`tag` 只保留带有该标签的资源 |
+| `list_folders` | `parent` | 列出目录层级、文件夹 ID、斜杠路径及各目录直接项目数；传入 `parent`（`/` 表示顶层，或文件夹 UUID/路径）只列出直接子目录 |
+| `list_resources` | `query`、`folder`、`kind`（`resource` 或 `quick_share`）、`tag`、`cursor` | 按更新时间从近到远列出资源及其目录路径和标签，每页 50 个；`folder` 按目录筛选（`/` 表示仅根目录），`query` 匹配名称和文件名，`tag` 只保留带有该标签的资源 |
 | `list_tags` | 无 | 列出账号中的标签及各自的资源数 |
-| `read_resource` | `resource`、`version`、`offset`、`limit` | 返回当前版本或历史版本的文本，每段 32 KiB；也可用 `limit` 指定 4 KiB 至 256 KiB |
-| `list_versions` | `resource` | 列出资源的版本，含每个版本的大小、相对上一版本的大小变化，以及可用时的 SHA-256 |
-| `diff_versions` | `resource`、`from`、`to` | 以带三行上下文的 unified diff 比较两个版本；默认比较当前版本与上一版本 |
-| `create_resource` | `content`、`filename`、`name`、`tags` | 以文本新建资源 |
-| `edit_resource` | `resource`、`base_version`、`edits` | 将文本中的各处 `old_text` 替换为对应的 `new_text`，结果保存为新版本 |
-| `update_resource` | `resource`、`base_version`、`content`、`name`、`filename` | 将文本保存为新版本，沿用资源原有的编码和换行符 |
+| `read_resource` | `resource`、`version`、`offset`、`limit` | 返回当前版本或历史快照版本的文本，每段 32 KiB；也可用 `limit` 指定 4 KiB 至 256 KiB |
+| `list_versions` | `resource` | 列出资源保留的版本快照（当前版本在前，最多保留 10 个历史快照、保存 30 天），含大小、相对上一保留快照的大小变化及可用时的 SHA-256 |
+| `diff_versions` | `resource`、`from`、`to` | 以带三行上下文的 unified diff 比较两个保留版本；默认比较当前版本与上一保留快照 |
+| `create_folder` | `path`、`parent` | 幂等创建文件夹或多级斜杠路径（如 `/work/specs`）；目标目录已存在时返回 `created=false` |
+| `update_folder` | `folder`、`name`、`parent` | 重命名文件夹，或将其移动到其他父目录（`/` 表示根目录） |
+| `create_resource` | `content`、`filename`、`name`、`folder`、`tags` | 在根目录或指定文件夹中以文本新建资源 |
+| `update_resource` | `resource`、`base_version`、`content`、`name`、`filename` | 将全文保存为新版本（并将被替换版本存为历史快照），沿用资源原有的编码和换行符 |
+| `edit_resource` | `resource`、`base_version`、`edits` | 将文本中的各处 `old_text` 替换为对应的 `new_text`，保存为新版本（并将被替换版本存为历史快照） |
+| `move_resource` | `resource`、`folder` | 将资源移动到指定文件夹或根目录（`/`），保留正文、版本和分享链接 |
 | `tag_resource` | `resource`、`add`、`remove` | 添加、移除标签；内容和版本不变 |
 | `delete_resource` | `resource` | 将普通资源或快速分享移入回收站并撤销其全部分享链接（保留 30 天，仅可在网页端恢复或永久删除；不支持加密资源） |
+| `delete_folder` | `folder` | 删除文件夹（含子目录）并将其中的未加密资源移入回收站保留 30 天、撤销其分享链接；目录内含有加密资源时拒绝执行 |
 | `share_resource` | `resource`、`name`、`expires_in`、`max_uses` | 创建分享链接并返回其地址 |
 | `unshare_resource` | `resource`、`link` | 撤销一条链接；省略 `link` 时撤销该资源的全部链接 |
 
 - `resource` 可以是 ID、至少 6 个字符的 ID 前缀、完整的名称或文件名，也可以是资源页面或其某条分享链接的地址。以分享链接地址指定资源时，不消耗该链接的使用次数，也不要求该链接仍然有效。
+- `folder`（及 `parent`）可以是文件夹 UUID、不区分大小写的斜杠路径（如 `/work/specs`）、`/resources?folder=<id>` 页面地址，或表示根目录的 `/`。目录最多嵌套 10 层，每个账号最多 500 个文件夹。
 - `list_resources` 按更新时间倒序排列，时间相同时按资源 ID 倒序排列。下一页将 `next_cursor` 原样传给 `cursor`，保持筛选条件不变。翻页期间有新文件加入时，已读记录不会因此重复。列表实时变化，尚未读到的文件如果更新到游标之前，需要从第一页重新查看。升级前的偏移量游标已失效，请从第一页开始。
 - `edit_resource` 要求 `base_version` 为当前版本。`update_resource` 允许完全相同的重试。正文、编码、名称、文件名及类型均与当前资源一致时，返回当前版本和 `new_version=false`，保留更新时间、历史和分享权限。追加记录合并前后规则一致。
 - 使用旧版本改名或改写正文会返回冲突，即使改名时提交的正文与当前正文相同。请重新读取，核对最新内容和文件名后再操作。使用当前版本只改名称或文件名不会增加正文版本号。
 - `tag_resource` 在同一事务内读取最新标签，先移除再添加。两个客户端同时添加不同标签时，两项都会保留。标签操作不改变正文版本和更新时间。
-- 追加会推进版本号。只有保留了快照的历史版本才能单独读取。追加记录尚未合并时，或某些旧版本没有摘要时，`list_versions` 可能省略 `sha256`。
+- `update_resource` 与 `edit_resource` 在写入前会将被替换版本保存为历史快照（最多保留 10 个历史快照、保存 30 天；配额不足时优先裁剪最旧快照）。而 `append_resource` 原地推进 `version`，**不会**为每次追加单独生成历史快照，因此追加前的中间版本号不会出现在 `list_versions` 中，也不能单独按版本读取。追加记录尚未合并时，或某些旧版本没有摘要时，`list_versions` 可能省略 `sha256`。
 - `edit_resource` 按顺序执行各项替换，每一项作用于前面各项替换后的文本。每个 `old_text` 必须恰好出现一次，或者设置 `replace_all`，否则不保存任何内容。无论文件使用 LF 还是 CRLF，换行都能匹配。
 - `share_resource` 的 `expires_in` 为 `1h`、`24h`、`7d` 等时长（最长 `30d`，默认 `7d`）；`max_uses` 为 `0`（不限）至 1,000,000。应用不能创建永不过期的链接，所有者可在资源页面上创建。由应用创建的链接会在资源的分享列表中标注创建它的应用名称。
 - 标签是最长 24 个字符的自由文本；与账号已用标签仅大小写不同的标签视为同一个。加密资源和快速分享也可以打标签；标签不加密，因此会在列表中显示。
 - 二进制内容只返回说明，不返回内容。超过一段长度的文本分段返回；超过 32 KiB 的 unified diff 会被截断。快速分享可以列出、读取、打标签或移至回收站，但不能修改或再次分享。
 - 每个工具都通过 `outputSchema` 声明其结构化结果的格式。
-- 冲突、容量已满等拒绝情形以设置了 `isError` 的工具结果返回，并附带供模型据此处理的说明。其他账号的资源与不存在的资源返回完全相同的结果。
+- 冲突、容量已满等拒绝情形以设置了 `isError` 的工具结果返回，并以固定的 `snake_case:` 错误码开头（`invalid_arguments:`、`not_found:`、`ambiguous_resource:`、`version_conflict:`、`edit_mismatch:`、`conflict:`、`content_too_large:`、`encrypted_resource:`、`read_only_resource:`、`rate_limited:`、`idempotency_conflict:`、`resync_required:`、`progress_conflict:`），后接供模型据此处理的说明。其他账号的资源与不存在的资源返回完全相同的结果。
 
 ## 加密资源
 

@@ -119,6 +119,28 @@ func TestMCPLegacyProjectTools(t *testing.T) {
 	if h, err := d.ResourceForOwner(ctx, u.ID, created["id"].(string)); err != nil || h.FolderID != folder.ID {
 		t.Fatal("escaped create", err)
 	}
+	invoke(a, "create_resource", map[string]any{"filename": "escape.txt", "content": "nope", "folder": other.ID}, true)
+	inSub := ok("create_resource", map[string]any{"filename": "sub.txt", "content": "sub", "folder": "/src"})
+	if inSub["folder_id"] != sub.ID || inSub["folder_path"] != "/Project A/src" {
+		t.Fatalf("create in sub: %v", inSub)
+	}
+	if listed := ok("list_folders", map[string]any{})["folders"].([]any); len(listed) != 1 || listed[0].(map[string]any)["id"] != sub.ID {
+		t.Fatalf("folder leak: %v", listed)
+	}
+	nested := ok("create_folder", map[string]any{"path": "/Project A/docs"})
+	if nested["parent_id"] != folder.ID || nested["path"] != "/Project A/docs" {
+		t.Fatalf("nested folder in project: %v", nested)
+	}
+	invoke(a, "create_folder", map[string]any{"path": "bad", "parent": other.ID}, true)
+	invoke(a, "update_folder", map[string]any{"folder": folder.ID, "name": "Renamed Root"}, true)
+	invoke(a, "update_folder", map[string]any{"folder": other.ID, "name": "Touched Other"}, true)
+	invoke(a, "update_folder", map[string]any{"folder": sub.ID, "parent": other.ID}, true)
+	invoke(a, "delete_folder", map[string]any{"folder": folder.ID}, true)
+	invoke(a, "delete_folder", map[string]any{"folder": other.ID}, true)
+	invoke(a, "move_resource", map[string]any{"resource": in.ID, "folder": other.ID}, true)
+	invoke(a, "move_resource", map[string]any{"resource": out.ID, "folder": sub.ID}, true)
+	ok("move_resource", map[string]any{"resource": inSub["id"].(string), "folder": "/"})
+	ok("delete_folder", map[string]any{"folder": nested["id"].(string)})
 	ok("tag_resource", map[string]any{"resource": in.ID, "add": []string{"local"}})
 	ok("update_resource", map[string]any{"resource": in.ID, "content": "v2", "base_version": 1})
 	ok("read_resource", map[string]any{"resource": in.ID, "version": 1})

@@ -45,7 +45,7 @@ Every MCP connection uses a single unified scope (`mcp`) covering all enabled to
 
 Existing folder grants retain their original folder boundaries, including after token refresh. Review or revoke connections in **Settings › Authorized apps**. Revoke existing share links separately.
 
-No tool permanently deletes anything or accesses the trash: `delete_resource` only moves unencrypted resources to the trash for 30 days (revoking active links), where only the owner can restore or permanently delete them on the web. `delete_resource` carries `destructiveHint`, and `share_resource` carries `destructiveHint` and `openWorldHint`, for the client to confirm with its user before running them.
+No tool permanently deletes anything or accesses the trash: `delete_resource` and `delete_folder` only move unencrypted resources to the trash for 30 days (revoking active links), where only the owner can restore or permanently delete them on the web. `delete_resource` and `delete_folder` carry `destructiveHint`, and `share_resource` carries `destructiveHint` and `openWorldHint`, for the client to confirm with its user before running them.
 
 ### Lifetimes and revocation
 
@@ -70,31 +70,37 @@ Tokens are stored only as digests. Suspending the account ends every authorizati
 
 | Tool | Arguments | Does |
 | --- | --- | --- |
-| `list_resources` | `query`, `kind` (`resource` or `quick_share`), `tag`, `cursor` | Lists resources with their tags, most recently updated first, 50 to a page; `query` matches names and filenames, `tag` keeps those carrying it |
+| `list_folders` | `parent` | Lists the folder hierarchy with each folder's ID, slash path and direct item count; pass `parent` (`/` for top-level, or a folder UUID/path) to list direct children |
+| `list_resources` | `query`, `folder`, `kind` (`resource` or `quick_share`), `tag`, `cursor` | Lists resources with their folder path and tags, most recently updated first, 50 to a page; `folder` filters by directory (`/` for root-only), `query` matches names and filenames, `tag` keeps those carrying it |
 | `list_tags` | none | Lists tags in the account and the number of matching resources for each |
-| `read_resource` | `resource`, `version`, `offset`, `limit` | Returns the text of the current version or an earlier one, in parts of 32 KiB, or of `limit` bytes from 4 KiB to 256 KiB |
-| `list_versions` | `resource` | Lists a resource's versions, each with its size, size change and SHA-256 when available |
-| `diff_versions` | `resource`, `from`, `to` | Compares two versions as a unified diff with three lines of context; by default the current version and the one before it |
-| `create_resource` | `content`, `filename`, `name`, `tags` | Creates a resource from text |
-| `edit_resource` | `resource`, `base_version`, `edits` | Replaces parts of the text, each `old_text` with its `new_text`, and saves the result as a new version |
-| `update_resource` | `resource`, `base_version`, `content`, `name`, `filename` | Saves the text as a new version, keeping the resource's encoding and line endings |
+| `read_resource` | `resource`, `version`, `offset`, `limit` | Returns the text of the current version or an earlier snapshot, in parts of 32 KiB, or of `limit` bytes from 4 KiB to 256 KiB |
+| `list_versions` | `resource` | Lists a resource's retained version snapshots (current first, up to 10 earlier snapshots kept for 30 days), each with its size, size change and SHA-256 when available |
+| `diff_versions` | `resource`, `from`, `to` | Compares two retained versions as a unified diff with three lines of context; by default the current version and the snapshot before it |
+| `create_folder` | `path`, `parent` | Creates a folder or nested slash path (such as `/work/specs`) idempotently, returning `created=false` when the leaf folder already exists |
+| `update_folder` | `folder`, `name`, `parent` | Renames a folder and/or moves it under another folder (or `/` for the root directory) |
+| `create_resource` | `content`, `filename`, `name`, `folder`, `tags` | Creates a resource from text in the root directory or a specified folder |
+| `update_resource` | `resource`, `base_version`, `content`, `name`, `filename` | Saves the whole text as a new version (snapshotting the replaced version), keeping the resource's encoding and line endings |
+| `edit_resource` | `resource`, `base_version`, `edits` | Replaces parts of the text, each `old_text` with its `new_text`, and saves the result as a new version (snapshotting the replaced version) |
+| `move_resource` | `resource`, `folder` | Moves a resource into a folder or back to the root directory (`/`), keeping its content, version and share links |
 | `tag_resource` | `resource`, `add`, `remove` | Adds and removes tags; the content and version stay as they are |
 | `delete_resource` | `resource` | Moves a resource or quick share to the trash and revokes all of its share links (kept 30 days on the web; encrypted resources are refused) |
+| `delete_folder` | `folder` | Deletes a folder (and subfolders) and moves any unencrypted resources inside to the trash for 30 days while revoking their share links; refused if any encrypted resource is inside |
 | `share_resource` | `resource`, `name`, `expires_in`, `max_uses` | Creates a share link and returns its address |
 | `unshare_resource` | `resource`, `link` | Revokes one link, or every link of the resource when `link` is omitted |
 
 - A `resource` is an ID, an ID prefix of at least six characters, an exact name or filename, or the address of the resource's page or of one of its share links. Naming a resource by a share link's address neither uses up the link nor requires it to still work.
+- A `folder` (or `parent`) is a folder UUID, a case-insensitive slash path such as `/work/specs`, a `/resources?folder=<id>` address, or `/` for the root directory. Folders nest up to 10 levels deep (up to 500 folders per account).
 - `list_resources` sorts by update time, then resource ID, both descending. Pass `next_cursor` as `cursor` with the same filters. Newer insertions do not shift results between pages. This is a live list. Restart from the first page to see files updated ahead of the cursor, or if you still have an offset cursor from an older release.
 - `edit_resource` requires the current `base_version`. An exact retry of `update_resource` succeeds even with an older base. When the bytes, encoding, name, filename and type all match, it returns the current version with `new_version=false` and preserves the update time, history and link permissions. This works before and after append compaction.
 - A stale rename conflicts even when the text matches. For a conflicting rename or content change, read the latest version and check both the text and filename before retrying. Renaming against the current version keeps the content version number.
 - `tag_resource` reads the latest tags, removes tags and then adds tags in one transaction. Concurrent additions of different tags are both preserved. Tag changes leave the content version and update time unchanged.
-- An append advances the version. Only retained historical snapshots can be read individually. The `sha256` field in `list_versions` may be absent before compaction or on older versions.
+- `update_resource` and `edit_resource` snapshot the replaced version before writing (keeping up to 10 earlier snapshots for 30 days, trimming the oldest first if storage quota is full). By contrast, `append_resource` advances `version` in place without creating a separate history snapshot, so intermediate pre-append version numbers do not appear in `list_versions` and cannot be read individually. The `sha256` field in `list_versions` may be absent before compaction or on older versions.
 - `edit_resource` applies its edits in order, each to the text the ones before it left. Each `old_text` must appear exactly once, or `replace_all` must be set; otherwise nothing is saved. Line breaks match whether the file uses LF or CRLF.
 - `share_resource` takes `expires_in` as a duration such as `1h`, `24h` or `7d` (at most `30d`; default `7d`), and `max_uses` from `0` (no limit) to 1,000,000. An app cannot make a link that never expires; the owner can, on the resource's page. Links created by an app are marked in the resource's share list with the app's name.
 - A tag is free text of at most 24 characters; one differing only in case from a tag the account uses is that tag. Encrypted resources and quick shares can be tagged, and their tags are listed, as tags are not encrypted.
 - Binary content is described rather than returned. Text longer than a part is returned in parts; a unified diff longer than 32 KiB is cut short. Quick shares can be listed, read, tagged or moved to the trash, but not updated or shared again.
 - Every tool declares an `outputSchema` for its structured result.
-- A refusal, such as a conflict or a full quota, is returned as a tool result with `isError` set and a message the model can act on. A resource of another account is reported exactly as one that does not exist.
+- A refusal, such as a conflict or a full quota, is returned as a tool result with `isError` set and a `snake_case:` error code prefix (`invalid_arguments:`, `not_found:`, `ambiguous_resource:`, `version_conflict:`, `edit_mismatch:`, `conflict:`, `content_too_large:`, `encrypted_resource:`, `read_only_resource:`, `rate_limited:`, `idempotency_conflict:`, `resync_required:`, `progress_conflict:`) followed by a message the model can act on. A resource of another account is reported exactly as one that does not exist.
 
 ## Encrypted resources
 

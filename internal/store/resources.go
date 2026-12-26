@@ -108,7 +108,7 @@ func (d *Store) CreateResourceWithFallbackUploadInFolder(ctx context.Context, ow
 }
 
 func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, fallbackUploadID, name, filename string, content []byte, contentEncoding string, autoDedupe bool) (Resource, error) {
-	if a := project(ctx); (a.FolderID != "" && a.FolderID != folderID) || (a.GrantID != "" && fallbackUploadID != "") {
+	if a := project(ctx); (a.FolderID != "" && folderID == "") || (a.GrantID != "" && fallbackUploadID != "") {
 		return Resource{}, ErrNotFound
 	}
 	if folderID != "" && !validUUIDs(folderID) {

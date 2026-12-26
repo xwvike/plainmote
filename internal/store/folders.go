@@ -45,12 +45,30 @@ func validateFolderName(raw string) (string, error) {
 	return name, nil
 }
 
+func checkFolderInProjectTx(ctx context.Context, q storeQuerier, ownerID, folderID string) error {
+	a := project(ctx)
+	if a.FolderID == "" {
+		return nil
+	}
+	if folderID == "" || !validUUIDs(folderID) {
+		return ErrNotFound
+	}
+	var ok bool
+	return translateNotFound(q.QueryRow(ctx, `SELECT true FROM project_folders($1, $2) p(id) WHERE p.id = $3::uuid`, ownerID, a.FolderID, folderID).Scan(&ok))
+}
+
 func checkDestinationFolder(ctx context.Context, tx pgx.Tx, ownerID, folderID string) error {
 	if folderID == "" {
+		if project(ctx).FolderID != "" {
+			return ErrNotFound
+		}
 		return nil
 	}
 	if !validUUIDs(folderID) {
 		return ErrNotFound
+	}
+	if err := checkFolderInProjectTx(ctx, tx, ownerID, folderID); err != nil {
+		return err
 	}
 	var id string
 	return translateNotFound(tx.QueryRow(ctx, `SELECT id FROM folders WHERE id = $1 AND owner_id = $2`, folderID, ownerID).Scan(&id))
@@ -108,6 +126,12 @@ func (d *Store) CreateFolder(ctx context.Context, ownerID, parentID, rawName str
 		var locked string
 		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
 			return translateNotFound(err)
+		}
+		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
+			return err
+		}
+		if err := checkDestinationFolder(ctx, tx, ownerID, parentID); err != nil {
+			return err
 		}
 		var count int
 		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM folders WHERE owner_id = $1`, ownerID).Scan(&count); err != nil {
@@ -263,6 +287,47 @@ ORDER BY lower(name), name, id
 	return out, rows.Err()
 }
 
+// ListFoldersWithCounts returns every visible folder of ownerID with its
+// direct child-folder + live-resource count, respecting any project boundary.
+func (d *Store) ListFoldersWithCounts(ctx context.Context, ownerID string) ([]Folder, error) {
+	if !validUUIDs(ownerID) {
+		return nil, ErrNotFound
+	}
+	var out []Folder
+	err := d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
+			return err
+		}
+		a := project(ctx)
+		query := `
+SELECT f.id, f.owner_id, COALESCE(f.parent_id::text, ''), f.name, f.created_at, f.updated_at,
+       (SELECT COUNT(*) FROM folders cf WHERE cf.parent_id = f.id) +
+       (SELECT COUNT(*) FROM resources r WHERE r.owner_id = f.owner_id AND r.folder_id = f.id AND ` + liveResource + `)
+FROM folders f
+WHERE f.owner_id = $1`
+		args := []any{ownerID}
+		if a.FolderID != "" {
+			query += ` AND f.id IN (SELECT p.id FROM project_folders($1, $2) p(id))`
+			args = append(args, a.FolderID)
+		}
+		query += ` ORDER BY lower(f.name), f.name, f.id`
+		rows, err := tx.Query(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("list folders with counts: %w: %w", ErrInternal, err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var f Folder
+			if err := rows.Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.CreatedAt, &f.UpdatedAt, &f.ItemCount); err != nil {
+				return fmt.Errorf("list folders with counts: %w: %w", ErrInternal, err)
+			}
+			out = append(out, f)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // RenameFolder changes a folder's name within its current parent directory.
 func (d *Store) RenameFolder(ctx context.Context, ownerID, folderID, rawName string) (Folder, error) {
 	if !validUUIDs(ownerID, folderID) {
@@ -274,19 +339,33 @@ func (d *Store) RenameFolder(ctx context.Context, ownerID, folderID, rawName str
 	}
 	now := time.Now().UTC()
 	var f Folder
-	err = d.db.QueryRow(ctx, `
+	err = d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
+			return err
+		}
+		if a := project(ctx); a.FolderID != "" {
+			if folderID == a.FolderID {
+				return ErrNotFound
+			}
+			if err := checkFolderInProjectTx(ctx, tx, ownerID, folderID); err != nil {
+				return err
+			}
+		}
+		err := tx.QueryRow(ctx, `
 UPDATE folders
 SET name = $3, updated_at = $4
 WHERE id = $1 AND owner_id = $2
 RETURNING id, owner_id, COALESCE(parent_id::text, ''), name, created_at, updated_at
 `, folderID, ownerID, name, now).Scan(&f.ID, &f.OwnerID, &f.ParentID, &f.Name, &f.CreatedAt, &f.UpdatedAt)
-	if err != nil {
-		if isUniqueViolation(err) {
-			return Folder{}, refusal("当前目录已存在同名文件夹")
+		if err != nil {
+			if isUniqueViolation(err) {
+				return refusal("当前目录已存在同名文件夹")
+			}
+			return translateNotFound(err)
 		}
-		return Folder{}, translateNotFound(err)
-	}
-	return f, nil
+		return nil
+	})
+	return f, err
 }
 
 // MoveFolder moves folderID under targetParentID (empty = root), refusing
@@ -306,6 +385,20 @@ func (d *Store) MoveFolder(ctx context.Context, ownerID, folderID, targetParentI
 		var locked string
 		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
 			return translateNotFound(err)
+		}
+		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
+			return err
+		}
+		if a := project(ctx); a.FolderID != "" {
+			if folderID == a.FolderID {
+				return ErrNotFound
+			}
+			if err := checkFolderInProjectTx(ctx, tx, ownerID, folderID); err != nil {
+				return err
+			}
+		}
+		if err := checkDestinationFolder(ctx, tx, ownerID, targetParentID); err != nil {
+			return err
 		}
 		var currentParent string
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(parent_id::text, '') FROM folders WHERE id = $1 AND owner_id = $2`, folderID, ownerID).Scan(&currentParent); err != nil {
@@ -461,6 +554,12 @@ func (d *Store) MoveResource(ctx context.Context, ownerID, resourceID, targetFol
 		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
 			return translateNotFound(err)
 		}
+		if err := checkProjectTx(ctx, tx, ownerID, resourceID); err != nil {
+			return err
+		}
+		if err := checkDestinationFolder(ctx, tx, ownerID, targetFolderID); err != nil {
+			return err
+		}
 		var currentFolder, curName, curFile string
 		if err := tx.QueryRow(ctx, `
 SELECT COALESCE(r.folder_id::text, ''), r.name, r.filename
@@ -507,6 +606,16 @@ WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource, resourceID, ownerID, tar
 // share links (mirroring OS Finder/Explorer behavior). Trashed resources clear
 // their folder_id so restoring them returns them cleanly to the root directory.
 func (d *Store) TrashFolder(ctx context.Context, ownerID, folderID string, now time.Time) (trashedResources, revokedLinks int, err error) {
+	return d.trashFolder(ctx, ownerID, folderID, now, false)
+}
+
+// TrashPlainFolder deletes a folder subtree like TrashFolder, refusing if any
+// live resource inside is end-to-end encrypted.
+func (d *Store) TrashPlainFolder(ctx context.Context, ownerID, folderID string, now time.Time) (trashedResources, revokedLinks int, err error) {
+	return d.trashFolder(ctx, ownerID, folderID, now, true)
+}
+
+func (d *Store) trashFolder(ctx context.Context, ownerID, folderID string, now time.Time, plainOnly bool) (trashedResources, revokedLinks int, err error) {
 	if !validUUIDs(ownerID, folderID) {
 		return 0, 0, ErrNotFound
 	}
@@ -514,6 +623,17 @@ func (d *Store) TrashFolder(ctx context.Context, ownerID, folderID string, now t
 		var locked string
 		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
 			return translateNotFound(err)
+		}
+		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
+			return err
+		}
+		if a := project(ctx); a.FolderID != "" {
+			if folderID == a.FolderID {
+				return ErrNotFound
+			}
+			if err := checkFolderInProjectTx(ctx, tx, ownerID, folderID); err != nil {
+				return err
+			}
 		}
 		var exists string
 		if err := tx.QueryRow(ctx, `SELECT id FROM folders WHERE id = $1 AND owner_id = $2`, folderID, ownerID).Scan(&exists); err != nil {
@@ -546,6 +666,20 @@ FOR UPDATE
 		resIDs, err := pgx.CollectRows(resRows, pgx.RowTo[string])
 		if err != nil {
 			return fmt.Errorf("lock folder resources: %w: %w", ErrInternal, err)
+		}
+		if plainOnly && len(resIDs) > 0 {
+			var hasEncrypted bool
+			if err := tx.QueryRow(ctx, `
+SELECT EXISTS (
+  SELECT 1 FROM resources
+  WHERE id = ANY($1::uuid[]) AND owner_id = $2
+    AND (sealed_key IS NOT NULL OR content_type = $3)
+)`, resIDs, ownerID, EncryptedContentType).Scan(&hasEncrypted); err != nil {
+				return fmt.Errorf("check encrypted folder resources: %w: %w", ErrInternal, err)
+			}
+			if hasEncrypted {
+				return refusal("end-to-end encrypted resources can only be deleted in the browser")
+			}
 		}
 		if len(resIDs) > 0 {
 			if err := tx.QueryRow(ctx, `

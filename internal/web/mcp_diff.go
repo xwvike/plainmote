@@ -19,7 +19,7 @@ func (a *App) mcpDiffVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 		return mcpProblem("%s", problem)
 	}
 	if in.From < 0 || in.To < 0 {
-		return mcpProblem("Invalid arguments: from and to cannot be negative.")
+		return mcpProblem("invalid_arguments: from and to cannot be negative.")
 	}
 	resource, problem, err := a.mcpResolve(x, in.Resource)
 	if err != nil || problem != "" {
@@ -44,11 +44,11 @@ func (a *App) mcpDiffVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 			}
 		}
 		if from == 0 {
-			return mcpProblem("%s has no version before %d to compare it with; list_versions shows the ones it has.", mcpLabel(resource), to)
+			return mcpProblem("not_found: %s has no version before %d to compare it with; list_versions shows retained snapshots.", mcpLabel(resource), to)
 		}
 	}
 	if from == to {
-		return mcpProblem("Invalid arguments: from and to are both version %d.", to)
+		return mcpProblem("invalid_arguments: from and to are both version %d.", to)
 	}
 	before, problem, err := a.mcpVersionText(x, resource, from)
 	if err != nil || problem != "" {
@@ -88,7 +88,7 @@ func (a *App) mcpVersionText(x mcpExchange, resource Resource, number int) (stri
 	if number != resource.Version {
 		earlier, err := a.db.VersionForOwner(ctx, x.user.ID, resource.ID, number)
 		if errors.Is(err, store.ErrNotFound) {
-			return "", fmt.Sprintf("%s has no version %d; list_versions shows the ones it has.", mcpLabel(resource), number), nil
+			return "", fmt.Sprintf("not_found: %s has no version %d; list_versions shows retained snapshots.", mcpLabel(resource), number), nil
 		}
 		if err != nil {
 			return "", "", err
@@ -99,7 +99,7 @@ func (a *App) mcpVersionText(x mcpExchange, resource Resource, number int) (stri
 		contentType, encoding = earlier.ContentType, earlier.ContentEncoding
 		read = func() ([]byte, error) { return a.db.ReadVersion(ctx, earlier) }
 	}
-	notText := fmt.Sprintf("Version %d of %s is %s content, not text.", number, mcpLabel(resource), contentType)
+	notText := fmt.Sprintf("read_only_resource: Version %d of %s is %s content, not text.", number, mcpLabel(resource), contentType)
 	if !store.TextLike(contentType) {
 		return "", notText, nil
 	}

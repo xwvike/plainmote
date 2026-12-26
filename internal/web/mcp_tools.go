@@ -36,7 +36,7 @@ const (
 	// The name an encrypted resource is listed under: its own name is
 	// inside the ciphertext.
 	mcpEncryptedName = "Encrypted resource"
-	mcpEncryptedText = "This resource is end-to-end encrypted. It can only be decrypted in the browser, not through this server."
+	mcpEncryptedText = "encrypted_resource: This resource is end-to-end encrypted. It can only be decrypted in the browser, not through this server."
 )
 
 type mcpTool struct {
@@ -81,28 +81,37 @@ func (o mcpOutcome) result() map[string]any {
 var readOnlyTool = map[string]any{"readOnlyHint": true, "openWorldHint": false}
 
 var resourceRefSchema = map[string]any{
-	"type": "string",
-	"description": "The resource: its id, the address of its page or of one of its share links on this server, or its exact name or filename. " +
-		"A share link's address only names the resource: using it here neither uses the link up nor needs it to still work.",
+	"type":        "string",
+	"description": "Resource UUID (or 6+ char prefix), exact name/filename, or resource/share URL.",
 }
 
-// The tools in the order they are listed: reading, then writing, then
-// sharing.
-var mcpTools = append(append(mcpReadTools, mcpWriteTools...), mcpShareTools...)
+// The tools in the order they are listed: reading, then writing & folders, then sharing.
+var mcpTools = func() []*mcpTool {
+	var all []*mcpTool
+	all = append(all, mcpFolderReadTools...)
+	all = append(all, mcpReadTools...)
+	all = append(all, mcpFolderWriteTools[:2]...)
+	all = append(all, mcpWriteTools[:3]...)
+	all = append(all, mcpFolderWriteTools[2])
+	all = append(all, mcpWriteTools[3:]...)
+	all = append(all, mcpFolderWriteTools[3])
+	all = append(all, mcpShareTools...)
+	return all
+}()
 
 var mcpReadTools = []*mcpTool{
 	{
-		Name:  "list_resources",
-		Title: "List resources",
-		Description: "List resources within this grant, most recently updated first: name, filename, type, size, version, update time and tags. " +
-			"Filter by words in the name or filename, by kind, or by a tag. End-to-end encrypted resources appear as placeholders with only an id, size, time and tags.",
+		Name:        "list_resources",
+		Title:       "List resources",
+		Description: "List resources (most recently updated first, 50 per page) with folder path, type, size, version and tags. Filter by query, folder (/ for root-only), kind or tag. Encrypted resources appear as placeholders.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"query":  map[string]any{"type": "string", "description": "Words to look for in the name or filename."},
-				"kind":   map[string]any{"type": "string", "enum": []string{"resource", "quick_share"}, "description": "Only resources, or only quick shares not yet kept."},
-				"tag":    map[string]any{"type": "string", "description": "Only resources carrying this tag, in any case."},
-				"cursor": map[string]any{"type": "string", "description": "Pass next_cursor with the same filters. Omit it to see new updates."},
+				"query":  map[string]any{"type": "string", "description": "Substring match on name or filename."},
+				"folder": folderRefSchema,
+				"kind":   map[string]any{"type": "string", "enum": []string{"resource", "quick_share"}},
+				"tag":    map[string]any{"type": "string", "description": "Case-insensitive tag name."},
+				"cursor": map[string]any{"type": "string", "description": "next_cursor from the previous page."},
 			},
 			"additionalProperties": false,
 		},
@@ -113,25 +122,23 @@ var mcpReadTools = []*mcpTool{
 	{
 		Name:         "list_tags",
 		Title:        "List tags",
-		Description:  "List tags within this grant by name, with the number of matching resources for each.",
+		Description:  "List tags in the account with the matching resource count for each.",
 		InputSchema:  map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		OutputSchema: mcpListTagsOut,
 		Annotations:  readOnlyTool,
 		run:          (*App).mcpListTags,
 	},
 	{
-		Name:  "read_resource",
-		Title: "Read a resource",
-		Description: "Read the text of a resource, now or at an earlier version. Text longer than 32 KiB, or than limit, comes in parts: pass next_offset back as offset for the next. " +
-			"Binary content is not returned, only its description. Encrypted resources cannot be read here.",
+		Name:        "read_resource",
+		Title:       "Read a resource",
+		Description: "Read a resource's text at the current or an earlier snapshot version (32 KiB default chunk; pass next_offset as offset to continue). Binary files return metadata only; encrypted resources cannot be read.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"resource": resourceRefSchema,
-				"version":  map[string]any{"type": "integer", "minimum": 1, "description": "An earlier version to read, from list_versions. Leave out for the current content."},
-				"offset":   map[string]any{"type": "integer", "minimum": 0, "description": "Where to continue: the next_offset of the previous part."},
-				"limit": map[string]any{"type": "integer", "minimum": mcpReadMin, "maximum": mcpReadMax,
-					"description": "The most bytes of text to return in one part, from 4096 to 262144. 32768 if left out."},
+				"version":  map[string]any{"type": "integer", "minimum": 1, "description": "Snapshot version from list_versions; omit for current."},
+				"offset":   map[string]any{"type": "integer", "minimum": 0, "description": "UTF-8 byte offset from next_offset."},
+				"limit":    map[string]any{"type": "integer", "minimum": mcpReadMin, "maximum": mcpReadMax, "description": "Max UTF-8 bytes per chunk (4096–262144, default 32768)."},
 			},
 			"required":             []string{"resource"},
 			"additionalProperties": false,
@@ -141,11 +148,9 @@ var mcpReadTools = []*mcpTool{
 		run:          (*App).mcpReadResource,
 	},
 	{
-		Name:  "list_versions",
-		Title: "List versions",
-		Description: "List a resource's versions, current first: version number, size, the change in size from the version kept before it, " +
-			"the SHA-256 of the stored bytes and when it was saved. Equal hashes are equal content. " +
-			"Read one with read_resource and its version; compare two with diff_versions.",
+		Name:        "list_versions",
+		Title:       "List versions",
+		Description: "List retained version snapshots (current first, up to 10 earlier snapshots kept for 30 days) with size, size_delta, SHA-256 and timestamp. Appends advance version without creating separate snapshots, so intermediate pre-append version numbers do not appear here.",
 		InputSchema: map[string]any{
 			"type":                 "object",
 			"properties":           map[string]any{"resource": resourceRefSchema},
@@ -157,16 +162,15 @@ var mcpReadTools = []*mcpTool{
 		run:          (*App).mcpListVersions,
 	},
 	{
-		Name:  "diff_versions",
-		Title: "Compare versions",
-		Description: "Compare two versions of a text resource line by line, as a unified diff with three lines of context, and count the lines added and removed. " +
-			"Without from and to, it compares the current version with the one kept before it.",
+		Name:        "diff_versions",
+		Title:       "Compare versions",
+		Description: "Compare two retained versions as a unified diff (defaults to current vs the snapshot before it).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"resource": resourceRefSchema,
-				"from":     map[string]any{"type": "integer", "minimum": 1, "description": "The older side, from list_versions. The version kept before to if left out."},
-				"to":       map[string]any{"type": "integer", "minimum": 1, "description": "The newer side. The current version if left out."},
+				"from":     map[string]any{"type": "integer", "minimum": 1, "description": "Older snapshot version; omit for the snapshot before `to`."},
+				"to":       map[string]any{"type": "integer", "minimum": 1, "description": "Newer snapshot version; omit for current."},
 			},
 			"required":             []string{"resource"},
 			"additionalProperties": false,
@@ -202,7 +206,7 @@ func (a *App) mcpCallTool(w http.ResponseWriter, x mcpExchange, req rpcRequest, 
 	x.r = x.r.WithContext(x.access.ProjectContext(x.r.Context()))
 	outcome, err := tool.run(a, x, params.Arguments)
 	if errors.Is(err, store.ErrNotFound) {
-		outcome, err = mcpProblem("Resource unavailable.")
+		outcome, err = mcpProblem("not_found: Resource unavailable.")
 	}
 	if err != nil {
 		// Only the tool and the error: never its arguments, which can hold
@@ -230,9 +234,9 @@ func mcpArguments(args json.RawMessage, into any) string {
 			case reflect.Bool:
 				want = "boolean"
 			}
-			return fmt.Sprintf("Invalid arguments: %s must be a %s.", typeErr.Field, want)
+			return fmt.Sprintf("invalid_arguments: %s must be a %s.", typeErr.Field, want)
 		}
-		return "Invalid arguments: they must be an object as the tool's input schema describes."
+		return "invalid_arguments: arguments must be an object matching the tool's input schema."
 	}
 	return ""
 }
@@ -241,6 +245,8 @@ type mcpResourceItem struct {
 	ID         string     `json:"id"`
 	Name       string     `json:"name"`
 	Filename   string     `json:"filename,omitempty"`
+	FolderID   string     `json:"folder_id,omitempty"`
+	FolderPath string     `json:"folder_path,omitempty"`
 	Type       string     `json:"type,omitempty"`
 	Size       int64      `json:"size"`
 	Version    int        `json:"version,omitempty"`
@@ -259,19 +265,19 @@ func mcpEncrypted(resource Resource) bool {
 	return resource.Sealed() || resource.Encrypted()
 }
 
-func (a *App) mcpResourceItem(r *http.Request, resource Resource) mcpResourceItem {
+func (a *App) mcpResourceItem(r *http.Request, resource Resource, folderPath string) mcpResourceItem {
 	page := a.baseURL(r) + "/resources/" + resource.ID
 	if mcpEncrypted(resource) {
-		return mcpResourceItem{ID: resource.ID, Name: mcpEncryptedName, Size: resource.ContentSize,
-			UpdatedAt: resource.UpdatedAt, Encrypted: true, URL: page, Tags: resource.Tags}
+		return mcpResourceItem{ID: resource.ID, Name: mcpEncryptedName, FolderID: resource.FolderID, FolderPath: folderPath,
+			Size: resource.ContentSize, UpdatedAt: resource.UpdatedAt, Encrypted: true, URL: page, Tags: resource.Tags}
 	}
 	kind := "resource"
 	if resource.QuickShare() {
 		kind = "quick_share"
 	}
 	return mcpResourceItem{
-		ID: resource.ID, Name: resource.Name, Filename: resource.Filename, Type: resource.ContentType,
-		Size: resource.ContentSize, Version: resource.Version, UpdatedAt: resource.UpdatedAt, Kind: kind,
+		ID: resource.ID, Name: resource.Name, Filename: resource.Filename, FolderID: resource.FolderID, FolderPath: folderPath,
+		Type: resource.ContentType, Size: resource.ContentSize, Version: resource.Version, UpdatedAt: resource.UpdatedAt, Kind: kind,
 		Text:      store.TextLike(resource.ContentType),
 		TakenDown: resource.TakenDown, ExpiresAt: resource.ExpiresAt, ShareLinks: resource.LiveShares, URL: page,
 		Tags: resource.Tags,
@@ -293,10 +299,11 @@ func mcpLabel(resource Resource) string {
 
 func (a *App) mcpListResources(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
 	var in struct {
-		Query  string `json:"query"`
-		Kind   string `json:"kind"`
-		Tag    string `json:"tag"`
-		Cursor string `json:"cursor"`
+		Query  string  `json:"query"`
+		Folder *string `json:"folder"`
+		Kind   string  `json:"kind"`
+		Tag    string  `json:"tag"`
+		Cursor string  `json:"cursor"`
 	}
 	if problem := mcpArguments(args, &in); problem != "" {
 		return mcpProblem("%s", problem)
@@ -309,23 +316,58 @@ func (a *App) mcpListResources(x mcpExchange, args json.RawMessage) (mcpOutcome,
 	case "quick_share":
 		kind = store.KindQuickShare
 	default:
-		return mcpProblem("Invalid arguments: kind must be resource or quick_share.")
+		return mcpProblem("invalid_arguments: kind must be resource or quick_share.")
 	}
 	var after *store.ResourceCursor
 	if in.Cursor != "" {
 		after = decodeResourceCursor(in.Cursor)
 		if after == nil {
-			return mcpProblem("Invalid arguments: cursor is not one this tool returned. Leave it out to start from the first page.")
+			return mcpProblem("invalid_arguments: cursor is not valid. Omit it to start from the first page.")
 		}
 	}
-	query := clipText(strings.TrimSpace(in.Query), 200)
-	batch, err := a.db.ListRecentlyUpdated(x.r.Context(), x.user.ID, store.ResourceFilter{Query: query, Kind: kind, Tags: resourceTags([]string{clipText(in.Tag, 200)})}, mcpListPage, after)
+	ctx := x.r.Context()
+	var tree mcpFolderTree
+	treeLoaded := false
+	loadTree := func() error {
+		if treeLoaded {
+			return nil
+		}
+		var err error
+		tree, err = a.mcpFolderTree(ctx, x.user.ID, x.access.FolderID)
+		treeLoaded = err == nil
+		return err
+	}
+	filter := store.ResourceFilter{
+		Query: clipText(strings.TrimSpace(in.Query), 200),
+		Kind:  kind,
+		Tags:  resourceTags([]string{clipText(in.Tag, 200)}),
+	}
+	if in.Folder != nil && strings.TrimSpace(*in.Folder) != "" {
+		if err := loadTree(); err != nil {
+			return mcpOutcome{}, err
+		}
+		folderID, _, problem := tree.resolve(a.baseURL(x.r), *in.Folder, true)
+		if problem != "" {
+			return mcpProblem("%s", problem)
+		}
+		filter.UseFolder = true
+		filter.FolderID = folderID
+	}
+	batch, err := a.db.ListRecentlyUpdated(ctx, x.user.ID, filter, mcpListPage, after)
 	if err != nil {
 		return mcpOutcome{}, err
 	}
+	for _, r := range batch.Resources {
+		if r.FolderID != "" {
+			if err := loadTree(); err != nil {
+				return mcpOutcome{}, err
+			}
+			break
+		}
+	}
 	items := make([]mcpResourceItem, 0, len(batch.Resources))
 	for _, resource := range batch.Resources {
-		items = append(items, a.mcpResourceItem(x.r, resource))
+		items = append(items, a.mcpResourceItem(x.r, resource, tree.pathFor(resource.FolderID)))
 	}
 	result := map[string]any{"resources": items, "total": batch.Total}
 	if batch.NextCursor != nil {
@@ -340,9 +382,9 @@ func (a *App) mcpListResources(x mcpExchange, args json.RawMessage) (mcpOutcome,
 func (a *App) mcpResolve(x mcpExchange, ref string) (Resource, string, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return Resource{}, "Invalid arguments: resource is required.", nil
+		return Resource{}, "invalid_arguments: resource is required.", nil
 	}
-	notFound := fmt.Sprintf("No resource in this account matches %q. list_resources shows what there is.", clipText(ref, 200))
+	notFound := fmt.Sprintf("not_found: No resource in this account matches %q. list_resources shows what there is.", clipText(ref, 200))
 	if len(ref) > mcpRefMax {
 		return Resource{}, notFound, nil
 	}
@@ -389,7 +431,7 @@ func (a *App) mcpResolve(x mcpExchange, ref string) (Resource, string, error) {
 		}
 		names = append(names, fmt.Sprintf("%s (%s)", mcpLabel(match), match.ID))
 	}
-	return Resource{}, fmt.Sprintf("%q matches more than one resource: %s. Use the id.", clipText(ref, 200), strings.Join(names, ", ")), nil
+	return Resource{}, fmt.Sprintf("ambiguous_resource: %q matches more than one resource: %s. Use the id.", clipText(ref, 200), strings.Join(names, ", ")), nil
 }
 
 func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
@@ -403,12 +445,12 @@ func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 		return mcpProblem("%s", problem)
 	}
 	if in.Version < 0 || in.Offset < 0 {
-		return mcpProblem("Invalid arguments: version and offset cannot be negative.")
+		return mcpProblem("invalid_arguments: version and offset cannot be negative.")
 	}
 	chunk := int64(mcpReadChunk)
 	if in.Limit != 0 {
 		if in.Limit < mcpReadMin || in.Limit > mcpReadMax {
-			return mcpProblem("Invalid arguments: limit must be from %d to %d bytes.", mcpReadMin, mcpReadMax)
+			return mcpProblem("invalid_arguments: limit must be from %d to %d bytes.", mcpReadMin, mcpReadMax)
 		}
 		chunk = in.Limit
 	}
@@ -429,7 +471,7 @@ func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	if in.Version != 0 && in.Version != resource.Version {
 		earlier, err := a.db.VersionForOwner(ctx, x.user.ID, resource.ID, in.Version)
 		if errors.Is(err, store.ErrNotFound) {
-			return mcpProblem("%s has no version %d; list_versions shows the ones it has.", mcpLabel(resource), in.Version)
+			return mcpProblem("not_found: %s has no version %d; list_versions shows retained snapshots.", mcpLabel(resource), in.Version)
 		}
 		if err != nil {
 			return mcpOutcome{}, err
@@ -443,8 +485,14 @@ func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 			return a.db.OpenVersionRange(ctx, earlier, start, end)
 		}
 	}
+	var folderPath string
+	if resource.FolderID != "" {
+		if tree, err := a.mcpFolderTree(ctx, x.user.ID, x.access.FolderID); err == nil {
+			folderPath = tree.pathFor(resource.FolderID)
+		}
+	}
 	if !store.TextLike(contentType) {
-		return a.mcpBinary(resource, version, contentType, size, page), nil
+		return a.mcpBinary(resource, version, contentType, size, page, folderPath), nil
 	}
 	part, ok, err := mcpUTF8Part(encoding, size, in.Offset, chunk, openRange)
 	if err != nil {
@@ -457,18 +505,24 @@ func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 		}
 		text, decodedAs, err := store.DecodeText(stored, encoding)
 		if err != nil {
-			return a.mcpBinary(resource, version, contentType, size, page), nil
+			return a.mcpBinary(resource, version, contentType, size, page, folderPath), nil
 		}
 		encoding = decodedAs
 		part = textPart(text, in.Offset, chunk)
 	}
 	if part.past {
-		return mcpProblem("offset %d is past the end: the text of this version is %d bytes long.", in.Offset, part.length)
+		return mcpProblem("invalid_arguments: offset %d is past the end: the text of this version is %d bytes long.", in.Offset, part.length)
 	}
 	structured := map[string]any{
 		"id": resource.ID, "name": resource.Name, "filename": resource.Filename, "type": contentType,
 		"encoding": encoding, "version": version, "current_version": resource.Version,
 		"offset": part.start, "length": part.length, "text": part.text, "url": page,
+	}
+	if resource.FolderID != "" {
+		structured["folder_id"] = resource.FolderID
+		if folderPath != "" {
+			structured["folder_path"] = folderPath
+		}
 	}
 	header := fmt.Sprintf("%s · version %d", mcpLabel(resource), version)
 	if version == resource.Version {
@@ -580,12 +634,19 @@ func mcpUTF8Part(encoding string, size, offset, chunk int64, openRange func(star
 }
 
 // mcpBinary describes content that is not text, which no tool returns.
-func (a *App) mcpBinary(resource Resource, version int, contentType string, size int64, page string) mcpOutcome {
+func (a *App) mcpBinary(resource Resource, version int, contentType string, size int64, page, folderPath string) mcpOutcome {
+	structured := map[string]any{
+		"id": resource.ID, "name": resource.Name, "filename": resource.Filename, "type": contentType,
+		"size": size, "version": version, "current_version": resource.Version, "binary": true, "url": page,
+	}
+	if resource.FolderID != "" {
+		structured["folder_id"] = resource.FolderID
+		if folderPath != "" {
+			structured["folder_path"] = folderPath
+		}
+	}
 	return mcpOutcome{
-		structured: map[string]any{
-			"id": resource.ID, "name": resource.Name, "filename": resource.Filename, "type": contentType,
-			"size": size, "version": version, "current_version": resource.Version, "binary": true, "url": page,
-		},
+		structured: structured,
 		text: []string{fmt.Sprintf("%s · version %d is %s content of %d bytes, which is not returned as text. It can be opened at %s.",
 			mcpLabel(resource), version, contentType, size, page)},
 	}

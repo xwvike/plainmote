@@ -145,16 +145,21 @@
           <div class="table-scroll"><table class="tool-table">
             <thead><tr><th>{{tr .Locale "dev_mcp_tool"}}</th><th>{{tr .Locale "dev_mcp_purpose"}}</th></tr></thead>
             <tbody>
+              <tr><td class="mono">list_folders</td><td>{{tr .Locale "dev_mcp_tool_folders"}}</td></tr>
               <tr><td class="mono">list_resources</td><td>{{tr .Locale "dev_mcp_tool_list"}}</td></tr>
               <tr><td class="mono">list_tags</td><td>{{tr .Locale "dev_mcp_tool_tags"}}</td></tr>
               <tr><td class="mono">read_resource</td><td>{{tr .Locale "dev_mcp_tool_read"}}</td></tr>
               <tr><td class="mono">list_versions</td><td>{{tr .Locale "dev_mcp_tool_versions"}}</td></tr>
               <tr><td class="mono">diff_versions</td><td>{{tr .Locale "dev_mcp_tool_diff"}}</td></tr>
+              <tr><td class="mono">create_folder</td><td>{{tr .Locale "dev_mcp_tool_create_folder"}}</td></tr>
+              <tr><td class="mono">update_folder</td><td>{{tr .Locale "dev_mcp_tool_update_folder"}}</td></tr>
               <tr><td class="mono">create_resource</td><td>{{tr .Locale "dev_mcp_tool_create"}}</td></tr>
-              <tr><td class="mono">edit_resource</td><td>{{tr .Locale "dev_mcp_tool_edit"}}</td></tr>
               <tr><td class="mono">update_resource</td><td>{{tr .Locale "dev_mcp_tool_update"}}</td></tr>
+              <tr><td class="mono">edit_resource</td><td>{{tr .Locale "dev_mcp_tool_edit"}}</td></tr>
+              <tr><td class="mono">move_resource</td><td>{{tr .Locale "dev_mcp_tool_move_resource"}}</td></tr>
               <tr><td class="mono">tag_resource</td><td>{{tr .Locale "dev_mcp_tool_tag"}}</td></tr>
               <tr><td class="mono">delete_resource</td><td>{{tr .Locale "dev_mcp_tool_delete"}}</td></tr>
+              <tr><td class="mono">delete_folder</td><td>{{tr .Locale "dev_mcp_tool_delete_folder"}}</td></tr>
               <tr><td class="mono">share_resource</td><td>{{tr .Locale "dev_mcp_tool_share"}}</td></tr>
               <tr><td class="mono">unshare_resource</td><td>{{tr .Locale "dev_mcp_tool_unshare"}}</td></tr>
               {{if .MCPCollaboration}}

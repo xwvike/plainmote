@@ -28,17 +28,19 @@ var mcpResourceOut = mcpObjectOut([]string{"id", "name", "size", "updated_at", "
 	"id":          mcpStringOut,
 	"name":        mcpStringOut,
 	"filename":    mcpStringOut,
-	"type":        mcpDescribed(mcpStringOut, "The content type, such as text/plain."),
-	"size":        mcpDescribed(mcpIntegerOut, "Bytes stored."),
+	"folder_id":   mcpStringOut,
+	"folder_path": mcpStringOut,
+	"type":        mcpStringOut,
+	"size":        mcpIntegerOut,
 	"version":     mcpIntegerOut,
 	"updated_at":  mcpTimeOut,
 	"kind":        map[string]any{"type": "string", "enum": []string{"resource", "quick_share"}},
-	"text":        mcpDescribed(mcpBooleanOut, "Whether read_resource returns it as text."),
-	"encrypted":   mcpDescribed(mcpBooleanOut, "End-to-end encrypted: listed as a placeholder, never read here."),
+	"text":        mcpBooleanOut,
+	"encrypted":   mcpBooleanOut,
 	"taken_down":  mcpBooleanOut,
-	"expires_at":  mcpDescribed(mcpTimeOut, "When a quick share ends."),
-	"share_links": mcpDescribed(mcpIntegerOut, "How many of its share links work now."),
-	"url":         mcpDescribed(mcpStringOut, "Its page."),
+	"expires_at":  mcpTimeOut,
+	"share_links": mcpIntegerOut,
+	"url":         mcpStringOut,
 	"tags":        mcpStringsOut,
 })
 
@@ -59,16 +61,18 @@ var mcpReadResourceOut = mcpObjectOut([]string{"id", "type", "version", "current
 	"id":              mcpStringOut,
 	"name":            mcpStringOut,
 	"filename":        mcpStringOut,
+	"folder_id":       mcpStringOut,
+	"folder_path":     mcpStringOut,
 	"type":            mcpStringOut,
-	"encoding":        mcpDescribed(mcpStringOut, "The text encoding of the file, such as utf-8."),
-	"version":         mcpDescribed(mcpIntegerOut, "The version read."),
-	"current_version": mcpDescribed(mcpIntegerOut, "The version that is current now: the base_version for update_resource or edit_resource."),
-	"offset":          mcpDescribed(mcpIntegerOut, "Where this part starts, in bytes of UTF-8 text."),
-	"length":          mcpDescribed(mcpIntegerOut, "The length of the whole text, in bytes of UTF-8 text: an offset near it reads the end, such as the last lines of a log."),
+	"encoding":        mcpStringOut,
+	"version":         mcpIntegerOut,
+	"current_version": mcpDescribed(mcpIntegerOut, "Current head version (pass as base_version when editing)."),
+	"offset":          mcpIntegerOut,
+	"length":          mcpDescribed(mcpIntegerOut, "Total UTF-8 byte length of this version."),
 	"text":            mcpStringOut,
-	"next_offset":     mcpDescribed(mcpIntegerOut, "Pass as offset to read the next part; absent once the text is all read."),
-	"binary":          mcpDescribed(mcpBooleanOut, "The content is not text and is not returned."),
-	"size":            mcpDescribed(mcpIntegerOut, "Bytes stored, for content that is not text."),
+	"next_offset":     mcpDescribed(mcpIntegerOut, "Pass as offset for the next chunk; absent on the final chunk."),
+	"binary":          mcpBooleanOut,
+	"size":            mcpIntegerOut,
 	"url":             mcpStringOut,
 })
 
@@ -137,4 +141,36 @@ var mcpUnshareResourceOut = mcpObjectOut([]string{"resource_id", "revoked"}, map
 	"resource_id": mcpStringOut,
 	"link_id":     mcpStringOut,
 	"revoked":     mcpDescribed(mcpIntegerOut, "How many links were revoked."),
+})
+
+var mcpFolderOut = mcpObjectOut([]string{"id", "name", "path", "items"}, map[string]any{
+	"id":        mcpStringOut,
+	"name":      mcpStringOut,
+	"parent_id": mcpStringOut,
+	"path":      mcpStringOut,
+	"items":     mcpIntegerOut,
+	"created":   mcpBooleanOut,
+})
+
+var mcpListFoldersOut = mcpObjectOut([]string{"folders"}, map[string]any{
+	"folders": map[string]any{"type": "array", "items": mcpFolderOut},
+})
+
+var mcpMoveResourceOut = mcpObjectOut([]string{"id", "name", "url"}, map[string]any{
+	"id":          mcpStringOut,
+	"name":        mcpStringOut,
+	"filename":    mcpStringOut,
+	"folder_id":   mcpStringOut,
+	"folder_path": mcpStringOut,
+	"url":         mcpStringOut,
+})
+
+var mcpDeleteFolderOut = mcpObjectOut([]string{"id", "name", "path", "deleted", "trashed_resources", "revoked_links"}, map[string]any{
+	"id":                mcpStringOut,
+	"name":              mcpStringOut,
+	"path":              mcpStringOut,
+	"deleted":           mcpBooleanOut,
+	"trashed_resources": mcpIntegerOut,
+	"revoked_links":     mcpIntegerOut,
+	"purge_after":       mcpTimeOut,
 })

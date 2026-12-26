@@ -191,7 +191,7 @@ func (f *fixture) developer(t *testing.T, cred credentials) client {
 	t.Cleanup(func() { s.Close() })
 	list, err := s.ListTools(t.Context(), nil)
 	must(t, err)
-	if len(list.Tools) != 16 {
+	if len(list.Tools) != 21 {
 		t.Fatalf("Go discovered %d tools", len(list.Tools))
 	}
 	return func(ctx context.Context, name string, args obj) (obj, bool, error) {
@@ -221,7 +221,7 @@ func (f *fixture) reviewer(t *testing.T, cred credentials) client {
 		Error string
 	}
 	must(t, decoder.Decode(&ready))
-	if ready.Tools != 16 {
+	if ready.Tools != 21 {
 		t.Fatalf("TS discovery: %d %s", ready.Tools, ready.Error)
 	}
 	return func(_ context.Context, name string, args obj) (obj, bool, error) {
@@ -260,5 +260,48 @@ func TestClientIdentity(t *testing.T) {
 	a, b := dev.call(t, "agent_identity", obj{}), qa.call(t, "agent_identity", obj{})
 	if a["agent_id"] == nil || a["agent_id"] == b["agent_id"] || a["folder_id"] != "" || b["folder_id"] != "" || a["scope"] != store.OAuthScopeMCP || b["scope"] != store.OAuthScopeMCP {
 		t.Fatal("identity or scope mismatch")
+	}
+}
+
+func TestFolderHierarchy(t *testing.T) {
+	f := start(t)
+	dev := f.developer(t, f.grant(t, "Developer", ""))
+	qa := f.reviewer(t, f.grant(t, "Reviewer", ""))
+
+	specs := dev.call(t, "create_folder", obj{"path": "/work/specs"})
+	if specs["path"] != "/work/specs" || specs["created"] != true {
+		t.Fatalf("create_folder: %v", specs)
+	}
+	again := qa.call(t, "create_folder", obj{"path": "/work/specs"})
+	if again["id"] != specs["id"] || again["created"] != false {
+		t.Fatalf("idempotent create_folder: %v", again)
+	}
+	doc := dev.call(t, "create_resource", obj{"content": "spec v1\n", "filename": "api.md", "folder": "/work/specs"})
+	if doc["folder_path"] != "/work/specs" || doc["folder_id"] != specs["id"] {
+		t.Fatalf("create_resource in folder: %v", doc)
+	}
+	read := qa.call(t, "read_resource", obj{"resource": doc["id"]})
+	if read["folder_path"] != "/work/specs" {
+		t.Fatalf("read_resource folder_path: %v", read)
+	}
+	inSpecs := qa.call(t, "list_resources", obj{"folder": "/work/specs"})
+	if inSpecs["total"] != float64(1) {
+		t.Fatalf("list_resources in folder: %v", inSpecs)
+	}
+	folders := qa.call(t, "list_folders", obj{"parent": "/work"})
+	if len(folders["folders"].([]any)) != 1 {
+		t.Fatalf("list_folders under /work: %v", folders)
+	}
+	renamed := dev.call(t, "update_folder", obj{"folder": "/work/specs", "name": "design"})
+	if renamed["path"] != "/work/design" {
+		t.Fatalf("update_folder: %v", renamed)
+	}
+	moved := qa.call(t, "move_resource", obj{"resource": doc["id"], "folder": "/"})
+	if moved["folder_id"] != nil || moved["folder_path"] != nil {
+		t.Fatalf("move_resource to root: %v", moved)
+	}
+	deleted := dev.call(t, "delete_folder", obj{"folder": "/work"})
+	if deleted["deleted"] != true || deleted["trashed_resources"] != float64(0) {
+		t.Fatalf("delete_folder: %v", deleted)
 	}
 }

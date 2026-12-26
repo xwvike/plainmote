@@ -422,11 +422,10 @@ func clipText(value string, max int) string {
 	return value[:cut] + "…"
 }
 
-const mcpInstructions = "PlainMote keeps this account's resources - configuration files, logs, notes and other files - with their version history. " +
-	"Use list_resources to find a resource, read_resource to read its text (long text comes in parts: pass next_offset back as offset), " +
-	"list_versions for its history and diff_versions to see what changed between two versions. Resources carry the user's own tags, such as tmp or surge: list_tags shows them, list_resources " +
-	"filters by one, and tag_resource adds or removes them. To change part of a resource, read it, then replace that part with edit_resource and the " +
-	"version you read as base_version; update_resource saves a whole new text the same way, and create_resource makes a new one. " +
-	"delete_resource moves a non-encrypted resource or quick share to the trash and revokes its share links (kept 30 days for the owner to restore or permanently delete on the web; MCP cannot access the trash): call it only when the user asks to delete it. " +
-	"share_resource makes a public link that anyone with the address can open: make one only when the user asks for it. " +
-	"End-to-end encrypted resources appear only as placeholders: they can be decrypted in the browser, never through this server, and cannot be deleted through this server. Never ask the user for their master password."
+const mcpInstructions = "PlainMote stores this account's files, folders, tags, version snapshots and share links. " +
+	"Addressing: `resource` accepts a UUID (or 6+ char prefix), exact name/filename, or a resource/share URL on this server (passing a share URL never consumes a use). " +
+	"`folder` and `parent` accept a folder UUID, a slash path like /work/logs, or / for the root directory. " +
+	"Versions & appends: `edit_resource` and `update_resource` require `base_version` (from `read_resource`) and save the replaced content as a history snapshot (up to 10 snapshots kept for 30 days; oldest trimmed first if quota is full). " +
+	"When collaboration tools are enabled, `append_resource` advances `version` in place WITHOUT creating a separate history snapshot (intermediate pre-append versions do not appear in `list_versions`), while `read_increments` and `ack_increments` track per-grant/instance byte cursors. " +
+	"Errors: tool refusals return `isError: true` prefixed with a machine-readable code (`version_conflict:`, `not_found:`, `invalid_arguments:`, `edit_mismatch:`, `conflict:`, `content_too_large:`, `encrypted_resource:`, `read_only_resource:`, `rate_limited:`, `idempotency_conflict:`, `resync_required:`, `progress_conflict:`). " +
+	"Safety: only call `delete_resource`, `delete_folder` (30-day web trash) or `share_resource` (public link) when the user asks. End-to-end encrypted resources are browser-only placeholders; never ask for the master password."
