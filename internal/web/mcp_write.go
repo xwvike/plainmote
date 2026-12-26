@@ -40,7 +40,7 @@ var mcpWriteTools = []*mcpTool{
 	{
 		Name:        "create_resource",
 		Title:       "Create a resource",
-		Description: "Create a private text resource in the root directory or a specified folder.",
+		Description: "Create a private text resource in PlainMote (pmt), in the root directory or a specified folder.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

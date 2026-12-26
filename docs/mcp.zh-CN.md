@@ -2,7 +2,7 @@
 
 [English](mcp.md) | 简体中文
 
-`/mcp` 是 PlainMote 的远程 [Model Context Protocol](https://modelcontextprotocol.io) 服务器。连接 Claude、ChatGPT、Cursor、Codex 等应用后，你可以让 AI 在账号内查找文件、对比版本、编辑文本、管理标签或创建分享链接。新连接可使用服务端已启用的全部工具，范围包括账号内现有和以后添加的文件。
+`/mcp` 是 PlainMote（简称 `pmt`）的远程 [Model Context Protocol](https://modelcontextprotocol.io) 服务器。连接 Claude、ChatGPT、Cursor、Codex 等应用后，你可以让 AI 在账号内查找文件、对比版本、编辑文本、管理标签或创建分享链接。新连接可使用服务端已启用的全部工具，范围包括账号内现有和以后添加的文件。
 
 应用不能永久删除资源，也不能查看、恢复或清空回收站，不能查看访问记录、修改账号或读取端到端加密的内容。应用读取的未加密内容会发送给该应用及其使用的模型服务商。
 

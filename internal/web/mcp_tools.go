@@ -103,7 +103,7 @@ var mcpReadTools = []*mcpTool{
 	{
 		Name:        "list_resources",
 		Title:       "List resources",
-		Description: "List resources (most recently updated first, 50 per page) with folder path, type, size, version and tags. Filter by query, folder (direct items only, non-recursive; / for root-only; omit for all folders), kind or tag. Encrypted resources appear as placeholders.",
+		Description: "List PlainMote (pmt) resources (most recently updated first, 50 per page) with folder path, type, size, version and tags. Filter by query, folder (direct items only, non-recursive; / for root-only; omit for all folders), kind or tag. Encrypted resources appear as placeholders.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -131,7 +131,7 @@ var mcpReadTools = []*mcpTool{
 	{
 		Name:        "read_resource",
 		Title:       "Read a resource",
-		Description: "Read a resource's text at the current or an earlier snapshot version (32 KiB default chunk; pass next_offset as offset to continue). Binary files return metadata only; encrypted resources cannot be read.",
+		Description: "Read a PlainMote (pmt) resource's text at the current or an earlier snapshot version (32 KiB default chunk; pass next_offset as offset to continue). Binary files return metadata only; encrypted resources cannot be read.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

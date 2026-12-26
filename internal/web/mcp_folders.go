@@ -212,7 +212,7 @@ var mcpFolderReadTools = []*mcpTool{
 	{
 		Name:        "list_folders",
 		Title:       "List folders",
-		Description: "List the folder hierarchy with each folder's ID, slash path and direct item count. Pass parent (/ for top-level only, or a folder UUID/path) to list only direct children.",
+		Description: "List the PlainMote (pmt) folder hierarchy with each folder's ID, slash path and direct item count. Pass parent (/ for top-level only, or a folder UUID/path) to list only direct children.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -230,7 +230,7 @@ var mcpFolderWriteTools = []*mcpTool{
 	{
 		Name:        "create_folder",
 		Title:       "Create a folder",
-		Description: "Create a folder or nested slash path (e.g. /work/specs) idempotently, returning the leaf folder and created=false if it already exists.",
+		Description: "Create a PlainMote (pmt) folder or nested slash path (e.g. /work/specs) idempotently, returning the leaf folder and created=false if it already exists.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

@@ -2,7 +2,7 @@
 
 English | [简体中文](mcp.zh-CN.md)
 
-`/mcp` is PlainMote’s remote [Model Context Protocol](https://modelcontextprotocol.io) server. Connect Claude, ChatGPT, Cursor, Codex or another AI app to find files, compare versions, edit text, manage tags or share files across your account. New connections cover all enabled tools and all current and future files in the account.
+`/mcp` is PlainMote’s (`pmt`) remote [Model Context Protocol](https://modelcontextprotocol.io) server. Connect Claude, ChatGPT, Cursor, Codex or another AI app to find files, compare versions, edit text, manage tags or share files across your account. New connections cover all enabled tools and all current and future files in the account.
 
 An app cannot permanently delete resources or view, restore or empty the trash; it also cannot read access history, change the account or read end-to-end encrypted content. Unencrypted content an app reads is sent to that app and to the model provider it uses.
 
