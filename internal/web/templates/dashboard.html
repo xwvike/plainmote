@@ -49,6 +49,11 @@
 
   {{/* Finder-style "+ New" & blank-canvas right-click menu. */}}
   <div class="fb-menu fb-new-menu" id="fb-new-menu" role="menu" hidden>
+    <button type="button" role="menuitem" data-fb-new="refresh" hidden>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 8a5.2 5.2 0 1 1-1.4-3.6L13.5 6"/><path d="M13.5 2.8V6h-3.2"/></svg>
+      <span>{{tr .Locale "refresh_action"}}</span>
+    </button>
+    <span class="fb-menu-sep" role="separator" data-fb-refresh-sep hidden></span>
     <button type="button" role="menuitem" data-fb-new="md">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 2.2h6l3 3V13a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z"/><path d="M9.5 2.2V5.2h3"/></svg>
       <span>{{tr .Locale "new_markdown"}}</span>

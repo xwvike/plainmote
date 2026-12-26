@@ -78,14 +78,14 @@ func TestDashboardURLKeepsSelectedTagsAndCursor(t *testing.T) {
 func TestDashboardTagSidebarLocalization(t *testing.T) {
 	app := localizedApp()
 	for _, tc := range []struct {
-		locale, tags, search, empty, clear string
+		locale, tags, search, empty, clear, refresh string
 	}{
-		{"en", "Tags", "Find tags", "No matching tags", "Clear"},
-		{"zh-CN", "标签", "搜索标签", "没有匹配的标签", "清除"},
-		{"zh-TW", "標籤", "搜尋標籤", "沒有符合的標籤", "清除"},
-		{"ja", "タグ", "タグを検索", "一致するタグはありません", "クリア"},
-		{"fr", "Étiquettes", "Filtrer les étiquettes", "Aucune étiquette correspondante", "Effacer"},
-		{"de", "Tags", "Tags suchen", "Keine passenden Tags", "Leeren"},
+		{"en", "Tags", "Find tags", "No matching tags", "Clear", "Refresh"},
+		{"zh-CN", "标签", "搜索标签", "没有匹配的标签", "清除", "刷新"},
+		{"zh-TW", "標籤", "搜尋標籤", "沒有符合的標籤", "清除", "重新整理"},
+		{"ja", "タグ", "タグを検索", "一致するタグはありません", "クリア", "最新の情報に更新"},
+		{"fr", "Étiquettes", "Filtrer les étiquettes", "Aucune étiquette correspondante", "Effacer", "Actualiser"},
+		{"de", "Tags", "Tags suchen", "Keine passenden Tags", "Leeren", "Aktualisieren"},
 	} {
 		t.Run(tc.locale, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, "https://cfg.test/resources/?tag=ops", nil)
@@ -103,6 +103,8 @@ func TestDashboardTagSidebarLocalization(t *testing.T) {
 				`data-tag-empty hidden>` + tc.empty + `</p>`,
 				`class="txt tag-clear" id="tag-clear" href="/resources/">` + tc.clear + `</a>`,
 				`name="tag" value="ops" checked`,
+				`data-fb-new="refresh"`,
+				`<span>` + tc.refresh + `</span>`,
 			} {
 				if !strings.Contains(body, want) {
 					t.Errorf("missing %q", want)

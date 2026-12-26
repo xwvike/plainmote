@@ -745,6 +745,7 @@ var messageTable = map[string][6]string{
 	"new_conf":                    {"Config file", "配置文件", "設定檔", "設定ファイル", "Fichier de config", "Konfiguration"},
 	"new_sh":                      {"Shell script", "Shell 脚本", "Shell 腳本", "シェルスクリプト", "Script shell", "Shell-Skript"},
 	"upload_file_action":          {"Upload file…", "上传文件…", "上傳檔案…", "ファイルをアップロード…", "Importer un fichier…", "Datei hochladen…"},
+	"refresh_action":              {"Refresh", "刷新", "重新整理", "最新の情報に更新", "Actualiser", "Aktualisieren"},
 	"untitled_stem":               {"Untitled", "未命名", "未命名", "無題", "Sans titre", "Unbenannt"},
 
 	"dev_guide_sharing":      {"Create a separate link for each person or machine. Set an expiry and a use limit or revoke one link at a time. Scripts can fetch the raw text at the same address after each update.", "为每个人或每台机器创建单独的链接，分别设置有效期和使用次数，也可以单独撤销。配置更新后，脚本用原地址就能拉取最新原文。", "為每個人或每台機器建立獨立連結，分別設定有效期限和使用次數，也可單獨撤銷。更新設定檔後，指令碼可從原網址取得最新原文。", "人や端末ごとにリンクを作り、有効期限と利用回数を設定できます。個別の取り消しも可能です。設定を更新すると、スクリプトは同じ URL から最新のテキストを取得できます。", "Créez un lien par personne ou par machine. Fixez une durée et un nombre d’utilisations pour chacun et révoquez-les séparément. Après une mise à jour, un script récupère le texte brut à la même adresse.", "Erstellen Sie für jede Person oder Maschine einen eigenen Link. Legen Sie Laufzeit und Anzahl der Zugriffe einzeln fest. Jeder Link lässt sich separat widerrufen. Skripte holen den aktuellen Klartext immer unter derselben Adresse ab."},

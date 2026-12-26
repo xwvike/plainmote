@@ -224,6 +224,94 @@ export async function navigateFolder(href, push = true, selectId = "", onError =
   }
 }
 
+function syncTagSidebarIfUnchanged(doc) {
+  const curSidebar = document.querySelector("[data-tag-sidebar]");
+  const nextSidebar = doc.querySelector("[data-tag-sidebar]");
+  if (!curSidebar && !nextSidebar) return true;
+  if (!curSidebar || !nextSidebar) return false;
+  const curOpts = [...curSidebar.querySelectorAll("[data-tag-option]")];
+  const nextOpts = [...nextSidebar.querySelectorAll("[data-tag-option]")];
+  if (curOpts.length !== nextOpts.length) return false;
+  for (let i = 0; i < curOpts.length; i++) {
+    const curInput = curOpts[i].querySelector("input");
+    const nextInput = nextOpts[i].querySelector("input");
+    if (!curInput || !nextInput || curInput.value !== nextInput.value) return false;
+  }
+  for (let i = 0; i < curOpts.length; i++) {
+    const curCount = curOpts[i].querySelector("small");
+    const nextCount = nextOpts[i].querySelector("small");
+    if (curCount && nextCount) curCount.textContent = nextCount.textContent;
+  }
+  return true;
+}
+
+async function refreshCurrentFolder() {
+  const results = resultsRoot();
+  if (!results) {
+    location.reload();
+    return;
+  }
+  showError("");
+  const prevSelectedId = selectedEl?.dataset.itemId || "";
+  const prevScrollTop = results.querySelector("[data-fb-scroll]")?.scrollTop || 0;
+  const prevScrollLeft = results.querySelector(".table-scroll")?.scrollLeft || 0;
+  navigationController?.abort();
+  const request = new AbortController();
+  navigationController = request;
+  cancelPendingBatch();
+  closeMenu();
+  setSelected(null);
+  results.setAttribute("aria-busy", "true");
+  try {
+    const { response, doc } = await fetchHTML(location.href, { signal: request.signal });
+    if (request.signal.aborted) return;
+    const nextResults = doc.getElementById("resource-results");
+    const nextFilters = doc.getElementById("resource-filters");
+    if (!nextResults || !nextFilters || nextResults.dataset.csrf !== results.dataset.csrf || !syncTagSidebarIfUnchanged(doc)) {
+      location.assign(response.url);
+      return;
+    }
+    const curMoveSelect = document.getElementById("fb-move-select");
+    const nextMoveSelect = doc.getElementById("fb-move-select");
+    if (curMoveSelect && nextMoveSelect) {
+      curMoveSelect.replaceChildren(...[...nextMoveSelect.options].map((opt) => opt.cloneNode(true)));
+    }
+    const curSuggest = dlgTags?.querySelector("[data-tags-suggest]");
+    const nextSuggest = doc.querySelector("#dlg-tags [data-tags-suggest]");
+    if (curSuggest && nextSuggest) {
+      curSuggest.replaceChildren(...[...nextSuggest.children].map((el) => el.cloneNode(true)));
+    }
+    const sameFolder = results.dataset.currentFolder === nextResults.dataset.currentFolder;
+    results.replaceWith(nextResults);
+    if (sameFolder) {
+      const scroller = nextResults.querySelector("[data-fb-scroll]");
+      if (scroller && prevScrollTop) scroller.scrollTop = prevScrollTop;
+      const table = nextResults.querySelector(".table-scroll");
+      if (table && prevScrollLeft) table.scrollLeft = prevScrollLeft;
+    }
+    document.getElementById("resource-filters")?.replaceWith(nextFilters);
+    const tagClear = doc.getElementById("tag-clear");
+    const currentClear = document.getElementById("tag-clear");
+    if (currentClear && tagClear) {
+      currentClear.hidden = tagClear.hidden;
+      currentClear.setAttribute("href", tagClear.getAttribute("href"));
+    }
+    if (response.url !== location.href) {
+      history.replaceState(history.state, "", response.url);
+    }
+    document.dispatchEvent(new CustomEvent("plainmote:resource-results", { detail: doc }));
+    if (prevSelectedId) selectById(prevSelectedId);
+  } catch {
+    if (request.signal.aborted) return;
+    location.reload();
+  } finally {
+    if (navigationController === request) {
+      navigationController = null;
+      results.removeAttribute("aria-busy");
+    }
+  }
+}
+
 function closeNewMenu() {
   if (!newMenu) return;
   newMenu.hidden = true;
@@ -248,13 +336,18 @@ function closeMenu() {
   closeContextMenus();
 }
 
-function openNewMenuAt(x, y, alignRight = false) {
+function openNewMenuAt(x, y, alignRight = false, showRefresh = false) {
   if (!newMenu) return;
   closeCrumbMenu();
   if (menu) {
     menu.hidden = true;
     activeMenuItem = null;
   }
+  const refreshBtn = newMenu.querySelector('[data-fb-new="refresh"]');
+  const refreshSep = newMenu.querySelector("[data-fb-refresh-sep]");
+  if (refreshBtn) refreshBtn.hidden = !showRefresh;
+  if (refreshSep) refreshSep.hidden = !showRefresh;
+
   const canFolder = resultsRoot()?.dataset.browsingFolder !== "0";
   const folderBtn = newMenu.querySelector('[data-fb-new="folder"]');
   const folderSep = newMenu.querySelector("[data-fb-new-folder-sep]");
@@ -1118,7 +1211,10 @@ document.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
     const kind = newAct.dataset.fbNew;
-    if (kind === "upload") {
+    if (kind === "refresh") {
+      closeMenu();
+      refreshCurrentFolder();
+    } else if (kind === "upload") {
       closeMenu();
       directUploadInput?.click();
     } else if (kind === "folder") {
@@ -1236,7 +1332,7 @@ document.addEventListener("contextmenu", (event) => {
   if (event.target.closest("[data-fb-scroll]") && !event.target.closest("a, button, input")) {
     event.preventDefault();
     setSelected(null);
-    openNewMenuAt(event.clientX, event.clientY, false);
+    openNewMenuAt(event.clientX, event.clientY, false, true);
   }
 });
 
