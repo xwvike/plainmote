@@ -103,12 +103,12 @@ var mcpReadTools = []*mcpTool{
 	{
 		Name:        "list_resources",
 		Title:       "List resources",
-		Description: "List resources (most recently updated first, 50 per page) with folder path, type, size, version and tags. Filter by query, folder (/ for root-only), kind or tag. Encrypted resources appear as placeholders.",
+		Description: "List resources (most recently updated first, 50 per page) with folder path, type, size, version and tags. Filter by query, folder (direct items only, non-recursive; / for root-only; omit for all folders), kind or tag. Encrypted resources appear as placeholders.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"query":  map[string]any{"type": "string", "description": "Substring match on name or filename."},
-				"folder": folderRefSchema,
+				"folder": mcpDescribed(folderRefSchema, "Direct folder filter (non-recursive): UUID, slash path, or / for root-only; omit to search all folders."),
 				"kind":   map[string]any{"type": "string", "enum": []string{"resource", "quick_share"}},
 				"tag":    map[string]any{"type": "string", "description": "Case-insensitive tag name."},
 				"cursor": map[string]any{"type": "string", "description": "next_cursor from the previous page."},

@@ -71,7 +71,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 | 工具 | 参数 | 作用 |
 | --- | --- | --- |
 | `list_folders` | `parent` | 列出目录层级、文件夹 ID、斜杠路径及各目录直接项目数；传入 `parent`（`/` 表示顶层，或文件夹 UUID/路径）只列出直接子目录 |
-| `list_resources` | `query`、`folder`、`kind`（`resource` 或 `quick_share`）、`tag`、`cursor` | 按更新时间从近到远列出资源及其目录路径和标签，每页 50 个；`folder` 按目录筛选（`/` 表示仅根目录），`query` 匹配名称和文件名，`tag` 只保留带有该标签的资源 |
+| `list_resources` | `query`、`folder`、`kind`（`resource` 或 `quick_share`）、`tag`、`cursor` | 按更新时间从近到远列出资源及其目录路径和标签，每页 50 个；`folder` 筛选该目录下的直接资源（不递归子目录；`/` 表示仅根目录；省略则检索全部目录），`query` 匹配名称和文件名，`tag` 只保留带有该标签的资源 |
 | `list_tags` | 无 | 列出账号中的标签及各自的资源数 |
 | `read_resource` | `resource`、`version`、`offset`、`limit` | 返回当前版本或历史快照版本的文本，每段 32 KiB；也可用 `limit` 指定 4 KiB 至 256 KiB |
 | `list_versions` | `resource` | 列出资源保留的版本快照（当前版本在前，最多保留 10 个历史快照、保存 30 天），含大小、相对上一保留快照的大小变化及可用时的 SHA-256 |

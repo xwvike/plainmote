@@ -71,7 +71,7 @@ Tokens are stored only as digests. Suspending the account ends every authorizati
 | Tool | Arguments | Does |
 | --- | --- | --- |
 | `list_folders` | `parent` | Lists the folder hierarchy with each folder's ID, slash path and direct item count; pass `parent` (`/` for top-level, or a folder UUID/path) to list direct children |
-| `list_resources` | `query`, `folder`, `kind` (`resource` or `quick_share`), `tag`, `cursor` | Lists resources with their folder path and tags, most recently updated first, 50 to a page; `folder` filters by directory (`/` for root-only), `query` matches names and filenames, `tag` keeps those carrying it |
+| `list_resources` | `query`, `folder`, `kind` (`resource` or `quick_share`), `tag`, `cursor` | Lists resources with their folder path and tags, most recently updated first, 50 to a page; `folder` filters direct items in a directory (non-recursive; `/` for root-only; omit for all folders), `query` matches names and filenames, `tag` keeps those carrying it |
 | `list_tags` | none | Lists tags in the account and the number of matching resources for each |
 | `read_resource` | `resource`, `version`, `offset`, `limit` | Returns the text of the current version or an earlier snapshot, in parts of 32 KiB, or of `limit` bytes from 4 KiB to 256 KiB |
 | `list_versions` | `resource` | Lists a resource's retained version snapshots (current first, up to 10 earlier snapshots kept for 30 days), each with its size, size change and SHA-256 when available |
