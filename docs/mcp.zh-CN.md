@@ -79,8 +79,8 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 | `create_folder` | `path`、`parent` | 幂等创建文件夹或多级斜杠路径（如 `/work/specs`）；目标目录已存在时返回 `created=false` |
 | `update_folder` | `folder`、`name`、`parent` | 重命名文件夹，或将其移动到其他父目录（`/` 表示根目录） |
 | `create_resource` | `content`、`filename`、`name`、`folder`、`tags` | 在根目录或指定文件夹中以文本新建资源 |
-| `update_resource` | `resource`、`base_version`、`content`、`name`、`filename` | 将全文保存为新版本（并将被替换版本存为历史快照），沿用资源原有的编码和换行符 |
-| `edit_resource` | `resource`、`base_version`、`edits` | 将文本中的各处 `old_text` 替换为对应的 `new_text`，保存为新版本（并将被替换版本存为历史快照） |
+| `update_resource` | `resource`、`base_version`、`content`、`name`、`filename`、`message` | 将全文保存为新版本（并将被替换版本存为历史快照），沿用资源原有的编码和换行符 |
+| `edit_resource` | `resource`、`base_version`、`edits`、`message` | 将文本中的各处 `old_text` 替换为对应的 `new_text`，保存为新版本（并将被替换版本存为历史快照） |
 | `move_resource` | `resource`、`folder` | 将资源移动到指定文件夹或根目录（`/`），保留正文、版本和分享链接 |
 | `tag_resource` | `resource`、`add`、`remove` | 添加、移除标签；内容和版本不变 |
 | `delete_resource` | `resource` | 将普通资源或快速分享移入回收站并撤销其全部分享链接（保留 30 天，仅可在网页端恢复或永久删除；不支持加密资源） |
@@ -96,6 +96,8 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 - `tag_resource` 在同一事务内读取最新标签，先移除再添加。两个客户端同时添加不同标签时，两项都会保留。标签操作不改变正文版本和更新时间。
 - `update_resource` 与 `edit_resource` 在写入前会将被替换版本保存为历史快照（最多保留 10 个历史快照、保存 30 天；配额不足时优先裁剪最旧快照）。而 `append_resource` 原地推进 `version`，**不会**为每次追加单独生成历史快照，因此追加前的中间版本号不会出现在 `list_versions` 中，也不能单独按版本读取。追加记录尚未合并时，或某些旧版本没有摘要时，`list_versions` 可能省略 `sha256`。
 - `edit_resource` 按顺序执行各项替换，每一项作用于前面各项替换后的文本。每个 `old_text` 必须恰好出现一次，或者设置 `replace_all`，否则不保存任何内容。无论文件使用 LF 还是 CRLF，换行都能匹配。
+- `update_resource` 和 `edit_resource` 可用 `message` 为新版本附上一行变更说明（最多 200 个字符）。网页历史页和 `list_versions` 会显示说明。未产生新版本时不会覆盖原说明。说明按明文保存，请勿写入密钥。转为端到端加密时会清除所有版本的说明。
+- `unshare_resource` 的 `link` 接受链接 ID 或本站分享地址。仅省略该字段时才撤销该资源的全部链接。空字符串、空白、`null` 和误用参数名 `link_id` 均返回 `invalid_arguments`。重复撤销已撤销且仍有记录的链接返回 `revoked: 0`。链接不存在或不属于该资源时返回 `not_found`。
 - `share_resource` 的 `expires_in` 为 `1h`、`24h`、`7d` 等时长（最长 `30d`，默认 `7d`）；`max_uses` 为 `0`（不限）至 1,000,000。应用不能创建永不过期的链接，所有者可在资源页面上创建。由应用创建的链接会在资源的分享列表中标注创建它的应用名称。
 - 标签是最长 24 个字符的自由文本；与账号已用标签仅大小写不同的标签视为同一个。加密资源和快速分享也可以打标签；标签不加密，因此会在列表中显示。
 - 二进制内容只返回说明，不返回内容。超过一段长度的文本分段返回；超过 32 KiB 的 unified diff 会被截断。快速分享可以列出、读取、打标签或移至回收站，但不能修改或再次分享。
@@ -133,9 +135,9 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 | `read_increments` | `resource`，可选 `limit`、`resync` | 从已确认位置读取，默认 32768 字节，范围 4 到 65536。首次从头开始 |
 | `ack_increments` | `resource`、`ack` | 处理成功后提交该页的确认凭据，返回已确认字节位置 |
 
-这四个工具都可传固定的小写 UUID 作为 `instance_id`，省略时使用全零 UUID。同一授权的实例可以选择彼此的 ID。令牌刷新保留授权身份，重新授权会产生新的身份。撤销授权或永久删除资源会清理对应读取进度。每个授权最多存 1024 组资源与实例进度。
+这四个工具都可传固定的小写 UUID 作为 `instance_id`，省略时使用全零 UUID。同一授权下省略该参数的消费者会共用读取进度，请为每个独立消费者持久化不同的实例 ID。同一授权的实例可以选择彼此的 ID。令牌刷新保留授权身份，重新授权会产生新的身份。撤销授权或永久删除资源会清理对应读取进度。每个授权最多存 1024 组资源与实例进度。
 
-`resource` 必须是小写资源 UUID。仅支持普通未加密 UTF-8 文本。每次追加生成新的非零 UUID 作为 `request_id`。超时后在 24 小时内用同一授权和完全相同的参数重试。同一资源复用请求 ID 但内容或身份不同会返回 `idempotency_conflict`。回执过期后切勿重发旧请求。只有追加权限时，不会为腾空间清理历史版本。
+`resource` 必须是带连字符的完整资源 UUID，大小写均可。直接复用已返回的资源 ID 即可，无需重复查询。仅支持普通未加密 UTF-8 文本。每次追加生成新的非零 UUID 作为 `request_id`。超时后在 24 小时内用同一授权和完全相同的参数重试。同一资源复用请求 ID 但内容或身份不同会返回 `idempotency_conflict`。回执过期后切勿重发旧请求。通过 MCP 追加时，不会为腾空间清理历史版本。
 
 读取方先处理 `text`，再把响应中的 `ack` 原样传回，同一轮保持资源和实例不变。有 `more` 时继续读，追平后没有新内容就退避轮询。分页保留 UTF-8 字符边界，可能拆分一条记录。未确认的文本可能再次返回，请让下游操作也具备幂等性。`progress_conflict` 表示进度已变化，应重新读取。全文改写、恢复或确认凭据无效时可能收到 `resync_required`，检查资源和实例后用 `resync=true` 读取新一代第一页并确认。合并不改变进度。
 

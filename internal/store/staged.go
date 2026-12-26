@@ -871,7 +871,8 @@ func (d *Store) SaveResourceFromUpload(ctx context.Context, ownerID, resourceID 
 		tag, err := tx.Exec(ctx, `
 UPDATE resources
 SET name = $1, filename = $2, content_key = $3, content_size = $4, content_type = $5, content_encoding = $6,
-    updated_at = $7, version = $8, version_at = $9, restored_from = NULLIF($10, 0), content_sha256 = $11
+    updated_at = $7, version = $8, version_at = $9, restored_from = NULLIF($10, 0), content_sha256 = $11,
+    version_message = CASE WHEN version = $8 THEN version_message ELSE '' END
 WHERE id = $12 AND owner_id = $13
 `, nextName, filename, next.Key, next.Size, next.Type, next.Encoding,
 			now, next.Version, next.VersionAt, next.RestoredFrom, next.SHA256, resourceID, ownerID)

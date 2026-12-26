@@ -373,7 +373,7 @@ func (d *Store) SealResource(ctx context.Context, ownerID, id string, baseVersio
 			part := versions[number]
 			if _, err := tx.Exec(ctx, `
 UPDATE resource_versions
-SET content_key = $3, content_size = $4, content_type = $5, content_encoding = '', content_sha256 = $6, filename = '', sealed_meta = $7
+SET content_key = $3, content_size = $4, content_type = $5, content_encoding = '', content_sha256 = $6, filename = '', version_message = '', sealed_meta = $7
 WHERE resource_id = $1 AND version = $2
 `, id, number, keys[number], len(part.Content), SealedContentType, contentSHA256(part.Content), part.Meta); err != nil {
 				return fmt.Errorf("seal version %d: %w: %w", number, ErrInternal, err)
@@ -382,7 +382,7 @@ WHERE resource_id = $1 AND version = $2
 		if _, err := tx.Exec(ctx, `
 UPDATE resources
 SET name = '', filename = '', content_key = $3, content_size = $4, content_type = $5, content_encoding = '',
-    content_sha256 = $6, sealed_key = $7, sealed_meta = $8, updated_at = $9
+    content_sha256 = $6, sealed_key = $7, version_message = '', sealed_meta = $8, updated_at = $9
 WHERE id = $1 AND owner_id = $2
 `, id, ownerID, keys[0], len(current.Content), SealedContentType, contentSHA256(current.Content), sealedKey, current.Meta, now); err != nil {
 			return fmt.Errorf("seal resource: %w: %w", ErrInternal, err)

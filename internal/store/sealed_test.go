@@ -125,7 +125,7 @@ func TestSealedResourceLifecycle(t *testing.T) {
 func TestSealAndUnseal(t *testing.T) {
 	db, user, resource := testDatabase(t)
 	ctx := context.Background()
-	if _, err := db.SaveResource(ctx, user.ID, resource.ID, ResourceEdit{Name: "Example", Filename: "example.conf", Content: []byte("answer=43\n")}); err != nil {
+	if _, err := db.SaveResource(ctx, user.ID, resource.ID, ResourceEdit{Name: "Example", Filename: "example.conf", Content: []byte("answer=43\n"), VersionMessage: "sensitive change"}); err != nil {
 		t.Fatal(err)
 	}
 	link, err := db.CreateShare(ctx, user.ID, resource.ID, "", time.Hour, 0)
@@ -133,6 +133,12 @@ func TestSealAndUnseal(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := db.ResourceForOwner(ctx, user.ID, resource.ID)
+	if before.VersionMessage != "sensitive change" {
+		t.Fatal("missing change message")
+	}
+	if _, err := db.db.Exec(ctx, "UPDATE resource_versions SET version_message='private' WHERE resource_id=$1", resource.ID); err != nil {
+		t.Fatal(err)
+	}
 	v1, _ := db.VersionForOwner(ctx, user.ID, resource.ID, 1)
 
 	// The versions sent must be the versions there are.
@@ -147,11 +153,11 @@ func TestSealAndUnseal(t *testing.T) {
 		t.Fatalf("seal: %d %v", revoked, err)
 	}
 	sealed, _ := db.ResourceForOwner(ctx, user.ID, resource.ID)
-	if !sealed.Sealed() || sealed.Name != "" || sealed.Filename != "" || sealed.Version != 2 {
+	if sealed.VersionMessage != "" || !sealed.Sealed() || sealed.Name != "" || sealed.Filename != "" || sealed.Version != 2 {
 		t.Fatalf("sealed: %+v", sealed)
 	}
 	sealedV1, _ := db.VersionForOwner(ctx, user.ID, resource.ID, 1)
-	if sealedV1.Filename != "" || sealedV1.ContentType != SealedContentType || !bytes.Equal(sealedV1.SealedMeta, sealedPart(2).Meta) {
+	if sealedV1.VersionMessage != "" || sealedV1.Filename != "" || sealedV1.ContentType != SealedContentType || !bytes.Equal(sealedV1.SealedMeta, sealedPart(2).Meta) {
 		t.Fatalf("sealed v1: %+v", sealedV1)
 	}
 	if body, _ := db.ReadVersion(ctx, sealedV1); !bytes.Equal(body, sealedPart(2).Content) {

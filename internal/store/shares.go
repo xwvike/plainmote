@@ -340,6 +340,42 @@ WHERE id = $1 AND resource_id = $2
 	return nil
 }
 
+// RevokeMCPLinks accepts a link UUID or delivery token. Only nil selects all.
+// Lock the resource and recheck the grant before distinguishing a retry from
+// an unknown link. Never fetch or decrypt other links to resolve a URL.
+func (d *Store) RevokeMCPLinks(ctx context.Context, owner, resource string, target *string) (string, int64, error) {
+	if project(ctx).GrantID == "" || resource == "" {
+		return "", 0, ErrNotFound
+	}
+	var id string
+	var count int64
+	err := d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := checkProjectTx(ctx, tx, owner, resource); err != nil {
+			return err
+		}
+		if target != nil {
+			query := `SELECT id FROM links WHERE resource_id=$1 AND id=$2`
+			arg := *target
+			if ValidShareToken(arg) {
+				query = `SELECT id FROM links WHERE resource_id=$1 AND token_hash=$2`
+				arg = hashToken(arg)
+			} else if uuid.Validate(arg) != nil {
+				return ErrNotFound
+			}
+			if err := tx.QueryRow(ctx, query, resource, arg).Scan(&id); err != nil {
+				return translateNotFound(err)
+			}
+		}
+		return tx.QueryRow(ctx, `WITH changed AS (
+    UPDATE links SET revoked_at=now() WHERE resource_id=$1 AND revoked_at IS NULL
+      AND ($2='' OR id=NULLIF($2,'')::uuid)
+    RETURNING expires_at,max_uses,used_count
+  ) SELECT count(*) FROM changed WHERE (expires_at IS NULL OR expires_at>now())
+    AND (max_uses=0 OR used_count<max_uses)`, resource, id).Scan(&count)
+	})
+	return id, count, err
+}
+
 func (d *Store) RevokeShares(ctx context.Context, ownerID, resourceID string) error {
 	if err := d.assertOwnsResource(ctx, ownerID, resourceID); err != nil {
 		return err

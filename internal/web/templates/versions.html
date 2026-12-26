@@ -52,6 +52,7 @@
             <a class="txt danger" href="/resources/{{$.Resource.ID}}/versions?remove={{.Number}}{{if $.ModalMode}}&amp;modal={{$.ModalMode}}{{end}}" data-dialog>{{tr $.Locale "delete"}}</a>
             {{end}}
           </span>
+          {{with .Message}}<bdi class="version-message">{{.}}</bdi>{{end}}
         </li>
         {{end}}
         {{with .HistoryGone}}{{if index . 1}}

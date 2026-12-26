@@ -204,7 +204,7 @@ func TestMCPInstructionsStayCompactAndDistinctFromTools(t *testing.T) {
 	if len(mcpInstructions) > 320 {
 		t.Fatalf("mcpInstructions grew to %d bytes; keep <= 320 because some clients append it to every tool description", len(mcpInstructions))
 	}
-	for _, want := range []string{"PlainMote (pmt)", "version_conflict:", "ambiguous_resource:", "master password"} {
+	for _, want := range []string{"PlainMote (pmt)", "ask what to do", "version_conflict:", "ambiguous_resource:", "master password"} {
 		if !strings.Contains(mcpInstructions, want) {
 			t.Errorf("mcpInstructions missing %q", want)
 		}

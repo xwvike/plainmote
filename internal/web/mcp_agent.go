@@ -3,14 +3,15 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"plainmote/internal/store"
 )
 
-var agentInstance = mcpDescribed(mcpStringOut, "Optional stable lowercase UUID for a consumer within this grant. Shared credentials can select any instance.")
-var agentFile = mcpDescribed(mcpStringOut, "Exact lowercase resource UUID. Names and links are not accepted.")
+var agentInstance = mcpDescribed(mcpStringOut, "Stable lowercase UUID per consumer. Omitting it shares one cursor within this grant.")
+var agentFile = mcpDescribed(mcpStringOut, "Full resource UUID (case-insensitive). Reuse the id returned by list_resources or create_resource.")
 var authorOut = mcpObjectOut([]string{"agent_id", "instance_id", "start", "end", "version", "at"}, map[string]any{
 	"agent_id": mcpStringOut, "instance_id": mcpStringOut, "start": mcpIntegerOut, "end": mcpIntegerOut, "version": mcpIntegerOut, "at": mcpTimeOut,
 })
@@ -45,9 +46,10 @@ func agentTool(name, title, description string, required []string, fields, outpu
 			}
 			if fields["resource"] != nil {
 				id, err := uuid.Parse(in.Resource)
-				if err != nil || id == uuid.Nil || id.String() != in.Resource {
-					return mcpProblem("invalid_arguments: Expected a resource UUID.")
+				if err != nil || id == uuid.Nil || !strings.EqualFold(id.String(), in.Resource) {
+					return mcpProblem("invalid_arguments: Use a full resource UUID from list_resources or create_resource.")
 				}
+				in.Resource = id.String()
 			}
 			agent, err := x.access.Agent(in.Instance)
 			if err != nil {

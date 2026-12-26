@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -65,6 +66,7 @@ var mcpWriteTools = []*mcpTool{
 			"type": "object",
 			"properties": map[string]any{
 				"resource":     resourceRefSchema,
+				"message":      map[string]any{"type": "string", "maxLength": 200, "description": "Optional single-line change summary for the new version. Never include secrets."},
 				"base_version": map[string]any{"type": "integer", "minimum": 1, "description": "Current version read from read_resource."},
 				"content":      map[string]any{"type": "string", "description": "Complete new text."},
 				"name":         map[string]any{"type": "string", "description": "New display name; omit to keep."},
@@ -85,6 +87,7 @@ var mcpWriteTools = []*mcpTool{
 			"type": "object",
 			"properties": map[string]any{
 				"resource":     resourceRefSchema,
+				"message":      map[string]any{"type": "string", "maxLength": 200, "description": "Optional single-line change summary for the new version. Never include secrets."},
 				"base_version": map[string]any{"type": "integer", "minimum": 1, "description": "Current version read from read_resource."},
 				"edits": map[string]any{
 					"type": "array", "minItems": 1, "maxItems": mcpEditMax,
@@ -168,12 +171,12 @@ var mcpShareTools = []*mcpTool{
 	{
 		Name:        "unshare_resource",
 		Title:       "Revoke share links",
-		Description: "Revoke one share link (by link_id or URL) or all active share links of a resource when link is omitted.",
+		Description: "Revoke one share link (by link_id or URL) or all active share links of a resource only when link is omitted. Repeating a revocation returns revoked: 0.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"resource": resourceRefSchema,
-				"link":     map[string]any{"type": "string", "description": "Specific link_id or share URL; omit to revoke all."},
+				"link":     map[string]any{"type": "string", "minLength": 1, "description": "Specific link_id or share URL; omit to revoke all."},
 			},
 			"required":             []string{"resource"},
 			"additionalProperties": false,
@@ -279,6 +282,7 @@ func (a *App) mcpTextProblem(content, name string) string {
 func (a *App) mcpUpdateResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
 	var in struct {
 		Resource    string  `json:"resource"`
+		Message     string  `json:"message"`
 		BaseVersion int     `json:"base_version"`
 		Content     *string `json:"content"`
 		Name        *string `json:"name"`
@@ -315,7 +319,7 @@ func (a *App) mcpUpdateResource(x mcpExchange, args json.RawMessage) (mcpOutcome
 			eol = store.DetectEOL(text)
 		}
 	}
-	return a.mcpSaveText(x, resource, name, filename, *in.Content, eol, in.BaseVersion)
+	return a.mcpSaveText(x, resource, name, filename, *in.Content, eol, in.BaseVersion, in.Message)
 }
 
 // mcpEditMax bounds the replacements one call makes.
@@ -324,6 +328,7 @@ const mcpEditMax = 100
 func (a *App) mcpEditResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
 	var in struct {
 		Resource    string `json:"resource"`
+		Message     string `json:"message"`
 		BaseVersion int    `json:"base_version"`
 		Edits       []struct {
 			Old        *string `json:"old_text"`
@@ -398,7 +403,7 @@ func (a *App) mcpEditResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 			}
 		}
 	}
-	outcome, err := a.mcpSaveText(x, resource, resource.Name, resource.Filename, text, eol, in.BaseVersion)
+	outcome, err := a.mcpSaveText(x, resource, resource.Name, resource.Filename, text, eol, in.BaseVersion, in.Message)
 	if structured, ok := outcome.structured.(map[string]any); ok {
 		structured["replacements"] = replaced
 	}
@@ -434,7 +439,13 @@ func mcpConflict(resource Resource, base, current int) (mcpOutcome, error) {
 
 // mcpSaveText saves text as a resource's next version, in its encoding and
 // with the line endings eol names, unless it was saved since base.
-func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text, eol string, base int) (mcpOutcome, error) {
+func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text, eol string, base int, note string) (mcpOutcome, error) {
+	if utf8.RuneCountInString(note) > 200 || strings.IndexFunc(note, func(r rune) bool {
+		return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
+	}) >= 0 {
+		return mcpProblem("invalid_arguments: message must be a single line of at most 200 characters.")
+	}
+	note = strings.TrimSpace(note)
 	if problem := a.mcpTextProblem(text, name); problem != "" {
 		return mcpProblem("%s", problem)
 	}
@@ -446,7 +457,7 @@ func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text
 		return mcpProblem("content_too_large: The encoded content is %d bytes; a resource can hold at most %d.", len(encoded), a.cfg.MaxContent)
 	}
 	result, err := a.db.SaveResource(x.r.Context(), x.user.ID, resource.ID, store.ResourceEdit{
-		Name: name, Filename: filename, Content: encoded, ContentEncoding: encoding, BaseVersion: base,
+		Name: name, Filename: filename, Content: encoded, ContentEncoding: encoding, BaseVersion: base, VersionMessage: note,
 	})
 	if conflict := (*store.VersionConflict)(nil); errors.As(err, &conflict) {
 		return mcpConflict(resource, base, conflict.Current)
@@ -533,54 +544,58 @@ func (a *App) mcpShareResource(x mcpExchange, args json.RawMessage) (mcpOutcome,
 }
 
 func (a *App) mcpUnshareResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var in struct {
-		Resource string `json:"resource"`
-		Link     string `json:"link"`
-	}
-	if problem := mcpArguments(args, &in); problem != "" {
+	var fields map[string]json.RawMessage
+	if problem := mcpArguments(args, &fields); problem != "" {
 		return mcpProblem("%s", problem)
 	}
-	resource, problem, err := a.mcpResolve(x, in.Resource)
+	for key := range fields {
+		if key != "resource" && key != "link" {
+			return mcpProblem("invalid_arguments: Expected resource and optional link.")
+		}
+	}
+	var ref string
+	if json.Unmarshal(fields["resource"], &ref) != nil || strings.TrimSpace(ref) == "" {
+		return mcpProblem("invalid_arguments: resource is required.")
+	}
+	var target *string
+	if raw, present := fields["link"]; present {
+		var link string
+		if json.Unmarshal(raw, &link) != nil || strings.TrimSpace(link) == "" {
+			return mcpProblem("invalid_arguments: link must be a nonempty link ID or URL.")
+		}
+		link = strings.TrimSpace(link)
+		if id, err := uuid.Parse(link); err == nil {
+			link = id.String()
+		} else {
+			parsed, err := url.Parse(link)
+			base, _ := url.Parse(a.baseURL(x.r))
+			if err != nil || base == nil || parsed.Scheme != base.Scheme || !strings.EqualFold(parsed.Host, base.Host) || parsed.User != nil {
+				return mcpProblem("not_found: No matching share link.")
+			}
+			token, ok := splitDeliveryPath(parsed.Path)
+			if !ok {
+				return mcpProblem("not_found: No matching share link.")
+			}
+			link = token
+		}
+		target = &link
+	}
+	resource, problem, err := a.mcpResolve(x, ref)
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
-	ctx := x.r.Context()
-	now := time.Now().UTC()
-	live, err := a.db.ListShares(ctx, x.user.ID, resource.ID, now)
+	id, count, err := a.db.RevokeMCPLinks(x.r.Context(), x.user.ID, resource.ID, target)
+	if errors.Is(err, store.ErrNotFound) {
+		return mcpProblem("not_found: No matching share link.")
+	}
 	if err != nil {
 		return mcpOutcome{}, err
 	}
-	ref := strings.TrimSpace(in.Link)
-	if ref == "" {
-		if err := a.db.RevokeShares(ctx, x.user.ID, resource.ID); err != nil {
-			return mcpOutcome{}, err
-		}
-		return mcpOutcome{structured: map[string]any{"resource_id": resource.ID, "revoked": len(live)},
-			text: []string{fmt.Sprintf("Revoked %d share links of %s; their addresses no longer open it.", len(live), mcpLabel(resource))}}, nil
+	out := map[string]any{"resource_id": resource.ID, "revoked": count}
+	if id != "" {
+		out["link_id"] = id
 	}
-	linkID := ""
-	if uuid.Validate(ref) == nil {
-		linkID = strings.ToLower(ref)
-	} else if parsed, err := url.Parse(ref); err == nil && parsed.Host != "" {
-		if token, ok := splitDeliveryPath(parsed.Path); ok {
-			for _, link := range live {
-				if !link.Unreadable && link.Token == token {
-					linkID = link.ID
-				}
-			}
-		}
-	}
-	notFound := fmt.Sprintf("not_found: %s has no live share link matching %q.", mcpLabel(resource), clipText(ref, 200))
-	if linkID == "" {
-		return mcpProblem("%s", notFound)
-	}
-	if err := a.db.RevokeLink(ctx, x.user.ID, resource.ID, linkID); errors.Is(err, store.ErrNotFound) {
-		return mcpProblem("%s", notFound)
-	} else if err != nil {
-		return mcpOutcome{}, err
-	}
-	return mcpOutcome{structured: map[string]any{"resource_id": resource.ID, "link_id": linkID, "revoked": 1},
-		text: []string{fmt.Sprintf("Revoked the link %s of %s; its address no longer opens it.", linkID, mcpLabel(resource))}}, nil
+	return mcpOutcome{structured: out, text: []string{fmt.Sprintf("Newly revoked links for %s: %d.", mcpLabel(resource), count)}}, nil
 }
 
 func (a *App) mcpDeleteResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {

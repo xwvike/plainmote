@@ -218,7 +218,7 @@ VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, 1, $9, $10, NULLIF($11, '')::uuid
 // zero value somewhere, and be trusted there.
 const resourceColumns = `r.id, r.owner_id, r.name, r.filename, r.content_key, r.append_bytes, r.content_size, r.content_type,
        r.content_encoding, r.created_at, r.updated_at,
-       r.version, COALESCE(r.version_at, r.updated_at), COALESCE(r.restored_from, 0), r.content_sha256,
+       r.version, COALESCE(r.version_at, r.updated_at), COALESCE(r.restored_from, 0), r.version_message, r.content_sha256,
        r.taken_down_at IS NOT NULL, r.takedown_reason, r.expires_at, r.sealed_key, r.sealed_meta, r.tags, r.deleted_at,
        COALESCE(r.folder_id::text, '')`
 
@@ -240,7 +240,7 @@ func scanResource(row rowScanner, extra ...any) (Resource, error) {
 	err := row.Scan(append([]any{
 		&r.ID, &r.OwnerID, &r.Name, &r.Filename, &r.ContentKey, &r.AppendBytes, &r.ContentSize, &r.ContentType,
 		&r.ContentEncoding, &r.CreatedAt, &r.UpdatedAt,
-		&r.Version, &r.VersionAt, &r.RestoredFrom, &r.ContentSHA256,
+		&r.Version, &r.VersionAt, &r.RestoredFrom, &r.VersionMessage, &r.ContentSHA256,
 		&r.TakenDown, &r.TakedownReason, &r.ExpiresAt, &r.SealedKey, &r.SealedMeta, &r.Tags, &r.DeletedAt, &r.FolderID,
 	}, extra...)...)
 	return r, err
@@ -517,6 +517,7 @@ type ResourceEdit struct {
 	Content          []byte
 	ContentEncoding  string
 	BaseVersion      int
+	VersionMessage   string
 	FallbackUploadID string
 }
 
@@ -774,6 +775,7 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 			next.Version = locked.Version + 1
 			next.Key, next.Size, next.SHA256 = nextKey, nextSize, nextSHA
 			next.VersionAt, next.RestoredFrom = now, 0
+			next.VersionMessage = edit.VersionMessage
 			result.NewVersion = true
 		}
 		if project(ctx).FolderID != "" {
@@ -791,10 +793,10 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		tag, err := tx.Exec(ctx, `
 UPDATE resources
 SET name = $1, filename = $2, content_key = $3, content_size = $4, content_type = $5, content_encoding = $6,
-    updated_at = $7, version = $8, version_at = $9, restored_from = NULLIF($10, 0), content_sha256 = $11
+    updated_at = $7, version = $8, version_at = $9, restored_from = NULLIF($10, 0), content_sha256 = $11, version_message = $14
 WHERE id = $12 AND owner_id = $13
 `, input.Name, input.Filename, next.Key, next.Size, next.Type, next.Encoding,
-			now, next.Version, next.VersionAt, next.RestoredFrom, next.SHA256, id, ownerID)
+			now, next.Version, next.VersionAt, next.RestoredFrom, next.SHA256, id, ownerID, next.VersionMessage)
 		if err != nil {
 			return fmt.Errorf("update resource: %w: %w", ErrInternal, err)
 		}

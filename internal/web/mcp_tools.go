@@ -675,18 +675,20 @@ func (a *App) mcpListVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 		SavedAt      time.Time `json:"saved_at"`
 		Current      bool      `json:"current,omitempty"`
 		RestoredFrom int       `json:"restored_from,omitempty"`
+		Message      string    `json:"message,omitempty"`
 	}
 	encrypted := mcpEncrypted(resource)
 	versions := make([]versionItem, 0, len(earlier)+1)
 	versions = append(versions, versionItem{Version: resource.Version, Size: resource.ContentSize, SHA256: resource.ContentSHA256,
-		SavedAt: resource.VersionAt, Current: true, RestoredFrom: resource.RestoredFrom})
+		SavedAt: resource.VersionAt, Current: true, RestoredFrom: resource.RestoredFrom, Message: resource.VersionMessage})
 	for _, v := range earlier {
-		versions = append(versions, versionItem{Version: v.Number, Size: v.ContentSize, SHA256: v.ContentSHA256, SavedAt: v.SavedAt, RestoredFrom: v.RestoredFrom})
+		versions = append(versions, versionItem{Version: v.Number, Size: v.ContentSize, SHA256: v.ContentSHA256, SavedAt: v.SavedAt, RestoredFrom: v.RestoredFrom, Message: v.VersionMessage})
 	}
 	// Each against the version kept before it: the next one down the list.
 	for i := range versions {
 		if encrypted {
 			versions[i].SHA256 = ""
+			versions[i].Message = ""
 		}
 		if i+1 < len(versions) {
 			delta := versions[i].Size - versions[i+1].Size

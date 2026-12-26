@@ -162,7 +162,7 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		}
 		if _, err = tx.Exec(ctx, `
  UPDATE resources SET content_size=$2,append_bytes=append_bytes+$3,version=$4,
- updated_at=$5,version_at=$5,content_sha256='',restored_from=NULL WHERE id=$1`, id, size, len(data), result.Version, now); err != nil {
+ updated_at=$5,version_at=$5,content_sha256='',restored_from=NULL,version_message='' WHERE id=$1`, id, size, len(data), result.Version, now); err != nil {
 			return err
 		}
 		if usage.HistoryBytes > limit.StorageBytes-usage.StorageBytes-size {

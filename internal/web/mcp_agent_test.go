@@ -45,8 +45,16 @@ func TestMCPCollaboration(t *testing.T) {
 		t.Fatal("forged attribution")
 	}
 	delete(req, "agent_id")
+	for _, ref := range []string{r.ID[:8], strings.ReplaceAll(r.ID, "-", ""), "00000000-0000-0000-0000-000000000000", "notes.txt"} {
+		req["resource"] = ref
+		if bad := toolCall(t, app, writer.AccessToken, "append_resource", req); !bad.isError || !strings.Contains(strings.Join(bad.texts, ""), "list_resources") {
+			t.Fatal(bad)
+		}
+	}
+	req["resource"] = strings.ToUpper(r.ID)
 	for _, replayed := range []bool{false, true} {
 		got := toolCall(t, app, writer.AccessToken, "append_resource", req)
+		req["resource"] = r.ID
 		if got.isError || got.structured["replayed"] != replayed || got.structured["agent_id"] != identity.structured["agent_id"] || got.structured["instance_id"] != instance || got.structured["end"] != nil {
 			t.Fatal(got)
 		}
@@ -55,7 +63,7 @@ func TestMCPCollaboration(t *testing.T) {
 	if !toolCall(t, app, writer.AccessToken, "append_resource", req).isError {
 		t.Fatal("conflicting retry")
 	}
-	args := map[string]any{"resource": r.ID}
+	args := map[string]any{"resource": strings.ToUpper(r.ID)}
 	read := toolCall(t, app, reader.AccessToken, "read_increments", args)
 	if read.isError || read.structured["text"] != "answer=42\n交接📝\n" || read.structured["authors"].([]any)[0].(map[string]any)["agent_id"] != identity.structured["agent_id"] {
 		t.Fatal(read)
@@ -68,7 +76,7 @@ func TestMCPCollaboration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ack := map[string]any{"resource": r.ID, "ack": read.structured["ack"]}
+	ack := map[string]any{"resource": strings.ToUpper(r.ID), "ack": read.structured["ack"]}
 	for range 2 {
 		if out := toolCall(t, app, refreshed.AccessToken, "ack_increments", ack); out.isError || out.structured["position"] != read.structured["end"] {
 			t.Fatal(out)

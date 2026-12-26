@@ -170,6 +170,27 @@ func TestMCPShareTools(t *testing.T) {
 		}
 	}
 
+	for _, args := range []map[string]any{
+		{"resource": example.ID, "link": ""}, {"resource": example.ID, "link": "  "}, {"resource": example.ID, "link": nil}, {"resource": example.ID, "link_id": links[0].ID}, {"resource": example.ID, "link": false},
+	} {
+		if bad := toolCall(t, app, token, "unshare_resource", args); !bad.isError || !strings.Contains(strings.Join(bad.texts, ""), "invalid_arguments:") {
+			t.Fatalf("unsafe revoke: %v", bad)
+		}
+	}
+	for _, badRef := range []string{"00000000-0000-4000-8000-000000000001", strings.Replace(address, "cfg.test", "foreign.test", 1)} {
+		if bad := toolCall(t, app, token, "unshare_resource", map[string]any{"resource": example.ID, "link": badRef}); !bad.isError || !strings.Contains(strings.Join(bad.texts, ""), "not_found:") {
+			t.Fatalf("unexpected revoke: %v", bad)
+		}
+	}
+	other := toolCall(t, app, token, "create_resource", map[string]any{"filename": "other.txt", "content": "other"})
+	if other.isError {
+		t.Fatal(other)
+	}
+	for _, ref := range []string{address, links[0].ID} {
+		if bad := toolCall(t, app, token, "unshare_resource", map[string]any{"resource": other.structured["id"], "link": ref}); !bad.isError || !strings.Contains(strings.Join(bad.texts, ""), "not_found:") {
+			t.Fatalf("cross-resource revoke: %v", bad)
+		}
+	}
 	// By address, then by id; then everything left at once.
 	if gone := toolCall(t, app, token, "unshare_resource", map[string]any{"resource": example.ID, "link": address}); gone.isError || gone.structured["revoked"].(float64) != 1 {
 		t.Fatalf("unshare by address: %v", gone.texts)
@@ -177,8 +198,10 @@ func TestMCPShareTools(t *testing.T) {
 	if opened := call(app, http.MethodGet, strings.TrimPrefix(address, "https://cfg.test"), "", ""); opened.Code == http.StatusOK {
 		t.Fatal("a revoked link still opens")
 	}
-	if again := toolCall(t, app, token, "unshare_resource", map[string]any{"resource": example.ID, "link": address}); !again.isError {
-		t.Fatal("a revoked link was revoked again")
+	for _, ref := range []string{address, links[0].ID} {
+		if again := toolCall(t, app, token, "unshare_resource", map[string]any{"resource": example.ID, "link": ref}); again.isError || again.structured["revoked"] != float64(0) || again.structured["link_id"] != links[0].ID {
+			t.Fatalf("retry: %v", again)
+		}
 	}
 	if gone := toolCall(t, app, token, "unshare_resource", map[string]any{"resource": example.ID, "link": month.structured["link_id"]}); gone.isError {
 		t.Fatalf("unshare by id: %v", gone.texts)
@@ -187,6 +210,9 @@ func TestMCPShareTools(t *testing.T) {
 	toolCall(t, app, token, "share_resource", map[string]any{"resource": example.ID})
 	if all := toolCall(t, app, token, "unshare_resource", map[string]any{"resource": example.ID}); all.isError || all.structured["revoked"].(float64) != 2 {
 		t.Fatalf("unshare all: %v", all.texts)
+	}
+	if again := toolCall(t, app, token, "unshare_resource", map[string]any{"resource": example.ID}); again.isError || again.structured["revoked"] != float64(0) {
+		t.Fatalf("retry all: %v", again)
 	}
 	if links, _ := db.ListShares(ctx, alice.ID, example.ID, time.Now().UTC()); len(links) != 0 {
 		t.Fatalf("links left: %d", len(links))
@@ -391,5 +417,40 @@ func TestMCPEditResourceSizeGuards(t *testing.T) {
 	})
 	if !tooBigEncoded.isError || !strings.Contains(strings.Join(tooBigEncoded.texts, " "), "encoded content") {
 		t.Fatalf("expected encoded-size refusal, got isError=%v texts=%v", tooBigEncoded.isError, tooBigEncoded.texts)
+	}
+}
+
+func TestMCPVersionMessages(t *testing.T) {
+	db, user, r := testDatabase(t)
+	c := signedIn(t, db, user)
+	token := mcpToken(t, db, user, "read write", testMCPResource).AccessToken
+	update := func(message string) toolAnswer {
+		return toolCall(t, c.app, token, "update_resource", map[string]any{"resource": r.ID, "base_version": 1, "content": "a=42", "message": message})
+	}
+	for _, bad := range []string{strings.Repeat("长", 201), "a\nb", "a\x00b"} {
+		if got := update(bad); !got.isError {
+			t.Fatal(got)
+		}
+	}
+	if got := update("修改 <port>"); got.isError {
+		t.Fatal(got)
+	}
+	if got := update("don't overwrite"); got.isError || got.structured["new_version"] != false {
+		t.Fatal(got)
+	}
+	if got := toolCall(t, c.app, token, "edit_resource", map[string]any{"resource": r.ID, "base_version": 2, "edits": []map[string]string{{"old_text": "42", "new_text": "43"}}, "message": "bump port"}); got.isError {
+		t.Fatal(got)
+	}
+	got := toolCall(t, c.app, token, "list_versions", map[string]any{"resource": r.ID})
+	if got.isError {
+		t.Fatal(got)
+	}
+	versions := got.structured["versions"].([]any)
+	if len(versions) != 3 || versions[0].(map[string]any)["message"] != "bump port" || versions[1].(map[string]any)["message"] != "修改 <port>" || versions[2].(map[string]any)["message"] != nil {
+		t.Fatal(versions)
+	}
+	page := c.do(http.MethodGet, versionsPath(r.ID), nil).Body.String()
+	if !strings.Contains(page, "修改 &lt;port&gt;") || !strings.Contains(page, "bump port") {
+		t.Fatal("missing escaped notes in history")
 	}
 }

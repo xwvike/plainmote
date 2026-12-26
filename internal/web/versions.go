@@ -29,6 +29,7 @@ type versionRow struct {
 	Size         int64
 	Current      bool
 	RestoredFrom int
+	Message      string
 	Links        []string
 }
 
@@ -120,13 +121,13 @@ func (a *App) handleVersionList(w http.ResponseWriter, r *http.Request, user Use
 	}
 	data.Versions = append(data.Versions, versionRow{
 		Number: resource.Version, SavedAt: resource.VersionAt, Size: resource.ContentSize,
-		Current: true, RestoredFrom: resource.RestoredFrom, Links: linksOf(resource.Version),
+		Current: true, RestoredFrom: resource.RestoredFrom, Message: resource.VersionMessage, Links: linksOf(resource.Version),
 	})
 	for _, version := range versions {
 		data.HistoryBytes += version.ContentSize
 		data.Versions = append(data.Versions, versionRow{
 			Number: version.Number, SavedAt: version.SavedAt, Size: version.ContentSize,
-			RestoredFrom: version.RestoredFrom, Links: linksOf(version.Number),
+			RestoredFrom: version.RestoredFrom, Message: version.VersionMessage, Links: linksOf(version.Number),
 		})
 	}
 	data.HistoryCount = len(versions)

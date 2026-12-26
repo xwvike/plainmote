@@ -38,10 +38,11 @@ type Resource struct {
 	// when the current content was saved; RestoredFrom is the version it was
 	// brought back from, or 0. ContentSHA256 can be empty for legacy rows or
 	// after an append, which never rereads the base to calculate a hash.
-	Version       int
-	VersionAt     time.Time
-	RestoredFrom  int
-	ContentSHA256 string
+	Version        int
+	VersionAt      time.Time
+	RestoredFrom   int
+	VersionMessage string `json:"-"`
+	ContentSHA256  string
 	// TakenDown marks a resource the operator has taken down, with the
 	// reason its owner is shown.
 	TakenDown      bool
@@ -101,6 +102,7 @@ type Version struct {
 	ContentEncoding string
 	ContentSHA256   string
 	RestoredFrom    int
+	VersionMessage  string `json:"-"`
 	SavedAt         time.Time
 	ReplacedAt      time.Time
 	Filename        string
