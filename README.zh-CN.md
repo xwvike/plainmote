@@ -6,54 +6,88 @@
 
 [English](README.md) | 简体中文
 
-PlainMote 用来托管和传递配置文件、日志、笔记等文件。你可以给每个人或每台机器分发独立链接，分别设置有效期和使用次数，查看访问记录或撤销链接。也可以通过 MCP 让 AI 应用帮你打理账号内的文件。
+PlainMote 是一个可自托管的文件管理与分享服务。在浏览器里整理文件、编辑配置、对比版本，给每个人或每台设备分发独立链接。也可以通过 MCP 让 AI 应用帮你管理文件。
 
-参考部署：[plainmote.link](https://plainmote.link)
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/quick-share-dark.png">
-  <img src="docs/screenshots/quick-share-light.png" alt="快速分享输入框：粘贴的日志中时间、级别和 key=value 均已高亮，下方为 10 分钟至 30 天的有效期刻度">
-</picture>
-
-## 功能
-
-- 启用**快速分享**后，无需注册即可在首页粘贴文本、上传文件或用 curl 提交，链接有效期为 10 分钟至 30 天。登录后创建的快速分享会出现在“我的资源”中，到期前可转为普通资源。
-- **分享链接**：同一份资源可以发出多条链接，每条有自己的有效期和次数上限，可以单独撤销。链接默认只读。符合条件的 UTF-8 文本可按链接开放[追加或编辑](docs/share-links.zh-CN.md)，所有持有该地址的人都会获得相应权限。内容更新后链接地址不变。可通过 `ETag` 检查更新。返回 `304` 也计入使用次数。浏览器支持直接预览图片和音视频。
-- **版本历史**最多保留每个文件最近的 10 个历史版本，最长 30 天。替换正文后可对比、恢复或另存旧版本。追加文本会推进版本号，不单独保存快照。空间不足时，系统会优先清理最旧的历史版本。
-- 移入**回收站**会立即撤销资源的分享链接。资源仍占用额度，30 天内可以恢复，也可以提前永久删除以释放空间。恢复资源不会重新启用旧链接。
-- **访问记录**：每次经由链接的访问都记下时间、结果、来源 IP 和客户端，仅所有者可见，默认保留 30 天。
-- **标签**：给资源打上 `tmp`、`surge` 这样的文本标签，在列表中按标签筛选。
-- **编辑器**：基于 CodeMirror 6，常见配置格式与日志有语法高亮；识别 UTF-8、GB18030、Shift_JIS 等编码，保存时保留原编码和换行符。
-- **端到端加密（可选）**：设置主密码后，单个资源或快速分享可以在浏览器中加密后再上传，服务端只保存密文。
-- **文件管理**以网页端为主，也可以通过 [MCP](docs/mcp.zh-CN.md) 让 AI 应用读写文件、对比版本和管理分享。开启追加和增量读取后，一个应用可以追加日志，另一个从上次确认的位置继续读取。
-- **界面**：英语、简体中文、繁体中文、日语、法语和德语，浅色与深色主题。
+[在线体验](https://plainmote.link/zh-cn/) · [自部署](docs/deployment.zh-CN.md) · [连接 AI 应用](docs/mcp.zh-CN.md)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/share-links-dark.png">
-  <img src="docs/screenshots/share-links-light.png" alt="一份配置及其分享链接：每台机器、每个人各一条，各自的剩余时间与使用次数，已撤销和已用完的链接单独列出">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/files-zh-cn-dark.png">
+  <img src="docs/screenshots/files-zh-cn-light.png" alt="我的资源以图标展示文件夹、配置、日志和笔记，左侧可按标签筛选">
 </picture>
+
+## 整理和编辑文件
+
+在「我的资源」中按名称或文件名搜索，用标签筛选，在图标和列表视图之间切换。拖动文件即可移入文件夹，右键可以打开分享设置、查看历史版本或移动文件。
+
+内置编辑器支持常见配置格式和日志的语法高亮，识别 UTF-8、GB18030、Shift_JIS 等编码，保存时保留原编码和换行符。图片、音频和视频可以直接预览。
+
+界面支持简体中文、繁体中文、英语、日语、法语和德语，提供浅色和深色主题。
+
+## 一份文件，多条链接
+
+例如，给两台服务器和测试团队各发一条 `staging.yaml` 链接。修改配置后，三方都能从原地址获取新内容。测试结束时，只需撤销团队的链接，两台服务器仍可继续使用。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/access-history-dark.png">
-  <img src="docs/screenshots/access-history-light.png" alt="访问记录：每次访问的时间、结果、分享链接和来源 IP，机器的轮询与人的打开并列可见">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/share-links-zh-cn-dark.png">
+  <img src="docs/screenshots/share-links-zh-cn-light.png" alt="测试团队的分享设置，权限为只读，有效期 30 天，使用次数不限">
 </picture>
 
-## 用 curl 分享
+- 网页端为普通文件新建的链接默认只读，30 天有效，不限次数。符合条件的未加密 UTF-8 文本还可开放[追加或编辑](docs/share-links.zh-CN.md)。修改权限立即生效，所有持有该链接的人都会获得新权限。
+- 文件所有者可以查看访问时间、结果、来源 IP 和客户端，记录默认保留 30 天。脚本可用 `ETag` 检查更新，成功的 `HEAD` 请求和 `304` 响应也计入使用次数。
+
+## 对比和恢复版本
+
+修改配置后，可以逐行检查改动，恢复旧版本，或将旧版本另存为新文件。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/versions-zh-cn-dark.png">
+  <img src="docs/screenshots/versions-zh-cn-light.png" alt="staging.yaml 从 v1 到 v2 的逐行对比，显示副本数、超时、重试策略和日志级别的变化">
+</picture>
+
+每个文件最多保留最近 10 个历史版本，最长 30 天。空间不足时优先清理最旧版本。追加文本会推进版本号，不单独保存快照。
+
+文件移入回收站后仍占用空间，原分享链接立即撤销。你可以在 30 天内恢复文件，或提前永久删除以释放空间。恢复文件不会重新启用旧链接。
+
+## 通过 MCP 连接 AI 应用
+
+在「开发者 › MCP 服务器」选择应用，按页面提示连接并在浏览器中授权。连接后，可以试试这样的请求。
+
+> 对比 staging.yaml 最近两个版本，解释重试策略的变化。把结论写成 Markdown 笔记，放进 Notes 文件夹。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mcp-zh-cn-dark.png">
+  <img src="docs/screenshots/mcp-zh-cn-light.png" alt="MCP 服务器设置页，可展开查看 Codex、OpenCode、Claude、ChatGPT 等应用的连接步骤">
+</picture>
+
+应用可以创建和移动文件夹、编辑文本、管理标签，以及创建或撤销分享链接。通过 MCP 创建的链接默认有效 7 天，最长 30 天。自部署时还可开启追加和增量读取，让应用从上次确认的位置继续读取日志。
+
+**只授权可信应用。** 新连接可使用全部已启用的工具，范围覆盖整个账号及以后添加的文件。应用读取的明文会发给应用及其模型提供商。应用可以将文件移入回收站，但不能管理回收站、永久删除文件或读取端到端加密文件的明文。
+
+授权不会因闲置自动过期。可在「设置 › 已授权应用」撤销连接，已发出的链接需要单独撤销。详见 [MCP 接入与权限](docs/mcp.zh-CN.md)。
+
+## 快速分享（可选）
+
+临时发送日志时，可以在首页粘贴文本或上传文件，无需登录。链接只读，有效期从 10 分钟到 30 天。登录后创建的快速分享可在到期前转为普通文件。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/quick-share-zh-cn-dark.png">
+  <img src="docs/screenshots/quick-share-zh-cn-light.png" alt="在快速分享编辑器中粘贴 gateway.log，日志级别和参数以不同颜色显示，有效期为 1 小时">
+</picture>
+
+自部署默认关闭快速分享。设置 `PLAINMOTE_ANONYMOUS=true` 后，首页和 `/paste` 都可匿名使用。也可以用 curl 提交，成功时返回一行分享地址。
 
 ```bash
-tail -n 200 app.log | curl -F 'content=<-' https://plainmote.link/paste
-curl --data-binary @app.log 'https://plainmote.link/paste?ttl=1d&filename=app.log'
-curl https://plainmote.link/paste    # 输出用法说明
+tail -n 200 app.log | curl -fsS -F 'content=<-' https://plainmote.link/paste
+curl -fsS --data-binary @app.log 'https://plainmote.link/paste?ttl=1d&filename=app.log'
 ```
 
-`ttl` 可取 `10m`、`1h`、`1d`、`7d` 或 `30d`。响应正文只有一行分享地址，可以直接用于管道或 `$(...)`。
+`ttl` 可选 `10m`、`1h`、`1d`、`7d` 或 `30d`。更多示例见 [分享链接与 curl](docs/share-links.zh-CN.md)。
 
 ## 安全与隐私
 
-- **链接即凭证**：Token 为 256 位随机值，数据库只保存其摘要和加密后的原值。分享地址不被搜索引擎收录，也不能被其他站点嵌入。
-- **不托管网页**：HTML、脚本、SVG 等可能被浏览器执行的类型不会按原类型交付；页面只执行本站提供的脚本文件。
-- **MCP 授权**可在“设置 › 已授权应用”中单独撤销。服务端只保存令牌摘要。应用不能永久删除资源或管理回收站。已发出的分享链接需单独撤销。
-- **端到端加密**：在浏览器中使用 WebCrypto，AES-256-GCM；主密码不离开设备。解密依赖 JavaScript；主密码和恢复密钥都遗失后内容无法恢复；标签、内容大小和访问记录不加密。4 位口令只能防止偶然看到链接的人，敏感内容请用带密钥的完整链接。设计与威胁模型见 [端到端加密](docs/encryption.zh-CN.md)。
+- **分享地址就是凭证，请妥善保管。** 服务端为分享令牌保存摘要和加密副本，MCP 令牌只保存摘要。
+- HTML、脚本和 SVG 等文件不会按可执行的网页内容提供。
+- 设置主密码后，可以为文件或快速分享启用**端到端加密**。服务端只保存内容密文，标签、大小和访问记录仍可见。主密码和恢复密钥都遗失后无法恢复内容。分享敏感内容时请使用带密钥的完整链接，避免仅依赖 4 位口令。详见[加密设计与威胁模型](docs/encryption.zh-CN.md)。
 
 ## 自部署
 
@@ -83,7 +117,7 @@ docker compose up -d
 docker compose -f compose.dev.yaml up --build
 ```
 
-应用地址为 `http://localhost:8964`，RustFS 控制台为 `http://localhost:9001/rustfs/console/`（用户名 `plainmote`，密码 `plainmote-secret`）。登录需要在 `.env` 中配置 GitHub 或 Google 的 OAuth 参数。
+应用地址为 `http://localhost:8964`，RustFS 控制台为 `http://localhost:9001/rustfs/console/`（用户名 `plainmote`，密码 `plainmote-secret`）。开发环境默认开启本机登录，无需配置 OAuth。仅在使用 HTTP 回环地址时启用 `PLAINMOTE_DEV_LOGIN`。
 
 运行测试：
 

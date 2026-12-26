@@ -6,54 +6,88 @@
 
 English | [简体中文](README.zh-CN.md)
 
-PlainMote hosts and delivers configuration files, logs, notes and other files. Give each person or machine a link with its own expiry and use limit. Review access records or revoke individual links. Connect an AI app over MCP to manage files across your account.
+PlainMote is a self-hosted file manager for sharing files with people and machines. Organize files, edit configs and compare versions in your browser. Give each recipient a separate link or connect an AI app over MCP to manage your files.
 
-Reference deployment: [plainmote.link](https://plainmote.link)
+[Try PlainMote](https://plainmote.link/) · [Self-hosting guide](docs/deployment.md) · [Connect an AI app](docs/mcp.md)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/quick-share-dark.png">
-  <img src="docs/screenshots/quick-share-light.png" alt="The quick share box with a pasted log, its times, levels and key=value pairs highlighted, and the lifetime scale from 10 minutes to 30 days">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/files-dark.png">
+  <img src="docs/screenshots/files-light.png" alt="My resources showing folders, configs, logs and notes in a grid with tag filters on the left">
 </picture>
 
-## Features
+## Organize and edit files
 
-- **Quick share** works without an account when enabled. Paste text or upload a file on the home page, or use curl. Links last from 10 minutes to 30 days. Signed-in users can find their quick shares under My resources and convert them to ordinary resources before expiry.
-- **Share links**: one resource can have many links, each with its own expiry and use limit, each revocable on its own. Links start read-only. For eligible UTF-8 text, you can allow [append or edit](docs/share-links.md) per link. Everyone with that URL gains the selected access. The URL stays the same after edits. Clients can check for updates with `ETag`. A `304` response still counts as a use. Browsers can preview images, audio and video.
-- **Version history** keeps up to 10 previous versions per file for up to 30 days. After replacing a file, you can compare, restore or save earlier versions separately. Appends advance the version number without creating individual snapshots. When space runs low, the oldest versions go first.
-- Moving a resource to **Trash** revokes its share links immediately. It still counts toward your quota. Restore it within 30 days or permanently delete it to free space. Restoring a file leaves its old links revoked.
-- **Access history**: every access through a link is recorded with its time, result, source IP and client, visible only to the owner and kept for 30 days by default.
-- **Tags**: label resources with text tags such as `tmp` or `surge`, and filter the list by them.
-- **Editor**: CodeMirror 6 with highlighting for common config formats and logs; it recognises UTF-8, GB18030, Shift_JIS and other encodings and saves in the file's own encoding and line endings.
-- **End-to-end encryption (optional)**: with a master password, a resource or a quick share can be encrypted in the browser before upload; the service keeps only ciphertext.
-- **Manage files** on the web or connect an AI app over [MCP](docs/mcp.md) to read and edit files, compare versions and manage sharing. With optional appends and incremental reads, one app can add log entries while another resumes reading from its last confirmed position.
-- **Interface**: English, Simplified Chinese, Traditional Chinese, Japanese, French and German, in light and dark themes.
+Search by name or filename, filter by tag, and switch between grid and list views. Drag files into folders or right-click a file to share it, review its history or move it.
+
+The editor highlights common configuration formats and logs. It recognizes UTF-8, GB18030, Shift_JIS and other encodings, preserving the original encoding and line endings when you save. Preview images, audio and video in the browser.
+
+The interface supports English, Simplified Chinese, Traditional Chinese, Japanese, French and German, with light and dark themes.
+
+## One file, separate links
+
+Give two servers and the QA team their own links to `staging.yaml`. When you update the config, all three can fetch the new content at their existing addresses. Once testing ends, revoke the team's link and leave both servers running.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/share-links-dark.png">
-  <img src="docs/screenshots/share-links-light.png" alt="A config and its share links: one for each machine and each person, each with its own time left and use count, with revoked and used-up links listed apart">
+  <img src="docs/screenshots/share-links-light.png" alt="Share settings for the QA team with read-only access for 30 days and unlimited uses">
 </picture>
+
+- New links for regular files in the web app default to read-only access for 30 days with unlimited uses. For eligible unencrypted UTF-8 text, you can [allow appends or edits](docs/share-links.md). Changes take effect immediately for everyone who has that link.
+- Only the owner can see the time, result, source IP and client for each visit. Records are kept for 30 days by default. Scripts can check for updates with `ETag`. Successful `HEAD` requests and `304` responses count toward the use limit.
+
+## Compare and restore versions
+
+Review changes line by line, restore an earlier version or save a separate copy.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/access-history-dark.png">
-  <img src="docs/screenshots/access-history-light.png" alt="Access history: the time, result, share link and source IP of every access, machines polling alongside people opening the link">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/versions-dark.png">
+  <img src="docs/screenshots/versions-light.png" alt="Line diff between v1 and v2 of staging.yaml showing changes to replicas, timeout, retries and logging">
 </picture>
 
-## Sharing with curl
+PlainMote keeps up to 10 earlier versions per file for up to 30 days. The oldest versions go first when space runs low. Appending text advances the version number without creating a separate snapshot.
+
+Moving a file to Trash revokes its links immediately. The file still counts toward your quota. Restore it within 30 days or permanently delete it to free up space. Restoring a file leaves its old links revoked.
+
+## Connect an AI app over MCP
+
+Choose your app under **Developers › MCP Server**, follow the setup steps and authorize it in your browser. Then try a request like this one.
+
+> Compare the last two versions of staging.yaml and explain how the retry policy changed. Save the findings as a Markdown note in the Notes folder.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/mcp-dark.png">
+  <img src="docs/screenshots/mcp-light.png" alt="MCP Server setup guides for Codex, OpenCode, Claude, ChatGPT and other apps">
+</picture>
+
+Apps can create and move folders, edit text, manage tags, and create or revoke share links. Links created over MCP expire after 7 days by default, with a maximum of 30 days. Operators can also enable appends and incremental reads so apps can resume reading logs from their last confirmed position.
+
+**Only authorize apps you trust.** New connections grant access to all enabled tools across your account, including files you add later. Plaintext an app reads goes to the app and its model provider. Apps can move files to Trash but cannot manage Trash, permanently delete files or read the plaintext of end-to-end encrypted files.
+
+Grants do not expire from inactivity. Revoke a connection under **Settings › Authorized apps** and revoke any existing share links separately. See [MCP setup and permissions](docs/mcp.md).
+
+## Quick share (optional)
+
+To send a log, paste text or upload a file on the home page without signing in. The read-only link lasts from 10 minutes to 30 days. If you create a quick share while signed in, you can keep it as a regular file before it expires.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/quick-share-dark.png">
+  <img src="docs/screenshots/quick-share-light.png" alt="Quick share editor highlighting log levels and fields in gateway.log with a one-hour lifetime selected">
+</picture>
+
+Quick share is off by default on self-hosted deployments. Set `PLAINMOTE_ANONYMOUS=true` to accept anonymous uploads on the home page and at `/paste`. You can also use curl. A successful upload returns the share URL on one line.
 
 ```bash
-tail -n 200 app.log | curl -F 'content=<-' https://plainmote.link/paste
-curl --data-binary @app.log 'https://plainmote.link/paste?ttl=1d&filename=app.log'
-curl https://plainmote.link/paste    # prints usage
+tail -n 200 app.log | curl -fsS -F 'content=<-' https://plainmote.link/paste
+curl -fsS --data-binary @app.log 'https://plainmote.link/paste?ttl=1d&filename=app.log'
 ```
 
-`ttl` is `10m`, `1h`, `1d`, `7d` or `30d`. The response body is the share link on one line, ready for a pipe or `$(...)`.
+Set `ttl` to `10m`, `1h`, `1d`, `7d` or `30d`. See [Share links and curl](docs/share-links.md) for more examples.
 
 ## Security and privacy
 
-- **Links are credentials**: tokens are 256-bit random values; the database keeps only their digest and an encrypted copy. Share addresses are kept out of search engines and cannot be embedded by other sites.
-- **No web hosting**: types a browser may execute, such as HTML, scripts and SVG, are never delivered as themselves; pages run only the script files the site serves.
-- **MCP connections** can be revoked individually under Settings › Authorized apps. The server stores only token digests. Apps cannot permanently delete resources or manage the trash. Revoke existing share links separately.
-- **End-to-end encryption**: WebCrypto in the browser, AES-256-GCM; the master password never leaves the device. Decryption needs JavaScript; content is lost if both the master password and the recovery key are; tags, sizes and access history are not encrypted. A four-character code only keeps out someone who merely sees the link: share sensitive content with the full link and its key. Design and threat model: [End-to-end encryption](docs/encryption.md).
+- **Keep share URLs private.** Anyone with a link can use it. The server stores a digest and an encrypted copy of each share token. It stores only digests of MCP tokens.
+- PlainMote prevents browsers from running shared HTML, scripts and SVG files as web pages.
+- Set a master password to enable **end-to-end encryption** for individual files or quick shares in the browser. The server stores encrypted content, but tags, sizes and access history remain visible. Losing both the master password and recovery key makes recovery impossible. For sensitive content, share the full link with its key and avoid relying on the four-character code alone. See the [encryption design and threat model](docs/encryption.md).
 
 ## Self-hosting
 
@@ -83,7 +117,7 @@ Environment variables, external services, the public entry point, upgrades and b
 docker compose -f compose.dev.yaml up --build
 ```
 
-The application is at `http://localhost:8964` and the RustFS console at `http://localhost:9001/rustfs/console/` (user `plainmote`, password `plainmote-secret`). Sign-in needs the GitHub or Google OAuth settings in `.env`.
+The application is at `http://localhost:8964` and the RustFS console at `http://localhost:9001/rustfs/console/` (user `plainmote`, password `plainmote-secret`). The development stack enables local sign-in by default, so you can try it without OAuth credentials. Use `PLAINMOTE_DEV_LOGIN` only with an HTTP loopback origin.
 
 Running the tests:
 

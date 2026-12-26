@@ -2,7 +2,7 @@
 
 [简体中文](share-links.zh-CN.md) · [MCP apps](mcp.md)
 
-Create a link for a file on the web. Choose its expiry, use limit and permissions. Give each recipient or script a separate link so you can revoke it individually. Set `URL` to the share address in your local environment. Keep it out of public logs and source code.
+When you create a link for a regular file in the web app, it defaults to read-only access for 30 days with unlimited uses. You can change the expiry, use limit and permissions in share settings. Give each recipient or script a separate link so you can revoke it individually. Set `URL` to the share address in your local environment. Keep it out of public logs and source code.
 
 ## Reading share links
 
