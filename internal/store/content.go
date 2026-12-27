@@ -24,6 +24,9 @@ func inlineKey(key string) bool { return strings.HasPrefix(key, inlinePrefix) }
 // Object uploads precede the account lock. Inline writes are deferred until
 // the transaction publishing the key, so rollback needs no separate cleanup.
 func (d *Store) prepareBody(ctx context.Context, id, typ, encoding string, body []byte) (string, error) {
+	if d.d2 && d2Eligible(typ, encoding, body) {
+		return newRoot(), nil
+	}
 	key := contentKey(id)
 	if d.inlineText && len(body) > 0 && len(body) <= maxInlineBytes && TextLike(typ) && encoding == defaultTextEncoding && utf8.Valid(body) {
 		return inlinePrefix + key, nil
@@ -34,7 +37,14 @@ func (d *Store) prepareBody(ctx context.Context, id, typ, encoding string, body 
 	return key, nil
 }
 
-func publishBody(ctx context.Context, tx pgx.Tx, key string, body []byte) error {
+func d2Eligible(typ, encoding string, body []byte) bool {
+	return len(body) > 0 && len(body) <= maxAppendDocument && TextLike(typ) && encoding == defaultTextEncoding && utf8.Valid(body)
+}
+
+func publishBody(ctx context.Context, tx pgx.Tx, id, key string, body []byte) error {
+	if d2Key(key) {
+		return (splice{insert: body}).publish(ctx, tx, id, key)
+	}
 	if !inlineKey(key) {
 		return nil
 	}

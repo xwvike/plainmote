@@ -36,9 +36,10 @@ func (d *Store) Reconcile(ctx context.Context) (Reconciliation, error) {
 SELECT DISTINCT ON (key COLLATE "C") key, size FROM (
  SELECT content_key AS key, content_size - append_bytes AS size FROM resources
  UNION ALL SELECT content_key, content_size - append_bytes FROM resource_versions
+ UNION ALL SELECT key,n FROM d2_packs
  UNION ALL SELECT staging_key, -1 FROM staged_uploads
  UNION ALL SELECT key, -1 FROM blob_garbage
-) refs WHERE key <> '' AND key NOT LIKE 'pg:%' ORDER BY key COLLATE "C", size DESC`)
+) refs WHERE key <> '' AND key NOT LIKE 'pg:%' AND key NOT LIKE 'd2:%' ORDER BY key COLLATE "C", size DESC`)
 	if err != nil {
 		return result, err
 	}

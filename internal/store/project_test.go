@@ -299,14 +299,14 @@ func TestProjectParallelAcknowledgementsAndQuota(t *testing.T) {
 	}
 	wg.Wait()
 	save(t, d, u, out, "current")
-	setPlanLimits(t, d, 10, 20)
+	setPlanLimits(t, d, 10, 10)
 	if _, err := d.CreateResource(scoped, u.ID, "extra", "more.txt", []byte("x"), ""); !IsRefusal(err) {
 		t.Fatal("create", err)
 	}
-	if _, err := d.SaveResource(scoped, u.ID, r.ID, ResourceEdit{Name: r.Name, Filename: r.Filename, Content: []byte("new"), BaseVersion: 1}); !IsRefusal(err) {
+	if _, err := d.SaveResource(scoped, u.ID, r.ID, ResourceEdit{Name: r.Name, Filename: r.Filename, Content: []byte("new!"), BaseVersion: 1}); !IsRefusal(err) {
 		t.Fatal("save", err)
 	}
-	if _, err := d.AppendAsAgent(ctx, u.ID, r.ID, uuid.NewString(), []byte("x"), 1024, a); !errors.Is(err, ErrAppendLimit) {
+	if _, err := d.AppendAsAgent(ctx, u.ID, r.ID, uuid.NewString(), []byte("x"), 1024, a); !errors.Is(err, ErrQuotaExceeded) {
 		t.Fatal("append", err)
 	}
 	if v, err := d.VersionForOwner(ctx, u.ID, out.ID, 1); err != nil || v.ContentSize != 10 {

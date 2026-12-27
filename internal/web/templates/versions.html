@@ -59,7 +59,9 @@
         <li class="gone"><span>{{if eq (index . 0) (index . 1)}}{{printf (tr $.Locale "history_gone_one") (index . 0)}}{{else}}{{printf (tr $.Locale "history_gone_range") (index . 0) (index . 1)}}{{end}}</span></li>
         {{end}}{{end}}
       </ul>
-      <div class="pf"><span class="hint">{{if .HistoryCount}}{{printf (tr .Locale "history_rules") (bytesText .HistoryBytes) .HistoryKeep .HistoryDays}}{{else}}{{printf (tr .Locale "history_empty") .HistoryKeep .HistoryDays}}{{end}}</span></div>
+      <div class="pf"><span class="hint">{{if .HistoryCount}}{{tr .Locale "history_rules"}}{{else}}{{tr .Locale "history_empty"}}{{end}}</span>
+        {{if .HistoryBefore}}<a class="txt" href="?before={{.HistoryBefore}}{{if .ModalMode}}&amp;modal={{.ModalMode}}{{end}}">{{tr .Locale "load_more"}}</a>{{end}}
+      </div>
     </div>
   </main>
 

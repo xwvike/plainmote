@@ -59,13 +59,18 @@ func Run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	db, err := store.OpenWithOptions(ctx, cfg.DatabaseURL, cfg.TokenKey, blobs, store.Options{InlineText: cfg.InlineText})
+	db, err := store.OpenWithOptions(ctx, cfg.DatabaseURL, cfg.TokenKey, blobs, store.Options{D2: cfg.D2, InlineText: cfg.InlineText})
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 
 	go prune(ctx, db, cfg.LogRetention)
+	// Deletions and reader leases also need maintenance after opting out.
+	worker, cancelWorker := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); runMaintenance(worker, "D2 storage", db.MaintainD2) }()
+	defer func() { cancelWorker(); <-stopped }()
 	if cfg.AppendCompaction {
 		workerCtx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
@@ -193,6 +198,10 @@ func serve(ctx context.Context, address string, handler http.Handler) error {
 
 // Use a timer after each pass to avoid catch-up bursts on slow upstreams.
 func compact(ctx context.Context, pass func(context.Context) (int64, error)) {
+	runMaintenance(ctx, "append compaction", pass)
+}
+
+func runMaintenance(ctx context.Context, name string, pass func(context.Context) (int64, error)) {
 	timer := time.NewTimer(time.Minute)
 	defer timer.Stop()
 	for {
@@ -206,12 +215,12 @@ func compact(ctx context.Context, pass func(context.Context) (int64, error)) {
 				return
 			}
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "append compaction failed: %v\n", err)
+				fmt.Fprintf(os.Stderr, "%s failed: %v\n", name, err)
 				timer.Reset(5 * time.Minute)
 				continue
 			}
 			if n > 0 {
-				fmt.Fprintf(os.Stderr, "append compaction: merged %d bytes in %s\n", n, time.Since(start).Round(time.Millisecond))
+				fmt.Fprintf(os.Stderr, "%s: merged %d bytes in %s\n", name, n, time.Since(start).Round(time.Millisecond))
 			}
 			timer.Reset(time.Minute)
 		}

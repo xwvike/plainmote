@@ -40,14 +40,11 @@
 
       <section class="panel ruled">
         <div class="pt"><span class="sec">{{tr .Locale "account_usage"}}</span><span class="sp"><span class="counts">{{printf (tr .Locale "resources_count") .Quota.Usage.Resources .Quota.Limit.Resources}}</span></span></div>
-        {{/* One bar in three parts - what is kept, what the history has
-             borrowed, what is free - and under it a bracket over everything a
-             save may use, borrowed room included. */}}
         {{with storageMeter .Quota}}
         <div class="storage">
           <div class="meter" style="{{.Style}}">
             <span class="meter-bar" role="img" aria-label="{{printf (tr $.Locale "meter_title") (bytesText .Current) (bytesText .History) (bytesText .Free)}}"><span class="cur"></span><span class="his"></span></span>
-            <span class="avail"><span>{{printf (tr $.Locale "meter_available") (bytesText .Available)}}{{if .History}}{{if .Free}}{{printf (tr $.Locale "meter_lent") (bytesText .History)}}{{else}}{{tr $.Locale "meter_lent_all"}}{{end}}{{end}}</span></span>
+            <span class="avail"><span>{{printf (tr $.Locale "meter_available") (bytesText .Available)}}</span></span>
           </div>
           <ul class="mlg">
             <li><i class="cur"></i>{{tr $.Locale "meter_current"}}<b>{{bytesText .Current}}</b></li>

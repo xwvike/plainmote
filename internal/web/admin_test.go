@@ -160,6 +160,10 @@ func TestAdminOverviewCarriesNoContent(t *testing.T) {
 	if status != http.StatusOK || overview["version"] != "abc123" {
 		t.Fatalf("overview: %d %s", status, body)
 	}
+	d2, ok := overview["d2"].(map[string]any)
+	if !ok || d2["database_bytes"] == nil || d2["gc_pending"] != float64(0) || d2["enabled"] != strings.HasPrefix(resource.ContentKey, "d2:") {
+		t.Fatalf("D2 counters: %v", d2)
+	}
 	users := overview["users"].(map[string]any)
 	resources := overview["resources"].(map[string]any)
 	if users["total"].(float64) != 1 || resources["total"].(float64) != 1 || resources["current_bytes"].(float64) != 10 {

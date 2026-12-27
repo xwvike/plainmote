@@ -120,28 +120,28 @@ func TestInlineQuotaRollbackAndHistoryRetention(t *testing.T) {
 	db, u, r := testDatabase(t)
 	db.inlineText = true
 	ctx := context.Background()
-	for i := range HistoryKeep + 3 {
+	for i := range 13 {
 		save(t, db, u, r, string(rune('a'+i)))
 	}
-	checkInlineRows(t, db, HistoryKeep+1)
-	if n := db.blobs.(*memoryBlobs).Count(); n != 0 {
-		t.Fatalf("initial object not trimmed: %d", n)
+	checkInlineRows(t, db, 13)
+	if n := db.blobs.(*memoryBlobs).Count(); n != 1 {
+		t.Fatalf("initial object missing: %d", n)
 	}
 	setPlanLimits(t, db, 10, 64)
 	before, data := readCurrent(t, db, u, r.ID)
 	if err := db.UpdateResource(ctx, u.ID, r.ID, r.Name, r.Filename, bytes.Repeat([]byte("z"), 65), ""); !errors.Is(err, ErrQuotaExceeded) {
 		t.Fatalf("expected quota refusal, got %v", err)
 	}
-	checkInlineRows(t, db, HistoryKeep+1)
+	checkInlineRows(t, db, 13)
 	after, got := readCurrent(t, db, u, r.ID)
 	if after.ContentKey != before.ContentKey || after.Version != before.Version || got != data {
 		t.Fatal("quota failure changed the head")
 	}
 	save(t, db, u, r, string(bytes.Repeat([]byte("x"), 64)))
-	checkInlineRows(t, db, 1)
+	checkInlineRows(t, db, 14)
 	usage, err := db.UsageForUser(ctx, u.ID)
-	if err != nil || usage.StorageBytes != 64 || usage.HistoryBytes != 0 {
-		t.Fatalf("quota after trim: %+v %v", usage, err)
+	if err != nil || usage.StorageBytes != 64 || usage.HistoryBytes != 23 {
+		t.Fatalf("quota after save: %+v %v", usage, err)
 	}
 }
 

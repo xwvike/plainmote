@@ -159,6 +159,7 @@ Google 登录是可选的，可以和 GitHub 同时用，也可以单独用。�
 | `PLAINMOTE_SESSION_TTL` | `720h` | 登录会话有效期 |
 | `PLAINMOTE_MCP_COLLABORATION` | `false` | 启用 [MCP 文件协作](mcp.zh-CN.md)。 |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | 后台合并静置的追加记录。 |
+| `PLAINMOTE_D2` | `false` | 启用 UTF-8 文本增量版本和冷数据打包。先阅读 [D2 迁移与回退](d2.zh-CN.md)。 |
 | `PLAINMOTE_INLINE_TEXT` | `false` | 将新写入的非空 UTF-8 小文本（最多 64 KiB）存入 PostgreSQL。开启前阅读下方回滚说明。 |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | 单份内容的大小上限 |
 | `PLAINMOTE_LOG_RETENTION` | `720h` | 访问记录保留时长，`0` 表示一直保留 |
@@ -312,6 +313,10 @@ docker compose run --rm --no-deps plainmote migrate-storage --to inline --limit 
 - object 将所有仍引用 PostgreSQL 正文的当前和历史版本迁回对象存储，包含回收站。写入新键并回读比对后再提交。回迁前将所有实例的 PLAINMOTE_INLINE_TEXT 设为 false。替换两条示例命令中的 inline 为 object，执行至候选数为零，确认无误后再考虑降级。其他数据库变更的兼容性仍需单独检查。
 - 迁移保留版本、时间、分享和配额。恢复服务后检查分享、历史下载和存储对账。参考[本地压测](storage-load.md)评估高频整份改写的成本。
 
+### D2 升级
+
+本版本需要 PostgreSQL 14 或更新版本。即使开关关闭，也不再自动裁剪历史，用户配额只计算当前版本。以下合并阈值适用于旧格式。回执限制对两种格式均生效。迁移或降级请先按 [D2 操作手册](d2.zh-CN.md) 检查备份和兼容性，禁止直接运行会裁剪历史的旧服务。
+
 ### 追加数据与回迁
 
 追加正文始终存入 PostgreSQL，与小文本开关独立。每个文件上限为配置的内容上限与 10 MiB 中较小者。未合并的追加记录（含历史和回收站）每个账号最多 5 万条、32 MiB，全库最多 20 万条、128 MiB。达到限制返回 413。还需为索引、回执、WAL 和备份留出磁盘空间。
@@ -330,7 +335,7 @@ docker compose run --rm --no-deps plainmote migrate-storage --to inline --limit 
 
 #### 降级
 
-关闭所有实例的 MCP 文件协作、自动合并和小文本开关，排空请求并停服，用兼容的新镜像执行上面的 `--to object` 批次直到预览为零。该操作也会把 S3 基础对象及追加记录合成完整对象，清理已合并记录，保留游标。未合并前旧版只能看到基础内容，禁止直接降级。备份要包含数据库中的追加数据和对应对象。
+关闭所有实例的 D2、MCP 文件协作、自动合并和小文本开关，排空请求并停服，用兼容的新镜像执行上面的 `--to object` 批次直到预览为零。该操作也会把 S3 基础对象及追加记录合成完整对象，清理已合并记录，保留游标。未合并前旧版只能看到基础内容，禁止直接降级。备份要包含数据库中的追加数据和对应对象。
 
 ### MCP 账号授权
 

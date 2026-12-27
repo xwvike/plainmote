@@ -19,7 +19,7 @@ func (f upstreamFunc) Fetch(ctx context.Context, rawURL string) ([]byte, string,
 
 func testDatabase(t *testing.T) (*store.Store, User, Resource) {
 	t.Helper()
-	return testDatabaseWithOptions(t, store.Options{InlineText: os.Getenv("PLAINMOTE_TEST_INLINE_TEXT") == "1"})
+	return testDatabaseWithOptions(t, store.Options{D2: os.Getenv("PLAINMOTE_TEST_D2") == "1", InlineText: os.Getenv("PLAINMOTE_TEST_INLINE_TEXT") == "1"})
 }
 
 func testDatabaseWithOptions(t *testing.T, opts store.Options) (*store.Store, User, Resource) {

@@ -41,7 +41,7 @@ func (d *Store) quotaForUser(ctx context.Context, q storeQuerier, userID string,
 		return UserQuota{}, err
 	}
 
-	usage, err := usageForUser(ctx, q, userID, "")
+	usage, err := usageForUser(ctx, q, userID, "", true)
 	if err != nil {
 		return UserQuota{}, err
 	}
@@ -94,26 +94,25 @@ func activePlansForUser(ctx context.Context, q storeQuerier, userID string, at t
 }
 
 func (d *Store) UsageForUser(ctx context.Context, userID string) (QuotaUsage, error) {
-	return usageForUser(ctx, d.db, userID, "")
+	return usageForUser(ctx, d.db, userID, "", true)
 }
 
 // usageForUser totals what the account holds. excludeID leaves one resource
 // out, so an update is measured against its replacement rather than counted at
 // both its old and its new size.
-func usageForUser(ctx context.Context, q storeQuerier, userID, excludeID string) (QuotaUsage, error) {
+func usageForUser(ctx context.Context, q storeQuerier, userID, excludeID string, report bool) (QuotaUsage, error) {
 	if !validUUIDs(userID) {
 		return QuotaUsage{}, ErrNotFound
 	}
 	var usage QuotaUsage
-	// History is reported but never excluded: it is not what a save is
-	// measured against, only what gives way to one.
+	// Never scan the version log on the write path.
 	err := q.QueryRow(ctx, `
 SELECT COUNT(*), COALESCE(SUM(content_size), 0),
-       (SELECT COALESCE(SUM(v.content_size), 0) FROM resource_versions v
-        JOIN resources r ON r.id = v.resource_id WHERE r.owner_id = $1 AND `+unexpiredResource+`)
+       CASE WHEN $3 THEN (SELECT COALESCE(SUM(v.content_size), 0) FROM resource_versions v
+        JOIN resources r ON r.id = v.resource_id WHERE r.owner_id = $1 AND `+unexpiredResource+`) ELSE 0 END
 FROM resources r
 WHERE r.owner_id = $1 AND ($2 = '' OR r.id <> NULLIF($2, '')::uuid) AND `+unexpiredResource+`
-`, userID, excludeID).Scan(&usage.Resources, &usage.StorageBytes, &usage.HistoryBytes)
+`, userID, excludeID, report).Scan(&usage.Resources, &usage.StorageBytes, &usage.HistoryBytes)
 	if err != nil {
 		return QuotaUsage{}, err
 	}
@@ -137,7 +136,7 @@ func quotaGateForUpload(ctx context.Context, tx pgx.Tx, ownerID, excludeID, excl
 	if err != nil {
 		return QuotaLimit{}, QuotaUsage{}, err
 	}
-	usage, err := usageForUser(ctx, tx, ownerID, excludeID)
+	usage, err := usageForUser(ctx, tx, ownerID, excludeID, false)
 	if err != nil {
 		return QuotaLimit{}, QuotaUsage{}, err
 	}

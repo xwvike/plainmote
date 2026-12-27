@@ -72,7 +72,7 @@ type agentArgs struct {
 var mcpCollaborationTools = append(mcpTools[:len(mcpTools):len(mcpTools)],
 	agentTool("agent_identity", "Identify this connection", "Return this OAuth grant ID, instance and scope. The instance is self-selected.", []string{}, map[string]any{},
 		mcpObjectOut([]string{"agent_id", "instance_id", "scope"}, map[string]any{"agent_id": mcpStringOut, "instance_id": mcpStringOut, "folder_id": mcpStringOut, "scope": mcpStringOut}), readOnlyTool, (*App).agentIdentity),
-	agentTool("append_resource", "Append text", "Append 1–65536 UTF-8 bytes as-is (include desired newlines). Advances version without creating a separate history snapshot; shared links reflect additions immediately. Use a fresh UUID per call; retry identical arguments within 24h.", []string{"resource", "request_id", "text"},
+	agentTool("append_resource", "Append text", "Append 1–65536 UTF-8 bytes as-is (include desired newlines). Advances the version (D2 keeps each append in history). Shared links reflect additions immediately. Use a fresh UUID per call; retry identical arguments within 24h.", []string{"resource", "request_id", "text"},
 		map[string]any{"resource": agentFile, "request_id": mcpStringOut, "text": mcpStringOut},
 		mcpObjectOut([]string{"agent_id", "instance_id", "version", "replayed"}, map[string]any{"agent_id": mcpStringOut, "instance_id": mcpStringOut, "version": mcpIntegerOut, "replayed": mcpBooleanOut}),
 		map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": true}, (*App).agentAppend),

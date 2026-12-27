@@ -159,6 +159,7 @@ Optional:
 | `PLAINMOTE_SESSION_TTL` | `720h` | Sign-in session lifetime |
 | `PLAINMOTE_MCP_COLLABORATION` | `false` | Enable MCP file collaboration. See [MCP](mcp.md). |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | Merge idle append tails in the background. |
+| `PLAINMOTE_D2` | `false` | Enable versioned UTF-8 text and cold packs. Read the [D2 migration guide](d2.md) before upgrading. |
 | `PLAINMOTE_INLINE_TEXT` | `false` | Store newly written nonempty UTF-8 text up to 64 KiB in PostgreSQL. Read the rollback notes below first. |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | Size limit for one piece of content |
 | `PLAINMOTE_LOG_RETENTION` | `720h` | How long access history is kept; `0` keeps it forever |
@@ -312,6 +313,10 @@ The first command previews metadata for one batch without fetching bodies. The s
 - object drains all referenced inline bodies including history and trash. Each object is read back and compared before switching. Disable PLAINMOTE_INLINE_TEXT on all instances before draining. Replace inline with object in both examples and repeat until no candidates remain. Check other schema compatibility separately before downgrading.
 - Moves preserve versions, timestamps, links and quotas. After restart verify downloads, history and storage reconciliation. See [local load results](storage-load.md) for the costs of frequent full rewrites.
 
+### D2 upgrade
+
+This release requires PostgreSQL 14 or newer. Even with D2 off, only the current content counts toward quota and history is never automatically trimmed. The merge thresholds below apply to legacy storage. Receipt limits apply to both formats. Follow the [D2 runbook](d2.md) before migrating or rolling back. Never restart a build that prunes history.
+
 ### Append storage and rollback
 
 Appends use PostgreSQL independently of inline mode. Each file is bounded by the configured content limit or 10 MiB, whichever is lower. Unmerged tails including history and trash have limits of 50,000 entries or 32 MiB per account and 200,000 entries or 128 MiB globally. Limits return 413. Budget extra space for indexes, receipts, WAL and backups.
@@ -330,7 +335,7 @@ Writable share links can append even when MCP collaboration is disabled. Before 
 
 #### Downgrade
 
-Disable MCP file collaboration, compaction and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
+Disable D2, MCP file collaboration, compaction and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
 
 ### MCP account access
 

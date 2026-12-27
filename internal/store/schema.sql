@@ -180,11 +180,7 @@ BEGIN
   END IF;
 END $$;
 
--- What a resource held before, one row per replaced version. Kept whole rather
--- than as changes against the next one, so any version can be read, compared
--- or dropped on its own. replaced_at is when it stopped being current, and is
--- what the retention period counts from: the version replaced a minute ago is
--- the one most worth keeping, however long ago it was first saved.
+-- Independently addressable versions. No automatic age or quota pruning.
 CREATE TABLE IF NOT EXISTS resource_versions (
   resource_id UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
   version INTEGER NOT NULL,
@@ -631,11 +627,21 @@ BEGIN
       RETURN NULL;
     END IF;
   END IF;
+  IF OLD.content_key LIKE 'd2:%' THEN
+    -- FK cascades on resource deletion already reclaim all its storage.
+    INSERT INTO d2_gc(resource_id)
+    SELECT resource_id FROM d2_roots d JOIN resources r ON r.id=d.resource_id
+    WHERE root=OLD.content_key ON CONFLICT DO NOTHING;
+    RETURN NULL;
+  END IF;
   IF OLD.append_bytes > 0 THEN
     DELETE FROM content_appends WHERE content_key = OLD.content_key;
   END IF;
   IF OLD.content_key LIKE 'pg:%' THEN
     DELETE FROM inline_bodies WHERE key = OLD.content_key;
+    RETURN NULL;
+  END IF;
+  IF EXISTS (SELECT FROM d2_packs WHERE key=OLD.content_key) THEN
     RETURN NULL;
   END IF;
   INSERT INTO blob_garbage(key, since) VALUES (OLD.content_key, now())

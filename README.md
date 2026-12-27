@@ -44,7 +44,7 @@ Review changes line by line, restore an earlier version or save a separate copy.
   <img src="docs/screenshots/versions-light.png" alt="Line diff between v1 and v2 of staging.yaml showing changes to replicas, timeout, retries and logging">
 </picture>
 
-PlainMote keeps up to 10 earlier versions per file for up to 30 days. The oldest versions go first when space runs low. Appending text advances the version number without creating a separate snapshot.
+Earlier versions are kept until deleted and do not consume storage quota. Only the current file size counts. With [D2](docs/d2.md) enabled, each successful text append also leaves a readable version. Older files can have gaps.
 
 Moving a file to Trash revokes its links immediately. The file still counts toward your quota. Restore it within 30 days or permanently delete it to free up space. Restoring a file leaves its old links revoked.
 

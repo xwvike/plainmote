@@ -297,7 +297,6 @@ func (d *Store) ClaimAnonymousPaste(ctx context.Context, userID, resourceID stri
 		return Resource{}, ErrNotFound
 	}
 	var resource Resource
-	var dropped []string
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, userID, "", now)
 		if err != nil {
@@ -324,15 +323,11 @@ func (d *Store) ClaimAnonymousPaste(ctx context.Context, userID, resourceID stri
 		}
 		resource.OwnerID = userID
 		resource.UpdatedAt = now
-		// The account now holds more content, which the history may have to
-		// make room for.
-		dropped, err = trimHistoryTx(ctx, tx, userID, "", limit.StorageBytes)
-		return err
+		return nil
 	})
 	if err != nil {
 		return Resource{}, err
 	}
-	d.dropObjects(ctx, dropped)
 	return resource, nil
 }
 

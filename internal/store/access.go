@@ -363,11 +363,7 @@ type PruneResult struct {
 }
 
 // Prune removes access logs older than retention, sessions that have expired,
-// anonymous pastes nothing can reach any more, and versions replaced longer
-// ago than HistoryRetention. Retention zero keeps the
-// logs; sessions go either way, since SessionUser only deletes the row for the
-// token actually presented, and pastes go either way too - a lifetime measured
-// in minutes is what the open endpoint rests on, not a retention setting.
+// expired transient content and trash. Retention zero keeps access logs.
 func (d *Store) Prune(ctx context.Context, retention time.Duration, now time.Time) (PruneResult, error) {
 	var result PruneResult
 	conn, err := d.db.Acquire(ctx)
@@ -428,10 +424,6 @@ WHERE id IN (SELECT id FROM sessions WHERE expires_at < $1 ORDER BY expires_at L
 		return result, fmt.Errorf("prune anonymous pastes: %w", err)
 	}
 
-	result.Versions, err = d.pruneHistory(ctx, conn, now)
-	if err != nil {
-		return result, fmt.Errorf("prune history: %w", err)
-	}
 	result.Trashed, err = d.pruneTrash(ctx, conn, now)
 	if err != nil {
 		return result, fmt.Errorf("prune trash: %w", err)

@@ -74,7 +74,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 | `list_resources` | `query`、`folder`、`kind`（`resource` 或 `quick_share`）、`tag`、`cursor` | 按更新时间从近到远列出资源及其目录路径和标签，每页 50 个；`folder` 筛选该目录下的直接资源（不递归子目录；`/` 表示仅根目录；省略则检索全部目录），`query` 匹配名称和文件名，`tag` 只保留带有该标签的资源 |
 | `list_tags` | 无 | 列出账号中的标签及各自的资源数 |
 | `read_resource` | `resource`、`version`、`offset`、`limit` | 返回当前版本或历史快照版本的文本，每段 32 KiB；也可用 `limit` 指定 4 KiB 至 256 KiB |
-| `list_versions` | `resource` | 列出资源保留的版本快照（当前版本在前，最多保留 10 个历史快照、保存 30 天），含大小、相对上一保留快照的大小变化及可用时的 SHA-256 |
+| `list_versions` | `resource`、可选的 `before` 和 `limit` | 按版本号倒序，首页包含当前版。每页默认 50 条，可选 1–100。将返回的 `next_before` 作为下一次的 `before`，只取比它更早的版本，直到不再返回游标。 |
 | `diff_versions` | `resource`、`from`、`to` | 以带三行上下文的 unified diff 比较两个保留版本；默认比较当前版本与上一保留快照 |
 | `create_folder` | `path`、`parent` | 幂等创建文件夹或多级斜杠路径（如 `/work/specs`）；目标目录已存在时返回 `created=false` |
 | `update_folder` | `folder`、`name`、`parent` | 重命名文件夹，或将其移动到其他父目录（`/` 表示根目录） |
@@ -94,7 +94,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 - `edit_resource` 要求 `base_version` 为当前版本。`update_resource` 允许完全相同的重试。正文、编码、名称、文件名及类型均与当前资源一致时，返回当前版本和 `new_version=false`，保留更新时间、历史和分享权限。追加记录合并前后规则一致。
 - 使用旧版本改名或改写正文会返回冲突，即使改名时提交的正文与当前正文相同。请重新读取，核对最新内容和文件名后再操作。使用当前版本只改名称或文件名不会增加正文版本号。
 - `tag_resource` 在同一事务内读取最新标签，先移除再添加。两个客户端同时添加不同标签时，两项都会保留。标签操作不改变正文版本和更新时间。
-- `update_resource` 与 `edit_resource` 在写入前会将被替换版本保存为历史快照（最多保留 10 个历史快照、保存 30 天；配额不足时优先裁剪最旧快照）。而 `append_resource` 原地推进 `version`，**不会**为每次追加单独生成历史快照，因此追加前的中间版本号不会出现在 `list_versions` 中，也不能单独按版本读取。追加记录尚未合并时，或某些旧版本没有摘要时，`list_versions` 可能省略 `sha256`。
+- `update_resource` 和 `edit_resource` 改变正文时保留前一版。D2 还保留每次追加前的版本，包括分享链接追加。重试窗口内使用同一请求 ID 重放已成功的追加不会再产生版本。主动删除或旧格式追加可能造成编号缺口，应直接使用返回的编号。`size_delta` 相对上一份可用版本计算。追加后或旧数据中可能缺少 `sha256`。历史不计入配额，不自动裁剪。
 - `edit_resource` 按顺序执行各项替换，每一项作用于前面各项替换后的文本。每个 `old_text` 必须恰好出现一次，或者设置 `replace_all`，否则不保存任何内容。无论文件使用 LF 还是 CRLF，换行都能匹配。
 - `update_resource` 和 `edit_resource` 可用 `message` 为新版本附上一行变更说明（最多 200 个字符）。网页历史页和 `list_versions` 会显示说明。未产生新版本时不会覆盖原说明。说明按明文保存，请勿写入密钥。转为端到端加密时会清除所有版本的说明。
 - `unshare_resource` 的 `link` 接受链接 ID 或本站分享地址。仅省略该字段时才撤销该资源的全部链接。空字符串、空白、`null` 和误用参数名 `link_id` 均返回 `invalid_arguments`。重复撤销已撤销且仍有记录的链接返回 `revoked: 0`。链接不存在或不属于该资源时返回 `not_found`。

@@ -369,7 +369,7 @@ func TestDeletingAndCopyingVersions(t *testing.T) {
 		t.Fatalf("delete lands on the list: %d %q", deleted.Code, deleted.Header().Get("Location"))
 	}
 	list := client.page(base + "/versions")
-	if strings.Contains(list, `href="`+base+`/versions/1"`) || !strings.Contains(list, "v1 has been removed") {
+	if strings.Contains(list, `href="`+base+`/versions/1"`) || !strings.Contains(list, "v1 is unavailable") {
 		t.Fatal("a deleted version leaves the list and its number is accounted for")
 	}
 }
@@ -399,7 +399,7 @@ func TestLogsAndStorageShowVersions(t *testing.T) {
 	}
 
 	account := client.page("/account")
-	for _, want := range []string{"meter-bar", "Earlier versions", "Available for saving", "the oldest versions are removed first"} {
+	for _, want := range []string{"meter-bar", "Earlier versions", "Available for saving", "excluded from quota"} {
 		if !strings.Contains(account, want) {
 			t.Fatalf("the account page is missing %q", want)
 		}

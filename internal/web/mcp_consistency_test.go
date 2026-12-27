@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,13 +36,17 @@ func TestMCPUpdateRetryAcrossCompaction(t *testing.T) {
 		return v
 	}
 	before := head()
+	wantHistory := 0
+	if strings.HasPrefix(before.ContentKey, "d2:") {
+		wantHistory = 1
+	}
 	if before.ContentSHA256 != "" || before.Version != 2 {
 		t.Fatal("expected an uncompacted append")
 	}
 	for _, compact := range []bool{false, true} {
 		if compact {
-			report, err := d.MigrateBodies(ctx, store.Migration{To: "object", Apply: true, Limit: 1})
-			if err != nil || report.Moved != 1 || head().ContentSHA256 == "" {
+			report, err := d.MigrateBodies(ctx, store.Migration{To: "object", Apply: true, Limit: 2})
+			if err != nil || report.Moved != 1+wantHistory || head().ContentSHA256 == "" {
 				t.Fatal(report, err)
 			}
 		}
@@ -71,7 +76,7 @@ func TestMCPUpdateRetryAcrossCompaction(t *testing.T) {
 		if err != nil || len(links) != 1 || links[0].ID != link.ID || links[0].Permission != "edit" {
 			t.Fatal("link changed", err)
 		}
-		if n, err := d.HistoryCount(ctx, u.ID, r.ID); err != nil || n != 0 {
+		if n, err := d.HistoryCount(ctx, u.ID, r.ID); err != nil || n != wantHistory {
 			t.Fatal(n, err)
 		}
 	}

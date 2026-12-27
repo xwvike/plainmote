@@ -150,10 +150,10 @@ var mcpReadTools = []*mcpTool{
 	{
 		Name:        "list_versions",
 		Title:       "List versions",
-		Description: "List retained version snapshots (current first, up to 10 earlier snapshots kept for 30 days) with size, size_delta, SHA-256 and timestamp. Appends advance version without creating separate snapshots, so intermediate pre-append version numbers do not appear here.",
+		Description: "List versions newest first. Pass next_before as before to continue. D2 includes each append. Deleted or legacy versions can leave gaps.",
 		InputSchema: map[string]any{
 			"type":                 "object",
-			"properties":           map[string]any{"resource": resourceRefSchema},
+			"properties":           map[string]any{"resource": resourceRefSchema, "before": map[string]any{"type": "integer", "minimum": 1, "maximum": 2147483647}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}},
 			"required":             []string{"resource"},
 			"additionalProperties": false,
 		},
@@ -655,6 +655,8 @@ func (a *App) mcpBinary(resource Resource, version int, contentType string, size
 func (a *App) mcpListVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
 	var in struct {
 		Resource string `json:"resource"`
+		Before   *int   `json:"before"`
+		Limit    *int   `json:"limit"`
 	}
 	if problem := mcpArguments(args, &in); problem != "" {
 		return mcpProblem("%s", problem)
@@ -663,7 +665,17 @@ func (a *App) mcpListVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
-	earlier, err := a.db.ListVersions(x.r.Context(), x.user.ID, resource.ID)
+	limit, before := 50, resource.Version
+	if in.Limit != nil {
+		limit = *in.Limit
+	}
+	if in.Before != nil {
+		before = *in.Before
+	}
+	if before < 1 || before > 2147483647 || limit < 1 || limit > 100 {
+		return mcpProblem("invalid_arguments: expected a positive version and limit of 1 to 100.")
+	}
+	earlier, err := a.db.VersionsBefore(x.r.Context(), x.user.ID, resource.ID, min(before, resource.Version), limit+1)
 	if err != nil {
 		return mcpOutcome{}, err
 	}
@@ -679,8 +691,10 @@ func (a *App) mcpListVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	}
 	encrypted := mcpEncrypted(resource)
 	versions := make([]versionItem, 0, len(earlier)+1)
-	versions = append(versions, versionItem{Version: resource.Version, Size: resource.ContentSize, SHA256: resource.ContentSHA256,
-		SavedAt: resource.VersionAt, Current: true, RestoredFrom: resource.RestoredFrom, Message: resource.VersionMessage})
+	if in.Before == nil || before > resource.Version {
+		versions = append(versions, versionItem{Version: resource.Version, Size: resource.ContentSize, SHA256: resource.ContentSHA256,
+			SavedAt: resource.VersionAt, Current: true, RestoredFrom: resource.RestoredFrom, Message: resource.VersionMessage})
+	}
 	for _, v := range earlier {
 		versions = append(versions, versionItem{Version: v.Number, Size: v.ContentSize, SHA256: v.ContentSHA256, SavedAt: v.SavedAt, RestoredFrom: v.RestoredFrom, Message: v.VersionMessage})
 	}
@@ -699,8 +713,13 @@ func (a *App) mcpListVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	if encrypted {
 		name = mcpEncryptedName
 	}
-	return mcpOutcome{structured: map[string]any{
+	result := map[string]any{
 		"id": resource.ID, "name": name, "current_version": resource.Version, "versions": versions,
 		"url": a.baseURL(x.r) + "/resources/" + resource.ID,
-	}}, nil
+	}
+	if len(versions) > limit {
+		result["versions"] = versions[:limit]
+		result["next_before"] = versions[limit-1].Version
+	}
+	return mcpOutcome{structured: result}, nil
 }

@@ -28,9 +28,9 @@ func (d *Store) CompactAppends(ctx context.Context) (int64, error) {
 	// instead of retrying it ahead of every other candidate.
 	rows, err := d.db.Query(ctx, `
  WITH bodies AS (
- SELECT id,content_key,content_sha256,content_type,content_encoding,content_size,version,false AS history,append_bytes,version_at AS touched FROM resources WHERE append_bytes>0
+ SELECT id,content_key,content_sha256,content_type,content_encoding,content_size,version,false AS history,append_bytes,version_at AS touched FROM resources WHERE append_bytes>0 AND content_key NOT LIKE 'd2:%'
  UNION ALL
- SELECT resource_id,content_key,content_sha256,content_type,content_encoding,content_size,version,true,append_bytes,replaced_at FROM resource_versions WHERE append_bytes>0 AND sealed_meta IS NULL
+ SELECT resource_id,content_key,content_sha256,content_type,content_encoding,content_size,version,true,append_bytes,replaced_at FROM resource_versions WHERE append_bytes>0 AND content_key NOT LIKE 'd2:%' AND sealed_meta IS NULL
  )
  SELECT b.id,r.owner_id,b.content_key,b.content_sha256,b.content_type,b.content_encoding,b.content_size,b.version,b.history,b.append_bytes,true
  FROM bodies b JOIN resources r ON r.id=b.id JOIN users u ON u.id=r.owner_id

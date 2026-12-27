@@ -550,7 +550,6 @@ func (d *Store) insertQuickShareFromUpload(ctx context.Context, ownerID string, 
 	resource.CreatedAt, resource.UpdatedAt, resource.Version, resource.VersionAt = now, now, 1, now
 	link.ResourceID = resource.ID
 
-	var dropped []string
 	var alreadyCommitted bool
 	var committedID string
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
@@ -615,8 +614,7 @@ ON CONFLICT (id) DO NOTHING
 		if err := markStagedCommittedTx(ctx, tx, ticket.UploadID, resource.ID, 1, true, 0, now); err != nil {
 			return err
 		}
-		dropped, err = trimHistoryTx(ctx, tx, ownerID, "", limit.StorageBytes)
-		return err
+		return nil
 	})
 	if err != nil {
 		d.dropPublishedOnError(ctx, ownerID, rolledBack, resource.ContentKey)
@@ -627,7 +625,6 @@ ON CONFLICT (id) DO NOTHING
 		return d.QuickShareLink(ctx, ownerID, committedID, now)
 	}
 	d.DropBlob(ctx, stagingKey)
-	d.dropObjects(ctx, dropped)
 	return resource, link, nil
 }
 
@@ -673,7 +670,6 @@ func (d *Store) CreateResourceFromUploadInFolder(ctx context.Context, ownerID, f
 		ContentKey: finalKey, ContentSize: st.Size, ContentType: contentType, ContentEncoding: encoding,
 		ContentSHA256: st.SHA256, CreatedAt: now, UpdatedAt: now, Version: 1, VersionAt: now,
 	}
-	var dropped []string
 	var alreadyCommitted bool
 	var committedID string
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
@@ -735,8 +731,7 @@ ON CONFLICT (id) DO NOTHING
 		if err := markStagedCommittedTx(ctx, tx, ticket.UploadID, resource.ID, 1, true, 0, now); err != nil {
 			return err
 		}
-		dropped, err = trimHistoryTx(ctx, tx, ownerID, "", limit.StorageBytes)
-		return err
+		return nil
 	})
 	if err != nil {
 		d.dropPublishedOnError(ctx, ownerID, rolledBack, finalKey)
@@ -747,7 +742,6 @@ ON CONFLICT (id) DO NOTHING
 		return d.ResourceForOwner(ctx, ownerID, committedID)
 	}
 	d.DropBlob(ctx, st.StagingKey)
-	d.dropObjects(ctx, dropped)
 	return resource, nil
 }
 
@@ -798,7 +792,6 @@ func (d *Store) SaveResourceFromUpload(ctx context.Context, ownerID, resourceID 
 	nextSHA := st.SHA256
 
 	var result SaveResult
-	var dropped []string
 	var alreadyCommitted bool
 	var replaceContent bool
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
@@ -886,12 +879,6 @@ WHERE id = $12 AND owner_id = $13
 			return err
 		}
 		result.Version = next.Version
-		trimmed, err := trimHistoryTx(ctx, tx, ownerID, resourceID, limit.StorageBytes)
-		if err != nil {
-			return err
-		}
-		result.Trimmed = len(trimmed)
-		dropped = trimmed
 		return markStagedCommittedTx(ctx, tx, ticket.UploadID, resourceID, result.Version, result.NewVersion, result.Trimmed, now)
 	})
 	if err != nil {
@@ -906,7 +893,6 @@ WHERE id = $12 AND owner_id = $13
 		d.DropBlob(ctx, finalKey)
 	}
 	d.DropBlob(ctx, st.StagingKey)
-	d.dropObjects(ctx, dropped)
 	return result, nil
 }
 
@@ -948,7 +934,6 @@ func (d *Store) CreateSealedResourceFromUploadInFolder(ctx context.Context, owne
 		ContentSize: st.Size, CreatedAt: now, UpdatedAt: now, Version: 1, VersionAt: now,
 		ContentSHA256: st.SHA256, SealedKey: sealedKey, SealedMeta: meta,
 	}
-	var dropped []string
 	var alreadyCommitted bool
 	var committedID string
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
@@ -992,8 +977,7 @@ ON CONFLICT (id) DO NOTHING
 		if err := markStagedCommittedTx(ctx, tx, ticket.UploadID, resource.ID, 1, true, 0, now); err != nil {
 			return err
 		}
-		dropped, err = trimHistoryTx(ctx, tx, ownerID, "", limit.StorageBytes)
-		return err
+		return nil
 	})
 	if err != nil {
 		d.dropPublishedOnError(ctx, ownerID, rolledBack, finalKey)
@@ -1004,7 +988,6 @@ ON CONFLICT (id) DO NOTHING
 		return d.ResourceForOwner(ctx, ownerID, committedID)
 	}
 	d.DropBlob(ctx, st.StagingKey)
-	d.dropObjects(ctx, dropped)
 	return resource, nil
 }
 
@@ -1045,7 +1028,6 @@ func (d *Store) SaveSealedResourceFromUpload(ctx context.Context, ownerID, resou
 		return SaveResult{}, errSealedShape
 	}
 	var result SaveResult
-	var dropped []string
 	var alreadyCommitted bool
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGateForUpload(ctx, tx, ownerID, resourceID, ticket.UploadID, now)
@@ -1096,12 +1078,6 @@ WHERE id = $9 AND owner_id = $10
 			return fmt.Errorf("save sealed resource: %w: %w", ErrInternal, err)
 		}
 		result.Version = next.Version
-		trimmed, err := trimHistoryTx(ctx, tx, ownerID, resourceID, limit.StorageBytes)
-		if err != nil {
-			return err
-		}
-		result.Trimmed = len(trimmed)
-		dropped = trimmed
 		return markStagedCommittedTx(ctx, tx, ticket.UploadID, resourceID, result.Version, result.NewVersion, result.Trimmed, now)
 	})
 	if err != nil {
@@ -1113,6 +1089,5 @@ WHERE id = $9 AND owner_id = $10
 		return result, nil
 	}
 	d.DropBlob(ctx, st.StagingKey)
-	d.dropObjects(ctx, dropped)
 	return result, nil
 }

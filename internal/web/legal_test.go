@@ -135,8 +135,8 @@ func TestPrivacyPolicyNamesR2OnlyWhenConfigured(t *testing.T) {
 func TestPrivacyExplainsStorageAndRevocation(t *testing.T) {
 	app := legalApp(Config{ContactEmail: "ops@example.com"})
 	for locale, phrases := range map[string][]string{
-		"zh-CN": {"待合并的追加内容", "授权持续有效，直到您主动撤销", "分享链接需单独撤销", "资源仍计入账号用量", "30 天内恢复", "不会单独保存快照"},
-		"en":    {"pending appends", "Authorization remains active until you revoke it", "share links must be revoked separately", "still counts toward account limits", "30 days to restore", "does not create a separate snapshot"},
+		"zh-CN": {"待合并的追加内容", "授权持续有效，直到您主动撤销", "分享链接需单独撤销", "资源仍计入账号用量", "30 天内恢复", "不计入账号存储配额"},
+		"en":    {"pending appends", "Authorization remains active until you revoke it", "share links must be revoked separately", "still counts toward account limits", "30 days to restore", "do not count toward your storage quota"},
 	} {
 		body := getLegal(app, "/privacy", locale).Body.String()
 		for _, phrase := range phrases {

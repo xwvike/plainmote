@@ -21,6 +21,15 @@ func TestMigrationCLIRejectsUnexpectedArgs(t *testing.T) {
 	}
 }
 
+func TestMigrationRejectsMissingResourceID(t *testing.T) {
+	for _, id := range []string{"", "bogus", "00000000-0000-0000-0000-000000000000"} {
+		err := run([]string{"migrate-storage", "--to", "d2", "--resource", id, "--apply"}, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "nonzero resource UUID") {
+			t.Fatalf("unexpected validation for %q: %v", id, err)
+		}
+	}
+}
+
 func TestLocalMigrationCLI(t *testing.T) {
 	if os.Getenv("PLAINMOTE_TEST_RUSTFS") != "1" {
 		t.Skip("requires local RustFS")
@@ -56,7 +65,7 @@ func TestLocalMigrationCLI(t *testing.T) {
 	}
 	check := func(destination string, apply bool, want string) {
 		t.Helper()
-		args := []string{"migrate-storage", "--to", destination, "--limit", "1"}
+		args := []string{"migrate-storage", "--to", destination, "--limit", "1", "--resource", r.ID}
 		if apply {
 			args = append(args, "--apply")
 		}
@@ -68,6 +77,9 @@ func TestLocalMigrationCLI(t *testing.T) {
 	check("inline", false, "batch_candidates=1 batch_bytes=5 committed=0")
 	check("inline", true, "committed=1")
 	check("inline", true, "batch_candidates=0")
+	check("d2", false, "batch_candidates=1 batch_bytes=5 committed=0")
+	check("d2", true, "committed=1")
+	check("d2", true, "batch_candidates=0")
 	check("object", false, "batch_candidates=1 batch_bytes=5 committed=0")
 	check("object", true, "committed=1")
 	check("object", false, "batch_candidates=0")

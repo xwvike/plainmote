@@ -454,3 +454,48 @@ func TestMCPVersionMessages(t *testing.T) {
 		t.Fatal("missing escaped notes in history")
 	}
 }
+
+func TestD2MCPPagination(t *testing.T) {
+	db, user, r := testDatabaseWithOptions(t, store.Options{D2: true})
+	client := newVersionClient(t, db, user)
+	app := client.app
+	app.cfg.MCPCollaboration = true
+	token := mcpToken(t, db, user, "read write append", testMCPResource).AccessToken
+	for range 52 {
+		if _, err := db.AppendResource(t.Context(), user.ID, r.ID, uuid.NewString(), []byte("x"), 1024); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		args["resource"] = r.ID
+		got := toolCall(t, app, token, name, args)
+		if got.isError {
+			t.Fatal(got)
+		}
+		return got.structured
+	}
+	page := call("list_versions", map[string]any{"limit": 3})
+	if page["next_before"] != float64(51) {
+		t.Fatal(page)
+	}
+	call("append_resource", map[string]any{"request_id": uuid.NewString(), "text": "尾"})
+	older := call("list_versions", map[string]any{"before": page["next_before"]})
+	items := older["versions"].([]any)
+	if len(items) != 50 || items[0].(map[string]any)["version"] != float64(50) || older["next_before"] != nil {
+		t.Fatal(older)
+	}
+	if got := call("read_resource", map[string]any{"version": 2}); got["text"] != "answer=42\nx" {
+		t.Fatal(got)
+	}
+	if diff := call("diff_versions", map[string]any{"to": 3}); diff["from"] != float64(2) {
+		t.Fatal(diff)
+	}
+	url := versionsPath(r.ID)
+	if html := client.page(url); !strings.Contains(html, "?before=4") || strings.Contains(html, url+"/1\"") {
+		t.Fatal("unbounded page or missing cursor")
+	}
+	if html := client.page(url + "?before=4"); !strings.Contains(html, url+"/1\"") {
+		t.Fatal("lost earliest version")
+	}
+}

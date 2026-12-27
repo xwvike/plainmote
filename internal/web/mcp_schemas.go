@@ -80,6 +80,7 @@ var mcpListVersionsOut = mcpObjectOut([]string{"id", "name", "current_version", 
 	"id":              mcpStringOut,
 	"name":            mcpStringOut,
 	"current_version": mcpIntegerOut,
+	"next_before":     mcpIntegerOut,
 	"versions": map[string]any{"type": "array", "items": mcpObjectOut([]string{"version", "size", "saved_at"}, map[string]any{
 		"version":       mcpIntegerOut,
 		"size":          mcpIntegerOut,

@@ -47,9 +47,7 @@ type legalView struct {
 	Location bool
 	// How many earlier versions a resource keeps, and for how long after
 	// each was replaced.
-	HistoryKeep      int
-	HistoryRetention time.Duration
-	TrashRetention   time.Duration
+	TrashRetention time.Duration
 }
 
 func (a *App) handleLegal(w http.ResponseWriter, r *http.Request) {
@@ -99,9 +97,7 @@ func (a *App) serveLegal(w http.ResponseWriter, r *http.Request, page string) {
 		ExportLimit:   store.ExportLimit,
 		ExportWindow:  store.ExportWindow,
 
-		HistoryKeep:      store.HistoryKeep,
-		HistoryRetention: store.HistoryRetention,
-		TrashRetention:   store.TrashRetention,
+		TrashRetention: store.TrashRetention,
 	}
 	a.renderTemplate(w, r, http.StatusOK, "legal.html", data)
 }

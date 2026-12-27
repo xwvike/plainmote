@@ -89,8 +89,6 @@ func (s *shareWrite) authorize(ctx context.Context, tx pgx.Tx) (string, error) {
 	return identity, nil
 }
 
-func (*shareWrite) protectHistory() bool { return true }
-
 func (s *shareWrite) spend(ctx context.Context, tx pgx.Tx, version int) error {
 	var name string
 	err := tx.QueryRow(ctx, `UPDATE links SET used_count=used_count+1,last_used_at=clock_timestamp()

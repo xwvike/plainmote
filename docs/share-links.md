@@ -4,6 +4,8 @@
 
 When you create a link for a regular file in the web app, it defaults to read-only access for 30 days with unlimited uses. You can change the expiry, use limit and permissions in share settings. Give each recipient or script a separate link so you can revoke it individually. Set `URL` to the share address in your local environment. Keep it out of public logs and source code.
 
+With D2, an append through a link retains the previous version, including earlier attribution and text. A share link grants access only to current content. Revoking a link does not remove history.
+
 ## Reading share links
 
 The share URL is the credential. `GET` returns file bytes, including ciphertext for end-to-end encrypted files. The same URL serves the latest content after an update. `HEAD` returns headers only. Use `ETag` with `If-None-Match` to check for changes. Successful `HEAD` requests and `304 Not Modified` responses count toward the use limit.

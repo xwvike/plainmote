@@ -140,7 +140,6 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		return Resource{}, err
 	}
 
-	var dropped []string
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, ownerID, "", now)
 		if err != nil {
@@ -178,7 +177,7 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 				}
 			}
 		}
-		if project(ctx).FolderID != "" && (usage.Resources+1 > limit.Resources || usage.StorageBytes+resource.ContentSize+usage.HistoryBytes > limit.StorageBytes) {
+		if project(ctx).FolderID != "" && (usage.Resources+1 > limit.Resources || usage.StorageBytes+resource.ContentSize > limit.StorageBytes) {
 			return refusal("project storage limit reached")
 		}
 		if usage.Resources+1 > limit.Resources {
@@ -187,7 +186,7 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		if usage.StorageBytes+resource.ContentSize > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, resource.ContentSize)
 		}
-		if err := publishBody(ctx, tx, resource.ContentKey, input.Content); err != nil {
+		if err := publishBody(ctx, tx, resource.ID, resource.ContentKey, input.Content); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
@@ -199,15 +198,12 @@ VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, 1, $9, $10, NULLIF($11, '')::uuid
 		if err != nil {
 			return fmt.Errorf("create resource: %w: %w", ErrInternal, err)
 		}
-		// New content takes its room from the history, if the history was in it.
-		dropped, err = trimHistoryTx(ctx, tx, ownerID, "", limit.StorageBytes)
-		return err
+		return nil
 	})
 	if err != nil {
 		d.dropPublishedOnError(ctx, ownerID, rolledBack, resource.ContentKey)
 		return Resource{}, err
 	}
-	d.dropObjects(ctx, dropped)
 	return resource, nil
 }
 
@@ -651,9 +647,21 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 	// text, so without this every rename would file a copy of the content.
 	nextSHA := ""
 	storedSHA := current.ContentSHA256
+	var before []byte
 	if replaceContent {
 		nextSHA = contentSHA256(input.Content)
-		storedSHA, err = d.comparisonSHA(ctx, current, int64(len(input.Content)))
+		if d2Key(current.ContentKey) && d2Eligible(input.ContentType, input.Encoding, input.Content) {
+			before, err = d.ReadContent(ctx, current)
+			if err == nil {
+				digest := contentSHA256(before)
+				if storedSHA != "" && storedSHA != digest {
+					return SaveResult{}, errD2Corrupt
+				}
+				storedSHA = digest
+			}
+		} else {
+			storedSHA, err = d.comparisonSHA(ctx, current, int64(len(input.Content)))
+		}
 		if err != nil {
 			return SaveResult{}, err
 		}
@@ -664,10 +672,17 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 
 	// Same ordering as CreateResource: the object is written before the
 	// transaction, so no S3 round trip happens under the account lock.
+	var change *splice
 	nextKey, nextSize := "", int64(0)
 	if replaceContent {
 		nextSize = int64(len(input.Content))
-		nextKey, err = d.prepareBody(ctx, id, input.ContentType, input.Encoding, input.Content)
+		if before != nil {
+			delta := replacement(current, before, input.Content)
+			change = &delta
+			nextKey = newRoot()
+		} else {
+			nextKey, err = d.prepareBody(ctx, id, input.ContentType, input.Encoding, input.Content)
+		}
 		if err != nil {
 			return SaveResult{}, err
 		}
@@ -746,12 +761,12 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		}
 		if edit.share != nil {
 			version := locked.Version
-			extra := int64(0)
+			charged := locked.Size
 			if replaceContent {
 				version++
-				extra = nextSize
+				charged = nextSize
 			}
-			if usage.StorageBytes+usage.HistoryBytes+locked.Size+extra > limit.StorageBytes {
+			if usage.StorageBytes+charged > limit.StorageBytes {
 				return ErrAppendLimit
 			}
 			if err := edit.share.spend(ctx, tx, version); err != nil {
@@ -766,7 +781,15 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 		next := locked
 		next.Type, next.Encoding = input.ContentType, input.Encoding
 		if replaceContent {
-			if err := publishBody(ctx, tx, nextKey, input.Content); err != nil {
+			if change != nil {
+				if locked.Key != current.ContentKey || locked.Version != current.Version {
+					return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
+				}
+				err = change.publish(ctx, tx, id, nextKey)
+			} else {
+				err = publishBody(ctx, tx, id, nextKey, input.Content)
+			}
+			if err != nil {
 				return err
 			}
 			if err := retireTx(ctx, tx, id, locked, now); err != nil {
@@ -779,10 +802,7 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 			result.NewVersion = true
 		}
 		if project(ctx).FolderID != "" {
-			required := usage.StorageBytes + next.Size + usage.HistoryBytes
-			if replaceContent {
-				required += locked.Size
-			}
+			required := usage.StorageBytes + next.Size
 			if required > limit.StorageBytes {
 				return refusal("project storage limit reached")
 			}
@@ -807,12 +827,6 @@ WHERE id = $12 AND owner_id = $13
 			return err
 		}
 		result.Version = next.Version
-		trimmed, err := trimHistoryTx(ctx, tx, ownerID, id, limit.StorageBytes)
-		if err != nil {
-			return err
-		}
-		result.Trimmed = len(trimmed)
-		dropped = append(dropped, trimmed...)
 		return nil
 	})
 	if err != nil {

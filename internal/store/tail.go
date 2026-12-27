@@ -15,8 +15,17 @@ var errTailMissing = errors.New("append range is incomplete")
 // append commits while the caller is reading. Never pin a database connection
 // to a slow HTTP client or fetch the object for a tail-only range.
 func (d *Store) openSnapshot(ctx context.Context, key string, size, tail int64, span *byteSpan) (io.ReadCloser, int64, error) {
+	if d2Key(key) {
+		return d.openD2(ctx, key, size, tail, span)
+	}
 	if tail == 0 {
-		return d.openBody(ctx, key, span)
+		rc, n, err := d.openBody(ctx, key, span)
+		if errors.Is(err, blob.ErrNotFound) {
+			if next, e := d.compactedKey(ctx, key); e == nil && d2Key(next) {
+				return d.redirectedD2(ctx, next, size, span)
+			}
+		}
+		return rc, n, err
 	}
 	start, end := int64(0), size
 	if span != nil {
@@ -30,9 +39,9 @@ func (d *Store) openSnapshot(ctx context.Context, key string, size, tail int64, 
 		return nil, 0, errTailMissing
 	}
 	if end <= base {
-		return d.openPrefix(ctx, key, span, base)
+		return d.openPrefix(ctx, key, span, base, size)
 	}
-	suffix := &tailReader{db: d, ctx: ctx, key: key, pos: max(start, base), end: end}
+	suffix := &tailReader{db: d, ctx: ctx, key: key, pos: max(start, base), end: end, size: size}
 	if start >= base {
 		return io.NopCloser(suffix), end - start, nil
 	}
@@ -40,7 +49,7 @@ func (d *Store) openSnapshot(ctx context.Context, key string, size, tail int64, 
 	if start > 0 {
 		prefix = &byteSpan{start, base - 1}
 	}
-	rc, n, err := d.openPrefix(ctx, key, prefix, base)
+	rc, n, err := d.openPrefix(ctx, key, prefix, base, size)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -62,7 +71,7 @@ func (d *Store) compactedKey(ctx context.Context, key string) (string, error) {
 	return next, err
 }
 
-func (d *Store) openPrefix(ctx context.Context, key string, span *byteSpan, base int64) (io.ReadCloser, int64, error) {
+func (d *Store) openPrefix(ctx context.Context, key string, span *byteSpan, base, size int64) (io.ReadCloser, int64, error) {
 	rc, n, err := d.openBody(ctx, key, span)
 	if !errors.Is(err, blob.ErrNotFound) {
 		return rc, n, err
@@ -77,15 +86,34 @@ func (d *Store) openPrefix(ctx context.Context, key string, span *byteSpan, base
 	if span == nil {
 		span = &byteSpan{0, base - 1}
 	}
+	if d2Key(next) {
+		return d.redirectedD2(ctx, next, size, span)
+	}
 	return d.openBody(ctx, next, span)
 }
 
+// A snapshot may predate several legacy appends. The adopted root then
+// has a longer base, but only its previously selected prefix is authorized.
+func (d *Store) redirectedD2(ctx context.Context, key string, size int64, span *byteSpan) (io.ReadCloser, int64, error) {
+	var base int64
+	if err := d.db.QueryRow(ctx, "SELECT base FROM d2_roots WHERE root=$1", key).Scan(&base); err != nil {
+		return nil, 0, err
+	}
+	if span == nil {
+		span = &byteSpan{0, size - 1}
+	}
+	if base < size || span.end >= size {
+		return nil, 0, errTailMissing
+	}
+	return d.openD2(ctx, key, base, 0, span)
+}
+
 type tailReader struct {
-	db       *Store
-	ctx      context.Context
-	key      string
-	pos, end int64
-	buf      []byte
+	db             *Store
+	ctx            context.Context
+	key            string
+	pos, end, size int64
+	buf            []byte
 }
 
 func (r *tailReader) Read(p []byte) (int, error) {
@@ -135,7 +163,13 @@ func (r *tailReader) Read(p []byte) (int, error) {
 			if err != nil {
 				return 0, err
 			}
-			rc, n, err := r.db.openBody(r.ctx, next, &byteSpan{pos, end - 1})
+			var rc io.ReadCloser
+			var n int64
+			if d2Key(next) {
+				rc, n, err = r.db.redirectedD2(r.ctx, next, r.size, &byteSpan{pos, end - 1})
+			} else {
+				rc, n, err = r.db.openBody(r.ctx, next, &byteSpan{pos, end - 1})
+			}
 			if err != nil {
 				return 0, err
 			}

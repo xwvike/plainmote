@@ -13,17 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// A resource keeps the versions its content replaced, whole, for a while:
-// at most HistoryKeep of them, each for HistoryRetention after it was
-// replaced. They are counted as the account's storage but only ever occupy
-// what its current content leaves free - a save that needs the room takes it
-// back, oldest version first - so history can never be the reason a save is
-// refused.
-const (
-	HistoryKeep      = 10
-	HistoryRetention = 30 * 24 * time.Hour
-)
-
 // ErrVersionConflict marks a save made against a version that is no longer
 // current: the content was saved from somewhere else in the meantime.
 var ErrVersionConflict = errors.New("store: version conflict")
@@ -40,9 +29,7 @@ func (e *VersionConflict) Error() string {
 	return fmt.Sprintf("此资源已在别处更新为 v%d", e.Current)
 }
 
-// SaveResult is what a save did besides saving: the version now current,
-// whether this save is what made it, and how many earlier versions gave up
-// their room to it.
+// SaveResult retains Trimmed for replay of legacy staged upload receipts.
 type SaveResult struct {
 	Version    int
 	NewVersion bool
@@ -116,54 +103,6 @@ VALUES($1, $2, $3, $4, $5, $6, $7, NULLIF($8, 0), $9, $10, $11, $12, $13, $14)
 	return nil
 }
 
-// trimHistoryTx holds the history to its limits after a write and returns the
-// objects of the versions it dropped, for the caller to delete once the
-// transaction has committed. resourceID, when given, is held to HistoryKeep;
-// the account as a whole is held to the room its current content leaves under
-// limit, dropping the versions replaced longest ago first.
-func trimHistoryTx(ctx context.Context, tx pgx.Tx, ownerID, resourceID string, limit int64) ([]string, error) {
-	var keys []string
-	collect := func(rows pgx.Rows, err error) error {
-		if err != nil {
-			return err
-		}
-		dropped, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		keys = append(keys, dropped...)
-		return err
-	}
-	if resourceID != "" {
-		if err := collect(tx.Query(ctx, `
-DELETE FROM resource_versions
-WHERE resource_id = $1 AND version NOT IN (
-  SELECT version FROM resource_versions WHERE resource_id = $1 ORDER BY version DESC LIMIT $2
-)
-RETURNING content_key
-`, resourceID, HistoryKeep)); err != nil {
-			return nil, fmt.Errorf("trim history: %w: %w", ErrInternal, err)
-		}
-	}
-	// Newest first, a running total: every version whose total no longer fits
-	// in the room goes. Trashed resources' earlier versions give up room before
-	// live resources' history; current trashed content is never touched here.
-	if err := collect(tx.Query(ctx, `
-WITH room AS (
-  SELECT $2::bigint - COALESCE(SUM(content_size), 0) AS bytes FROM resources r WHERE r.owner_id = $1 AND `+unexpiredResource+`
-), history AS (
-  SELECT v.resource_id, v.version,
-         SUM(v.content_size) OVER (ORDER BY (r.deleted_at IS NULL) DESC, v.replaced_at DESC, v.resource_id, v.version DESC) AS kept
-  FROM resource_versions v JOIN resources r ON r.id = v.resource_id
-  WHERE r.owner_id = $1 AND `+unexpiredResource+`
-)
-DELETE FROM resource_versions v
-USING history h, room
-WHERE v.resource_id = h.resource_id AND v.version = h.version AND h.kept > room.bytes
-RETURNING v.content_key
-`, ownerID, limit)); err != nil {
-		return nil, fmt.Errorf("fit history: %w: %w", ErrInternal, err)
-	}
-	return keys, nil
-}
-
 // dropObjects deletes objects no row points at any more. It runs after the
 // commit that let go of them, detached from the request: once the rows are
 // gone a client hanging up must not leave the objects behind. A failure costs
@@ -177,7 +116,7 @@ func (d *Store) dropObjects(ctx context.Context, keys []string) {
 	defer cancel()
 	var deleted, failed []string
 	for _, key := range keys {
-		if key == "" || inlineKey(key) {
+		if key == "" || inlineKey(key) || d2Key(key) {
 			continue
 		}
 		if err := d.blobs.Delete(cleanupCtx, key); err != nil {
@@ -217,7 +156,7 @@ func (d *Store) dropPublishedOnError(ctx context.Context, ownerID string, rolled
 	defer cancel()
 	_, err := d.db.Exec(recordCtx, `
 INSERT INTO blob_garbage(key, since, wait_owner)
-SELECT DISTINCT k, now(), $2::uuid FROM unnest($1::text[]) AS k WHERE k <> '' AND k NOT LIKE 'pg:%'
+SELECT DISTINCT k, now(), $2::uuid FROM unnest($1::text[]) AS k WHERE k <> '' AND k NOT LIKE 'pg:%' AND k NOT LIKE 'd2:%'
 ON CONFLICT (key) DO UPDATE SET wait_owner = EXCLUDED.wait_owner
 `, keys, ownerID)
 	if err != nil {
@@ -260,7 +199,8 @@ ORDER BY id FOR UPDATE`, batch); err != nil {
 WITH live AS (
   DELETE FROM blob_garbage g WHERE g.key = ANY($1)
     AND (EXISTS (SELECT 1 FROM resources r WHERE r.content_key = g.key)
-      OR EXISTS (SELECT 1 FROM resource_versions v WHERE v.content_key = g.key))
+      OR EXISTS (SELECT 1 FROM resource_versions v WHERE v.content_key = g.key)
+      OR EXISTS (SELECT 1 FROM d2_packs p WHERE p.key=g.key))
   RETURNING g.key
 )
 SELECT g.key FROM blob_garbage g WHERE g.key = ANY($1)
@@ -308,16 +248,29 @@ func scanVersion(row rowScanner) (Version, error) {
 // ListVersions returns a resource's earlier versions, newest first. The
 // current content is not among them; it is the resource itself.
 func (d *Store) ListVersions(ctx context.Context, ownerID, resourceID string) ([]Version, error) {
+	return d.versionsBefore(ctx, ownerID, resourceID, nil, nil)
+}
+
+// VersionsBefore uses an exclusive upper bound. New writes cannot move a
+// previously issued cursor, and deletes can leave gaps between results.
+func (d *Store) VersionsBefore(ctx context.Context, ownerID, resourceID string, before, limit int) ([]Version, error) {
+	if before < 1 || before > 1<<31-1 || limit < 1 || limit > 101 {
+		return nil, ErrNotFound
+	}
+	return d.versionsBefore(ctx, ownerID, resourceID, before, limit)
+}
+
+func (d *Store) versionsBefore(ctx context.Context, ownerID, resourceID string, before, limit any) ([]Version, error) {
 	if !validUUIDs(ownerID, resourceID) {
 		return nil, ErrNotFound
 	}
-	params := []any{resourceID, ownerID}
+	params := []any{resourceID, ownerID, before, limit}
 	clause := projectClause(ctx, &params)
 	rows, err := d.db.Query(ctx, `
 SELECT `+versionColumns+`
 FROM resource_versions v JOIN resources r ON r.id = v.resource_id
-WHERE v.resource_id = $1 AND r.owner_id = $2 AND r.deleted_at IS NULL`+clause+`
-ORDER BY v.version DESC
+WHERE v.resource_id = $1 AND r.owner_id = $2 AND r.deleted_at IS NULL AND ($3::int IS NULL OR v.version<$3)`+clause+`
+ORDER BY v.version DESC LIMIT $4
 `, params...)
 	if err != nil {
 		return nil, fmt.Errorf("list versions: %w: %w", ErrInternal, err)
@@ -327,6 +280,14 @@ ORDER BY v.version DESC
 		return nil, fmt.Errorf("list versions: %w: %w", ErrInternal, err)
 	}
 	return versions, nil
+}
+
+// NextVersion returns the nearest newer retained version for the owner UI.
+func (d *Store) NextVersion(ctx context.Context, owner, id string, number int) (int, error) {
+	var next int
+	err := d.db.QueryRow(ctx, `SELECT coalesce((SELECT min(version) FROM resource_versions WHERE resource_id=r.id AND version>$3),r.version)
+ FROM resources r WHERE r.owner_id=$1 AND r.id=$2 AND r.deleted_at IS NULL`, owner, id, number).Scan(&next)
+	return next, translateNotFound(err)
 }
 
 // HistoryCount is how many earlier versions a resource has.
@@ -392,9 +353,16 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 	if resource.Sealed() {
 		filename, contentType, encoding = "", SealedContentType, ""
 	}
-	// A copy, not the same key: the history row keeps its own object, and one
-	// object shared by two rows would need counting before either could go.
-	key, err := d.prepareBody(ctx, resourceID, contentType, encoding, body)
+	if d2Key(source.ContentKey) && source.ContentSHA256 != "" && source.ContentSHA256 != contentSHA256(body) {
+		return SaveResult{}, errD2Corrupt
+	}
+	// D2 restores share the source ranges but start a fresh append stream.
+	var key string
+	if d2Key(source.ContentKey) {
+		key = newRoot()
+	} else {
+		key, err = d.prepareBody(ctx, resourceID, contentType, encoding, body)
+	}
 	if err != nil {
 		return SaveResult{}, err
 	}
@@ -405,7 +373,6 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 
 	now := time.Now().UTC()
 	var result SaveResult
-	var dropped []string
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, ownerID, resourceID, now)
 		if err != nil {
@@ -415,8 +382,7 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 		if err != nil {
 			return err
 		}
-		// Gone between the read above and the lock: deleted, or trimmed by a
-		// save that needed the room.
+		// Gone between the read above and the lock: explicitly deleted.
 		var sourceKey string
 		if err := tx.QueryRow(ctx, `SELECT content_key FROM resource_versions WHERE resource_id = $1 AND version = $2 FOR UPDATE`,
 			resourceID, number).Scan(&sourceKey); err != nil {
@@ -430,7 +396,13 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 		if usage.StorageBytes+source.ContentSize > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, source.ContentSize)
 		}
-		if err := publishBody(ctx, tx, key, body); err != nil {
+		if d2Key(source.ContentKey) {
+			plan := splice{source: source.ContentKey, size: source.ContentSize, tail: source.AppendBytes, at: source.ContentSize}
+			err = plan.publish(ctx, tx, resourceID, key)
+		} else {
+			err = publishBody(ctx, tx, resourceID, key, body)
+		}
+		if err != nil {
 			return err
 		}
 		if err := retireTx(ctx, tx, resourceID, current, now); err != nil {
@@ -450,15 +422,12 @@ WHERE id = $10 AND owner_id = $11
 		if err := downgradeNonTextLinks(ctx, tx, resourceID, filename, contentType, encoding); err != nil {
 			return err
 		}
-		dropped, err = trimHistoryTx(ctx, tx, ownerID, resourceID, limit.StorageBytes)
-		return err
+		return nil
 	})
 	if err != nil {
 		d.dropPublishedOnError(ctx, ownerID, rolledBack, key)
 		return SaveResult{}, err
 	}
-	d.dropObjects(ctx, dropped)
-	result.Trimmed = len(dropped)
 	return result, nil
 }
 
@@ -501,8 +470,9 @@ func (d *Store) DeleteVersion(ctx context.Context, ownerID, resourceID string, n
 	}
 	var key string
 	err := d.db.QueryRow(ctx, `
+WITH locked AS (SELECT * FROM resources WHERE id=$1 AND owner_id=$2 AND deleted_at IS NULL FOR UPDATE)
 DELETE FROM resource_versions v
-USING resources r
+USING locked r
 WHERE v.resource_id = r.id AND v.resource_id = $1 AND r.owner_id = $2 AND r.deleted_at IS NULL AND v.version = $3
 RETURNING v.content_key
 `, resourceID, ownerID, number).Scan(&key)
@@ -559,14 +529,4 @@ ORDER BY l.created_at, l.id
 		return nil, fmt.Errorf("last delivered: %w: %w", ErrInternal, err)
 	}
 	return links, nil
-}
-
-// pruneHistory drops versions replaced longer ago than HistoryRetention, rows
-// first and objects after, in batches.
-func (d *Store) pruneHistory(ctx context.Context, conn *pgxpool.Conn, now time.Time) (int64, error) {
-	return deleteInBatches(ctx, conn, `
-DELETE FROM resource_versions WHERE (resource_id, version) IN (
-  SELECT resource_id, version FROM resource_versions
-  WHERE replaced_at < $1 ORDER BY replaced_at LIMIT $2
-)`, now.Add(-HistoryRetention))
 }

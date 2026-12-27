@@ -182,7 +182,7 @@ PLAINMOTE-ADMIN-V1
 | `resources_limit` | integer | 资源数量上限 |
 | `live_links` | integer | 有效分享链接数量 |
 | `storage.current_bytes` | integer | 当前内容占用的容量 |
-| `storage.history_bytes` | integer | 历史版本占用的容量 |
+| `storage.history_bytes` | integer | 历史版本的逻辑字节数，不计入配额 |
 | `storage.limit_bytes` | integer | 容量上限 |
 | `plans` | array | 仅账号详情返回：生效中的套餐，见下表 |
 | `master_password` | boolean | 账号是否已设置用于端到端加密的主密码 |
@@ -221,7 +221,7 @@ PLAINMOTE-ADMIN-V1
 | `size` | integer | 当前内容的大小 |
 | `version` | integer | 当前版本号 |
 | `history_versions` | integer | 历史版本数量 |
-| `history_bytes` | integer | 历史版本占用的容量 |
+| `history_bytes` | integer | 历史版本的逻辑字节数，不计入配额 |
 | `live_links` | integer | 有效分享链接数量 |
 | `created_at`、`updated_at` | time | 创建与更新时间 |
 | `status` | string | `active` 或 `taken_down` |
@@ -284,12 +284,13 @@ PLAINMOTE-ADMIN-V1
     "anonymous": true,
     "max_content_bytes": 10485760,
     "log_retention_hours": 720,
-    "history_keep": 10,
-    "history_retention_days": 30
+    "history_keep": 0,
+    "history_retention_days": 0
   },
   "storage_capabilities": { "r2_analytics": true, "reconcile": true },
   "health": { "database": "ok", "object_storage": "ok" },
   "users": { "total": 12, "suspended": 0, "signed_in_last_30d": 7, "master_password": 3 },
+  "d2": { "enabled": true, "heads": 10, "hot_bytes": 1024, "pack_count": 2, "pack_bytes": 65536, "gc_pending": 0, "database_bytes": 1048576 },
   "resources": { "total": 84, "taken_down": 0, "current_bytes": 5996544, "history_bytes": 8540160, "history_versions": 41, "quick_shares": 5, "encrypted": 9 },
   "links": { "live": 51, "ended_last_7d": 9 },
   "access": {
@@ -300,6 +301,8 @@ PLAINMOTE-ADMIN-V1
   "prune": { "last_run_at": "2026-10-03T04:00:00Z", "access_logs": 0, "sessions": 2, "pastes": 1, "versions": 0 }
 }
 ```
+
+历史数量和保留天数为 0 表示不自动裁剪。`history_bytes` 按每版完整大小累计，共享字节会重复计入。实际用量请分别查看 [D2 指标](d2.zh-CN.md) 和存储桶核对结果。
 
 - `health`：数据库与对象存储的状态，取值为 `ok` 或 `error`；对象存储不支持检测时为 `unknown`。对象存储通过对存储桶的一次元数据请求判断，不读取任何对象。
 - `access`：最近 24 小时与 7 天内经分享链接的访问次数，按结果分类。合并记录的重复拒绝按实际次数计。

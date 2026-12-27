@@ -375,7 +375,7 @@ func TestSealAndUnsealEnforceStorageQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Restrict default plan to 250 bytes so oversized Seal/Unseal fails and
-	// history exceeding room is trimmed.
+	// history exceeding room is retained.
 	if _, err := db.db.Exec(ctx, `UPDATE plans SET max_storage = 250 WHERE is_default`); err != nil {
 		t.Fatal(err)
 	}
@@ -388,20 +388,20 @@ func TestSealAndUnsealEnforceStorageQuota(t *testing.T) {
 		t.Fatalf("seal over storage quota: %v", err)
 	}
 	// Current fits (160B <= 250B), history pushes total over 250B (160+120=280B)
-	// so trimHistoryTx must drop the history version.
+	// and must remain available.
 	if _, err := db.SealResource(ctx, user.ID, resource.ID, 2,
 		SealedPart{Content: fakeBlob("PMr1", 156), Meta: fakeBlob("PMm1", 40)},
 		map[int]SealedPart{1: {Content: fakeBlob("PMr1", 116), Meta: fakeBlob("PMm1", 40)}},
 		wrappedKey(1)); err != nil {
 		t.Fatalf("seal within current quota: %v", err)
 	}
-	if versions, err := db.ListVersions(ctx, user.ID, resource.ID); err != nil || len(versions) != 0 {
-		t.Fatalf("expected history trimmed during seal, got %d (%v)", len(versions), err)
+	if versions, err := db.ListVersions(ctx, user.ID, resource.ID); err != nil || len(versions) != 1 {
+		t.Fatalf("expected history retained during seal, got %d (%v)", len(versions), err)
 	}
 	// Oversized current content on UnsealResource must also be refused.
 	if err := db.UnsealResource(ctx, user.ID, resource.ID, 2,
 		PlainPart{Content: bytes.Repeat([]byte("z"), 300), Name: "Big", Filename: "big.txt"},
-		map[int]PlainPart{}); err == nil || !IsRefusal(err) {
+		map[int]PlainPart{1: {Content: []byte("old"), Filename: "old.txt"}}); err == nil || !IsRefusal(err) {
 		t.Fatalf("unseal over storage quota: %v", err)
 	}
 }

@@ -53,7 +53,7 @@ func start(t *testing.T) *fixture {
 	key := make([]byte, 32)
 	_, err = rand.Read(key)
 	must(t, err)
-	db, err := store.OpenWithOptions(ctx, testsupport.DatabaseURL(t), key, s3, store.Options{InlineText: os.Getenv("PLAINMOTE_TEST_INLINE_TEXT") == "1"})
+	db, err := store.OpenWithOptions(ctx, testsupport.DatabaseURL(t), key, s3, store.Options{D2: os.Getenv("PLAINMOTE_TEST_D2") == "1", InlineText: os.Getenv("PLAINMOTE_TEST_INLINE_TEXT") == "1"})
 	must(t, err)
 	t.Cleanup(db.Close)
 	u, err := db.UpsertUser(ctx, "100", "alice", "Alice", "")

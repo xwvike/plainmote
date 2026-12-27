@@ -208,8 +208,7 @@ type QuotaLimit struct {
 type QuotaUsage struct {
 	Resources int64
 	// StorageBytes is the content the resources hold now; it is what the limit
-	// is enforced on. HistoryBytes is their earlier versions, which live in
-	// whatever room that leaves and give it back when a save needs it.
+	// is enforced on. HistoryBytes reports logical historical sizes only.
 	StorageBytes int64
 	HistoryBytes int64
 }

@@ -26,7 +26,3 @@ func (w *agentWrite) authorize(ctx context.Context, tx pgx.Tx) (string, error) {
 	}
 	return ":" + a.access.GrantID + ":" + a.Instance, nil
 }
-
-func (w *agentWrite) protectHistory() bool {
-	return true
-}

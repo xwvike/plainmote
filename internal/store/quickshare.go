@@ -128,7 +128,6 @@ func (d *Store) insertQuickShare(ctx context.Context, ownerID string, resource R
 	if err := d.blobs.Put(ctx, resource.ContentKey, bytes.NewReader(content), resource.ContentSize); err != nil {
 		return Resource{}, Link{}, fmt.Errorf("store quick share body: %w: %w", ErrInternal, err)
 	}
-	var dropped []string
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, ownerID, "", now)
 		if err != nil {
@@ -178,14 +177,12 @@ ON CONFLICT (id) DO NOTHING
 			}
 			return err
 		}
-		dropped, err = trimHistoryTx(ctx, tx, ownerID, "", limit.StorageBytes)
-		return err
+		return nil
 	})
 	if err != nil {
 		d.dropPublishedOnError(ctx, ownerID, rolledBack, resource.ContentKey)
 		return Resource{}, Link{}, err
 	}
-	d.dropObjects(ctx, dropped)
 	return resource, link, nil
 }
 

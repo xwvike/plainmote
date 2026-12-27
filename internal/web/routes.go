@@ -231,13 +231,9 @@ type pageData struct {
 	AccessLogCount  int
 	LogLinks        []logLinkChoice
 
-	// Version history. HistoryCount is the number of earlier versions;
-	// Versions the list, current first; HistoryGone the range of numbers the
-	// retention rules removed, zero when none.
+	// HistoryBefore is the exclusive cursor for older versions.
 	HistoryCount  int
-	HistoryBytes  int64
-	HistoryKeep   int
-	HistoryDays   int
+	HistoryBefore int
 	Versions      []versionRow
 	HistoryGone   [2]int
 	RemoveVersion int

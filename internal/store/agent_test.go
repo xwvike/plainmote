@@ -187,16 +187,16 @@ func TestAgentHistoryAndRestart(t *testing.T) {
 	}
 	save(t, d, u, r, "log")
 	a := testAgent(t, d, u, "read append")
-	setPlanLimits(t, d, 10, 11)
+	setPlanLimits(t, d, 10, 7)
 	key := uuid.NewString()
 	add := func() (AppendResult, error) { return d.AppendAsAgent(ctx, u.ID, r.ID, key, []byte("entry"), 1024, a) }
-	if _, err := add(); !errors.Is(err, ErrAppendLimit) {
-		t.Fatal("evicted history", err)
+	if _, err := add(); !errors.Is(err, ErrQuotaExceeded) {
+		t.Fatal("current version exceeds quota", err)
 	}
 	if n, err := d.HistoryCount(ctx, u.ID, r.ID); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	setPlanLimits(t, d, 10, 1024)
+	setPlanLimits(t, d, 10, 8)
 	if v, err := add(); err != nil || v.Replayed {
 		t.Fatal(v, err)
 	}

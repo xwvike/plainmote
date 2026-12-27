@@ -40,6 +40,7 @@ type Config struct {
 	SessionTTL      time.Duration
 	LogRetention    time.Duration
 	MaxContent      int64
+	D2              bool
 	InlineText      bool
 	// A sign-in provider is offered only with both its client ID and secret.
 	GitHubID         string
@@ -169,6 +170,10 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.AppendCompaction, err = parseBool("PLAINMOTE_APPEND_COMPACTION", false)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.D2, err = parseBool("PLAINMOTE_D2", false)
 	if err != nil {
 		return Config{}, err
 	}

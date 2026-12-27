@@ -182,7 +182,7 @@ An authenticated request that fails receives `{"error": "<code>", "message": "<d
 | `resources_limit` | integer | Resource limit |
 | `live_links` | integer | Number of live share links |
 | `storage.current_bytes` | integer | Storage used by current content |
-| `storage.history_bytes` | integer | Storage used by earlier versions |
+| `storage.history_bytes` | integer | Logical bytes across earlier versions, excluded from quota |
 | `storage.limit_bytes` | integer | Storage limit |
 | `plans` | array | Account details only: active plans, described below |
 | `master_password` | boolean | Whether the account has set a master password for end-to-end encryption |
@@ -221,7 +221,7 @@ An authenticated request that fails receives `{"error": "<code>", "message": "<d
 | `size` | integer | Size of the current content |
 | `version` | integer | Current version number |
 | `history_versions` | integer | Number of earlier versions |
-| `history_bytes` | integer | Storage used by earlier versions |
+| `history_bytes` | integer | Logical bytes across earlier versions, excluded from quota |
 | `live_links` | integer | Number of live share links |
 | `created_at`, `updated_at` | time | Creation and update times |
 | `status` | string | `active` or `taken_down` |
@@ -284,12 +284,13 @@ No endpoint returns a share link's token or address.
     "anonymous": true,
     "max_content_bytes": 10485760,
     "log_retention_hours": 720,
-    "history_keep": 10,
-    "history_retention_days": 30
+    "history_keep": 0,
+    "history_retention_days": 0
   },
   "storage_capabilities": { "r2_analytics": true, "reconcile": true },
   "health": { "database": "ok", "object_storage": "ok" },
   "users": { "total": 12, "suspended": 0, "signed_in_last_30d": 7, "master_password": 3 },
+  "d2": { "enabled": true, "heads": 10, "hot_bytes": 1024, "pack_count": 2, "pack_bytes": 65536, "gc_pending": 0, "database_bytes": 1048576 },
   "resources": { "total": 84, "taken_down": 0, "current_bytes": 5996544, "history_bytes": 8540160, "history_versions": 41, "quick_shares": 5, "encrypted": 9 },
   "links": { "live": 51, "ended_last_7d": 9 },
   "access": {
@@ -300,6 +301,8 @@ No endpoint returns a share link's token or address.
   "prune": { "last_run_at": "2026-10-03T04:00:00Z", "access_logs": 0, "sessions": 2, "pastes": 1, "versions": 0 }
 }
 ```
+
+Zero history count and retention settings mean no automatic trimming. Logical `history_bytes` counts shared content once per version. Use the [D2 counters](d2.md) and bucket reconciliation for physical storage.
 
 - `health`: the status of the database and object storage, `ok` or `error`; `unknown` when the object storage cannot be checked. Object storage is checked with a single metadata request on the bucket, without reading any object.
 - `access`: accesses through share links in the last 24 hours and 7 days, by result. Repeated refusals that were merged into one record are counted individually.

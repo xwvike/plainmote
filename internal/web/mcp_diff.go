@@ -33,7 +33,7 @@ func (a *App) mcpDiffVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 		to = resource.Version
 	}
 	if from == 0 {
-		earlier, err := a.db.ListVersions(x.r.Context(), x.user.ID, resource.ID)
+		earlier, err := a.db.VersionsBefore(x.r.Context(), x.user.ID, resource.ID, min(resource.Version, to), 1)
 		if err != nil {
 			return mcpOutcome{}, err
 		}

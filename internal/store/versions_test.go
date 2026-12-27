@@ -105,34 +105,31 @@ func TestUnhashedRowsAreComparedOnce(t *testing.T) {
 	}
 }
 
-func TestHistoryKeepsTheLatestTen(t *testing.T) {
+func TestHistoryBeyondTen(t *testing.T) {
 	db, user, resource := testDatabase(t)
 	ctx := context.Background()
 	blobs := db.blobs.(*memoryBlobs)
 
-	for i := range HistoryKeep + 3 {
+	for i := range 13 {
 		save(t, db, user, resource, fmt.Sprintf("answer=%d\n", 100+i))
 	}
 	versions, err := db.ListVersions(ctx, user.ID, resource.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != HistoryKeep {
-		t.Fatalf("history holds %d, want %d", len(versions), HistoryKeep)
+	if len(versions) != 13 {
+		t.Fatalf("history holds %d, want %d", len(versions), 13)
 	}
-	// v14 is current; v4..v13 are kept, newest first.
-	if versions[0].Number != 13 || versions[len(versions)-1].Number != 4 {
+	// v14 is current; v1..v13 are kept, newest first.
+	if versions[0].Number != 13 || versions[len(versions)-1].Number != 1 {
 		t.Fatalf("kept the wrong ones: v%d..v%d", versions[0].Number, versions[len(versions)-1].Number)
 	}
-	if got := blobs.Count(); got != HistoryKeep+1 {
-		t.Fatalf("dropped versions must take their objects: %d objects for %d versions and the current one", got, HistoryKeep)
+	if got := blobs.Count(); got != 13+1 {
+		t.Fatalf("all versions must keep their objects: %d objects for %d versions and the current one", got, 13)
 	}
 }
 
-// TestHistoryGivesWayToContent is the storage rule: history lives in the room
-// current content leaves, and a save that needs it takes it back - oldest
-// first - rather than being refused.
-func TestHistoryGivesWayToContent(t *testing.T) {
+func TestHistoryDoesNotConsumeQuota(t *testing.T) {
 	db, user, resource := testDatabase(t)
 	ctx := context.Background()
 	// The first resource is 10 bytes; the limit leaves room for a little history.
@@ -149,7 +146,6 @@ func TestHistoryGivesWayToContent(t *testing.T) {
 		t.Fatalf("usage should split current and history: %+v", usage)
 	}
 
-	// 70 bytes of new content leaves 20 for history: the two newest survive.
 	if _, err := db.CreateResource(ctx, user.ID, "big", "big.txt", bytes.Repeat([]byte("x"), 70), ""); err != nil {
 		t.Fatalf("history must never be why a save is refused: %v", err)
 	}
@@ -157,20 +153,14 @@ func TestHistoryGivesWayToContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != 2 || versions[0].Number != 4 || versions[1].Number != 3 {
-		t.Fatalf("the oldest should have gone first, kept %+v", versions)
+	if len(versions) != 4 {
+		t.Fatal(versions)
 	}
-
-	// A save that grows content trims too, and says how many it took.
-	result := save(t, db, user, resource, "answer=1234567890\n") // 18 bytes, retires 10
-	if result.Trimmed == 0 {
-		t.Fatalf("growing content should have taken history's room, result %+v", result)
+	result := save(t, db, user, resource, "answer=1234567890\n")
+	usage, err = db.UsageForUser(ctx, user.ID)
+	if err != nil || result.Trimmed != 0 || usage.StorageBytes != 88 || usage.HistoryBytes != 50 {
+		t.Fatal(result, usage, err)
 	}
-	usage, _ = db.UsageForUser(ctx, user.ID)
-	if usage.StorageBytes+usage.HistoryBytes > 100 {
-		t.Fatalf("history overflowed the limit: %+v", usage)
-	}
-
 	// Content itself is still held to the limit.
 	_, err = db.CreateResource(ctx, user.ID, "too big", "too.txt", bytes.Repeat([]byte("x"), 20), "")
 	if !errors.Is(err, ErrQuotaExceeded) {
@@ -321,29 +311,23 @@ func TestDeletingAccountTakesHistory(t *testing.T) {
 	}
 }
 
-func TestOldVersionsArePruned(t *testing.T) {
+func TestOldVersionsSurvivePrune(t *testing.T) {
 	db, user, resource := testDatabase(t)
 	ctx := context.Background()
 	blobs := db.blobs.(*memoryBlobs)
 	save(t, db, user, resource, "answer=43\n")
 	save(t, db, user, resource, "answer=44\n")
 	if _, err := db.db.Exec(ctx, `UPDATE resource_versions SET replaced_at = $1 WHERE version = 1`,
-		time.Now().Add(-HistoryRetention-time.Hour)); err != nil {
+		time.Now().Add(-365*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	result, err := db.Prune(ctx, 0, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Versions != 1 {
-		t.Fatalf("only the version replaced over the retention ago goes, removed %d", result.Versions)
-	}
-	versions, _ := db.ListVersions(ctx, user.ID, resource.ID)
-	if len(versions) != 1 || versions[0].Number != 2 {
-		t.Fatalf("v2 stays: %+v", versions)
-	}
-	if got := blobs.Count(); got != 2 {
-		t.Fatalf("the pruned version's object goes too; %d left", got)
+	versions, err := db.ListVersions(ctx, user.ID, resource.ID)
+	if result.Versions != 0 || err != nil || len(versions) != 2 || blobs.Count() != 3 {
+		t.Fatal(result, versions, err)
 	}
 }
 

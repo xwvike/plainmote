@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,7 +94,11 @@ func (a *App) handleVersionList(w http.ResponseWriter, r *http.Request, user Use
 		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	versions, err := a.db.ListVersions(r.Context(), user.ID, resource.ID)
+	before, _ := strconv.Atoi(r.URL.Query().Get("before"))
+	if before <= 0 || before > resource.Version {
+		before = resource.Version
+	}
+	versions, err := a.db.VersionsBefore(r.Context(), user.ID, resource.ID, before, 51)
 	if err != nil {
 		a.renderError(w, http.StatusInternalServerError, err)
 		return
@@ -107,8 +112,15 @@ func (a *App) handleVersionList(w http.ResponseWriter, r *http.Request, user Use
 	data.Error = r.URL.Query().Get("error")
 	data.ModalMode = modalModeFromRequest(r)
 	data.Resource = resource
-	data.HistoryKeep = store.HistoryKeep
-	data.HistoryDays = int(store.HistoryRetention / (24 * time.Hour))
+	if len(versions) > 50 {
+		versions = versions[:50]
+		data.HistoryBefore = versions[49].Number
+	}
+	data.HistoryCount, err = a.db.HistoryCount(r.Context(), user.ID, resource.ID)
+	if err != nil {
+		a.renderError(w, http.StatusInternalServerError, err)
+		return
+	}
 
 	linksOf := func(number int) []string {
 		var names []string
@@ -124,34 +136,28 @@ func (a *App) handleVersionList(w http.ResponseWriter, r *http.Request, user Use
 		Current: true, RestoredFrom: resource.RestoredFrom, Message: resource.VersionMessage, Links: linksOf(resource.Version),
 	})
 	for _, version := range versions {
-		data.HistoryBytes += version.ContentSize
 		data.Versions = append(data.Versions, versionRow{
 			Number: version.Number, SavedAt: version.SavedAt, Size: version.ContentSize,
 			RestoredFrom: version.RestoredFrom, Message: version.VersionMessage, Links: linksOf(version.Number),
 		})
 	}
-	data.HistoryCount = len(versions)
-	// Numbers below the oldest kept one were removed by the retention rules.
-	// Said once, as a range, so the list does not appear to skip for no reason.
 	oldest := resource.Version
 	if len(versions) > 0 {
 		oldest = versions[len(versions)-1].Number
 	}
-	if oldest > 1 {
+	if oldest > 1 && data.HistoryBefore == 0 && (len(versions) > 0 || data.HistoryCount == 0) {
 		data.HistoryGone = [2]int{1, oldest - 1}
 	}
 	if remove, err := strconv.Atoi(r.URL.Query().Get("remove")); err == nil {
-		for _, version := range versions {
-			if version.Number == remove {
-				data.RemoveVersion = remove
-			}
+		if _, err := a.db.VersionForOwner(r.Context(), user.ID, resource.ID, remove); err == nil {
+			data.RemoveVersion = remove
 		}
 	}
 	a.renderTemplate(w, r, http.StatusOK, "versions.html", data)
 }
 
 func (a *App) renderVersion(w http.ResponseWriter, r *http.Request, user User, resource Resource, version store.Version, pageError string) {
-	versions, err := a.db.ListVersions(r.Context(), user.ID, resource.ID)
+	versions, err := a.db.VersionsBefore(r.Context(), user.ID, resource.ID, version.Number, 1)
 	if err != nil {
 		a.renderError(w, http.StatusInternalServerError, err)
 		return
@@ -161,16 +167,13 @@ func (a *App) renderVersion(w http.ResponseWriter, r *http.Request, user User, r
 	data.ModalMode = modalModeFromRequest(r)
 	data.Resource = resource
 	data.Viewed = version
-	// Neighbours among what is kept: older is further down the list, newer
-	// is further up, and above the newest kept version is the current one.
-	data.NextVersion = resource.Version
-	for _, other := range versions {
-		if other.Number < version.Number && data.PrevVersion == 0 {
-			data.PrevVersion = other.Number
-		}
-		if other.Number > version.Number {
-			data.NextVersion = other.Number
-		}
+	data.NextVersion, err = a.db.NextVersion(r.Context(), user.ID, resource.ID, version.Number)
+	if err != nil {
+		a.renderError(w, http.StatusInternalServerError, err)
+		return
+	}
+	if len(versions) > 0 {
+		data.PrevVersion = versions[0].Number
 	}
 	if store.TextLike(version.ContentType) {
 		body, err := a.db.ReadVersion(r.Context(), version)
@@ -389,7 +392,7 @@ func (a *App) handleCompare(w http.ResponseWriter, r *http.Request, user User, r
 		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	versions, err := a.db.ListVersions(r.Context(), user.ID, resource.ID)
+	versions, err := a.db.VersionsBefore(r.Context(), user.ID, resource.ID, resource.Version, 50)
 	if err != nil {
 		a.renderError(w, http.StatusInternalServerError, err)
 		return
@@ -417,6 +420,11 @@ func (a *App) handleCompare(w http.ResponseWriter, r *http.Request, user User, r
 			data := a.basePage(r, user)
 			data.ModalMode = modalModeFromRequest(r)
 			data.Resource = resource
+			for _, v := range []int{from, to} {
+				if !slices.Contains(choices, v) {
+					choices = append(choices, v)
+				}
+			}
 			data.DiffChoices = choices
 			data.DiffFrom, data.DiffTo = before, after
 			data.DiffFull = query.Get("full") != ""

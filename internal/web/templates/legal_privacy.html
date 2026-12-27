@@ -63,7 +63,7 @@
   <li>数据导出记录：{{legalDuration true .Legal.ExportWindow}}后删除。</li>
   <li>资源移入回收站后，分享链接立即撤销，资源仍计入账号用量。您可以在 {{legalDuration true .Legal.TrashRetention}}内恢复或提前永久删除。到期后系统会定期清理。永久删除会移除正文、历史版本和全部分享链接。</li>
   <li>追加操作的回执在满 24 小时后定期清理。MCP 读取进度随相应授权记录或资源的永久删除而清除。</li>
-  <li>资源的历史版本：资源内容被替换后，原内容按保留规则存为历史版本。追加文本不会单独保存快照。每个资源最多保留 {{.Legal.HistoryKeep}} 个，每个版本自被替换时起最长保留 {{legalDuration true .Legal.HistoryRetention}}；存储空间不足时，最早被替换的版本将提前删除。您可以随时删除单个历史版本。</li>
+  <li>历史版本不因数量、时间或配额自动删除，不计入账号存储配额。启用 D2 的文本会保留每次追加前的版本。旧数据可能有版本缺口。您可以主动删除单个历史版本。</li>
   <li>管理操作记录：长期保存，用于核查运营者进行的管理操作；删除账号或资源不会删除针对其作出的管理操作记录。</li>
   <li>访问记录：{{if .Legal.LogRetention}}保存 {{legalDuration true .Legal.LogRetention}}后自动删除；删除资源不会提前删除其访问记录。{{else}}不自动删除；删除资源亦不会删除其访问记录。{{end}}</li>
   {{if .Legal.Anonymous}}<li>临时分享：链接失效后删除；转为资源的，按资源的规定保存。</li>{{end}}
@@ -169,7 +169,7 @@
   <li>Data export records: deleted after {{legalDuration false .Legal.ExportWindow}}.</li>
   <li>Moving a resource to the trash immediately revokes its links. It still counts toward account limits. You have {{legalDuration false .Legal.TrashRetention}} to restore or permanently delete it before scheduled cleanup. Permanent deletion removes the content, earlier versions and all share links.</li>
   <li>Scheduled cleanup removes append receipts older than 24 hours. Saved MCP reading positions are removed when the corresponding authorization record or resource is permanently deleted.</li>
-  <li>Earlier versions of resources: when the content of a resource is replaced, the previous content is kept as an earlier version. Appending text does not create a separate snapshot. Each resource keeps at most {{.Legal.HistoryKeep}}, each for at most {{legalDuration false .Legal.HistoryRetention}} from when it was replaced; when storage runs short, the versions replaced longest ago are deleted sooner. You may delete any earlier version at any time.</li>
+  <li>Earlier versions do not count toward your storage quota and are never automatically removed for age, count or quota. D2 texts retain the version before each append. Older files may have gaps. You can delete individual versions.</li>
   <li>Records of administrative actions: retained indefinitely, so that the operator’s actions can be reviewed. Deleting an account or a resource does not delete the records of actions taken on it.</li>
   <li>Access records: {{if .Legal.LogRetention}}deleted automatically after {{legalDuration false .Legal.LogRetention}}. Deleting a resource does not cause its access records to be deleted earlier.{{else}}not deleted automatically. Deleting a resource does not delete its access records.{{end}}</li>
   {{if .Legal.Anonymous}}<li>Quick shares: deleted after the link expires; once converted into a resource, kept as resources are.</li>{{end}}

@@ -21,6 +21,7 @@ type Store struct {
 	db         *pgxpool.Pool
 	blobs      blob.Store
 	inlineText bool
+	d2         bool
 	cipher     *tokenCipher
 
 	// The last prune that finished, for the operator's overview.
@@ -30,6 +31,8 @@ type Store struct {
 }
 
 type Options struct {
+	// D2 opts new UTF-8 texts and legacy appends into immutable manifests.
+	D2 bool
 	// InlineText enables new PostgreSQL writes. Existing bodies always remain readable.
 	InlineText bool
 }
@@ -61,7 +64,7 @@ func OpenWithOptions(ctx context.Context, databaseURL string, key []byte, blobs 
 		pool.Close()
 		return nil, fmt.Errorf("connect PostgreSQL: %w", err)
 	}
-	store := &Store{db: pool, blobs: blobs, cipher: cipher, inlineText: opts.InlineText}
+	store := &Store{db: pool, blobs: blobs, cipher: cipher, inlineText: opts.InlineText, d2: opts.D2}
 	if err := store.initializeSchema(ctx); err != nil {
 		pool.Close()
 		return nil, err

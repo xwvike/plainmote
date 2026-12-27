@@ -115,7 +115,6 @@ func (d *Store) CreateSealedResourceInFolder(ctx context.Context, ownerID, id, f
 	if err := d.blobs.Put(ctx, resource.ContentKey, bytes.NewReader(part.Content), resource.ContentSize); err != nil {
 		return Resource{}, fmt.Errorf("store sealed body: %w: %w", ErrInternal, err)
 	}
-	var dropped []string
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, ownerID, "", now)
 		if err != nil {
@@ -142,14 +141,12 @@ ON CONFLICT (id) DO NOTHING
 		if tag.RowsAffected() == 0 {
 			return errSealedShape
 		}
-		dropped, err = trimHistoryTx(ctx, tx, ownerID, "", limit.StorageBytes)
-		return err
+		return nil
 	})
 	if err != nil {
 		d.dropPublishedOnError(ctx, ownerID, rolledBack, resource.ContentKey)
 		return Resource{}, err
 	}
-	d.dropObjects(ctx, dropped)
 	return resource, nil
 }
 
@@ -191,7 +188,6 @@ func (d *Store) SaveSealedResourceWithFallbackUpload(ctx context.Context, ownerI
 	}
 	now := time.Now().UTC()
 	var result SaveResult
-	var dropped []string
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, ownerID, id, now)
 		if err != nil {
@@ -234,12 +230,6 @@ WHERE id = $9 AND owner_id = $10
 			return fmt.Errorf("save sealed resource: %w: %w", ErrInternal, err)
 		}
 		result.Version = next.Version
-		trimmed, err := trimHistoryTx(ctx, tx, ownerID, id, limit.StorageBytes)
-		if err != nil {
-			return err
-		}
-		result.Trimmed = len(trimmed)
-		dropped = trimmed
 		return nil
 	})
 	if err != nil {
@@ -248,7 +238,6 @@ WHERE id = $9 AND owner_id = $10
 		}
 		return SaveResult{}, err
 	}
-	d.dropObjects(ctx, dropped)
 	return result, nil
 }
 
@@ -391,12 +380,11 @@ WHERE id = $1 AND owner_id = $2
 		if err != nil {
 			return fmt.Errorf("revoke links: %w: %w", ErrInternal, err)
 		}
-		revoked = int(tag.RowsAffected())
-		trimmed, err := trimHistoryTx(ctx, tx, ownerID, id, limit.StorageBytes)
-		if err != nil {
+		if err := clearD2(ctx, tx, id); err != nil {
 			return err
 		}
-		dropped = append(append(oldKeys, locked.Key), trimmed...)
+		revoked = int(tag.RowsAffected())
+		dropped = append(oldKeys, locked.Key)
 		return nil
 	})
 	if err != nil {
@@ -502,11 +490,7 @@ WHERE id = $1 AND owner_id = $2
 		if _, err := tx.Exec(ctx, `UPDATE links SET sealed_key = NULL, owner_key = NULL WHERE resource_id = $1`, id); err != nil {
 			return fmt.Errorf("unseal links: %w: %w", ErrInternal, err)
 		}
-		trimmed, err := trimHistoryTx(ctx, tx, ownerID, id, limit.StorageBytes)
-		if err != nil {
-			return err
-		}
-		dropped = append(append(oldKeys, locked.Key), trimmed...)
+		dropped = append(oldKeys, locked.Key)
 		return nil
 	})
 	if err != nil {

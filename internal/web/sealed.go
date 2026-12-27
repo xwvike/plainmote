@@ -27,7 +27,9 @@ const sealedPath = "sealed"
 // sealedRequestLimit bounds one request: turning encryption on or off sends
 // the current content and every earlier version at once.
 func (a *App) sealedRequestLimit() int64 {
-	return int64(store.HistoryKeep+2) * (a.cfg.MaxContent + 64<<10)
+	// Keep the existing multipart byte budget independent of history count.
+	const multipartBudget = 12
+	return multipartBudget * (a.cfg.MaxContent + 64<<10)
 }
 
 func (a *App) sealedFail(w http.ResponseWriter, r *http.Request, status int, code string, err error) {

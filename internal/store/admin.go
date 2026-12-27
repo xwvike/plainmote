@@ -61,6 +61,15 @@ VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 // Overview.
 
 type AdminOverview struct {
+	D2 struct {
+		Enabled       bool  `json:"enabled"`
+		Heads         int64 `json:"heads"`
+		HotBytes      int64 `json:"hot_bytes"`
+		PackBytes     int64 `json:"pack_bytes"`
+		PackCount     int64 `json:"pack_count"`
+		GCPending     int64 `json:"gc_pending"`
+		DatabaseBytes int64 `json:"database_bytes"`
+	} `json:"d2"`
 	Users struct {
 		Total          int64 `json:"total"`
 		Suspended      int64 `json:"suspended"`
@@ -96,6 +105,17 @@ type AdminOverview struct {
 
 func (d *Store) AdminOverview(ctx context.Context, now time.Time) (AdminOverview, error) {
 	var o AdminOverview
+	o.D2.Enabled = d.d2
+	// Logical history size may count the same bytes many times. Also expose
+	// actual live payload and relation sizes, never keys or contents.
+	if err := d.db.QueryRow(ctx, `SELECT
+ (SELECT count(*) FROM resources WHERE content_key LIKE 'd2:%'),
+ (SELECT coalesce(sum(hi-lo),0) FROM d2_segments WHERE pack IS NULL),
+ coalesce(sum(n),0),count(*),(SELECT count(*) FROM d2_gc),
+ (SELECT sum(pg_total_relation_size(rel::regclass)) FROM unnest(ARRAY['d2_roots','d2_pages','d2_branch','d2_leaf','d2_packs','d2_segments','d2_readers','d2_gc','resource_versions']) rel)
+ FROM d2_packs`).Scan(&o.D2.Heads, &o.D2.HotBytes, &o.D2.PackBytes, &o.D2.PackCount, &o.D2.GCPending, &o.D2.DatabaseBytes); err != nil {
+		return o, fmt.Errorf("D2 usage: %w: %w", ErrInternal, err)
+	}
 	wrap := func(err error) error { return fmt.Errorf("admin overview: %w: %w", ErrInternal, err) }
 	if err := d.db.QueryRow(ctx, `
 SELECT COUNT(*), COUNT(*) FILTER (WHERE suspended_at IS NOT NULL), COUNT(*) FILTER (WHERE last_signed_in_at > $2),

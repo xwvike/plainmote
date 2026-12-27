@@ -33,7 +33,6 @@ type AppendResult struct {
 // and adds a header to the text.
 type appendSource interface {
 	authorize(context.Context, pgx.Tx) (identity string, err error)
-	protectHistory() bool
 }
 
 // AppendResource serializes receipt lookup, byte allocation, publication and
@@ -65,7 +64,6 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		author, instance = w.agent.access.GrantID, w.agent.Instance
 	}
 	var result AppendResult
-	var dropped []string
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, owner, id, time.Now().UTC())
 		if err != nil {
@@ -139,9 +137,6 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, size)
 		}
 
-		if source != nil && source.protectHistory() && usage.HistoryBytes > limit.StorageBytes-usage.StorageBytes-size {
-			return ErrAppendLimit
-		}
 		sealed, err := d.cipher.seal(digest)
 		if err != nil {
 			return err
@@ -150,12 +145,26 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		// A full 64 KiB request plus its header can span two storage rows.
 		// Publish both under one revision and one receipt.
 		rows := 0
-		for offset := 0; offset < len(data); offset += MaxAppendBytes {
-			chunk := data[offset:min(offset+MaxAppendBytes, len(data))]
-			if _, err = tx.Exec(ctx, "INSERT INTO content_appends(content_key,start_byte,revision,body,owner_id) VALUES($1,$2,$3,$4,$5)", head.Key, head.Size+int64(offset), result.Version, chunk, owner); err != nil {
+		if d.d2 || d2Key(head.Key) {
+			if !d2Key(head.Key) {
+				if err := adoptD2(ctx, tx, id, &head); err != nil {
+					return err
+				}
+			}
+			if err := retireTx(ctx, tx, id, head, now); err != nil {
 				return err
 			}
-			rows++
+			if err := insertD2(ctx, tx, id, head.Key, head.Size, data); err != nil {
+				return err
+			}
+		} else {
+			for offset := 0; offset < len(data); offset += MaxAppendBytes {
+				chunk := data[offset:min(offset+MaxAppendBytes, len(data))]
+				if _, err = tx.Exec(ctx, "INSERT INTO content_appends(content_key,start_byte,revision,body,owner_id) VALUES($1,$2,$3,$4,$5)", head.Key, head.Size+int64(offset), result.Version, chunk, owner); err != nil {
+					return err
+				}
+				rows++
+			}
 		}
 		if _, err = tx.Exec(ctx, "INSERT INTO append_receipts(resource_id,request_id,digest,revision,end_byte,agent_id,instance_id,generation,start_byte) SELECT id,$2,$3,$4,$5,$6,$7,read_generation,$8 FROM resources WHERE id=$1", id, request, base64.RawURLEncoding.EncodeToString(sealed), result.Version, size, author, instance, head.Size); err != nil {
 			return err
@@ -165,27 +174,23 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
  updated_at=$5,version_at=$5,content_sha256='',restored_from=NULL,version_message='' WHERE id=$1`, id, size, len(data), result.Version, now); err != nil {
 			return err
 		}
-		if usage.HistoryBytes > limit.StorageBytes-usage.StorageBytes-size {
-			dropped, err = trimHistoryTx(ctx, tx, owner, "", limit.StorageBytes)
-		}
-		if err != nil {
-			return err
-		}
-		// Lock the deployment before the account, as in release_append_usage.
-		for _, q := range []struct {
-			scope          string
-			entries, bytes int64
-		}{
-			{"", 200000, 128 << 20}, {uuid.MustParse(owner).String(), 50000, 32 << 20},
-		} {
-			tag, err := tx.Exec(ctx, `INSERT INTO append_usage(scope,entries,bytes) VALUES ($1,$5,$2)
+		if rows > 0 {
+			// Lock the deployment before the account, as in release_append_usage.
+			for _, q := range []struct {
+				scope          string
+				entries, bytes int64
+			}{
+				{"", 200000, 128 << 20}, {uuid.MustParse(owner).String(), 50000, 32 << 20},
+			} {
+				tag, err := tx.Exec(ctx, `INSERT INTO append_usage(scope,entries,bytes) VALUES ($1,$5,$2)
             ON CONFLICT(scope) DO UPDATE SET entries=append_usage.entries+$5,bytes=append_usage.bytes+$2
             WHERE append_usage.entries+$5<=$3 AND append_usage.bytes+$2<=$4`, q.scope, len(data), q.entries, q.bytes, rows)
-			if err != nil {
-				return err
-			}
-			if tag.RowsAffected() != 1 {
-				return ErrAppendLimit
+				if err != nil {
+					return err
+				}
+				if tag.RowsAffected() != 1 {
+					return ErrAppendLimit
+				}
 			}
 		}
 		// Preserve the retry window even when compaction has released tail space.
@@ -201,6 +206,5 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 	if err != nil {
 		return AppendResult{}, err
 	}
-	d.dropObjects(ctx, dropped)
 	return result, nil
 }
