@@ -3,6 +3,7 @@ package acceptance
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -86,11 +87,31 @@ func TestConcurrentLog(t *testing.T) {
 		qa.ack(t, id, page)
 		if i == 0 {
 			qa.rejected(t, "ack_increments", obj{"resource": id, "ack": stale["ack"]})
-			for _, to := range []string{"object", "inline", "object"} {
-				report, err := f.db.MigrateBodies(t.Context(), store.Migration{To: to, Apply: true, Limit: 100})
+			if os.Getenv("PLAINMOTE_TEST_D2") == "1" {
+				for _, to := range []string{"object", "inline"} {
+					report, err := f.db.MigrateBodies(t.Context(), store.Migration{To: to, Apply: true, Limit: 100})
+					if err == nil || report.Moved != 0 {
+						t.Fatal("D2 allowed legacy migration: " + to)
+					}
+				}
+				report, err := f.db.MigrateBodies(t.Context(), store.Migration{To: "d2", ResourceID: id.(string), Apply: true, Limit: 100})
 				must(t, err)
-				if report.Moved == 0 || dev.call(t, "read_resource", args)["text"] != want {
-					t.Fatal("migration: " + to)
+				if report.Candidates != 0 {
+					t.Fatal("new log still needs D2 migration")
+				}
+				for v := 1; v <= len(lines); v++ {
+					snapshot := dev.call(t, "read_resource", obj{"resource": id, "version": v})
+					if snapshot["text"] != strings.Join(lines[:v], "") {
+						t.Fatalf("wrong concurrent log at version %d", v)
+					}
+				}
+			} else {
+				for _, to := range []string{"object", "inline", "object"} {
+					report, err := f.db.MigrateBodies(t.Context(), store.Migration{To: to, Apply: true, Limit: 100})
+					must(t, err)
+					if report.Moved == 0 || dev.call(t, "read_resource", args)["text"] != want {
+						t.Fatal("migration: " + to)
+					}
 				}
 			}
 			if dev.call(t, "append_resource", last)["replayed"] != true {
