@@ -66,7 +66,7 @@ func Run() error {
 	defer db.Close()
 
 	go prune(ctx, db, cfg.LogRetention)
-	// Deletions and reader leases also need maintenance after opting out.
+	// A previous startup or migration may have permanently enabled D2.
 	worker, cancelWorker := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); runMaintenance(worker, "D2 storage", db.MaintainD2) }()

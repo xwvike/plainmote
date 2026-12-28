@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,8 @@ import (
 )
 
 func TestMCPUpdateRetryAcrossCompaction(t *testing.T) {
-	d, u, r := testDatabase(t)
+	url := testDatabaseURL(t)
+	d, u, r := testDatabaseAt(t, url, store.Options{D2: os.Getenv("PLAINMOTE_TEST_D2") == "1", InlineText: os.Getenv("PLAINMOTE_TEST_INLINE_TEXT") == "1"})
 	ctx := t.Context()
 	app := newTestApp(d)
 	app.cfg.MCPCollaboration = true
@@ -44,9 +46,21 @@ func TestMCPUpdateRetryAcrossCompaction(t *testing.T) {
 		t.Fatal("expected an uncompacted append")
 	}
 	for _, compact := range []bool{false, true} {
-		if compact {
+		if compact && wantHistory == 1 {
+			conn, err := pgx.Connect(ctx, url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close(context.Background())
+			if _, err = conn.Exec(ctx, "UPDATE d2_segments SET created_at=now()-interval '2 days' WHERE resource_id=$1", r.ID); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := d.MaintainD2(ctx); err != nil || n != before.ContentSize {
+				t.Fatal("D2 pack", n, err)
+			}
+		} else if compact {
 			report, err := d.MigrateBodies(ctx, store.Migration{To: "object", Apply: true, Limit: 2})
-			if err != nil || report.Moved != 1+wantHistory || head().ContentSHA256 == "" {
+			if err != nil || report.Moved != 1 || head().ContentSHA256 == "" {
 				t.Fatal(report, err)
 			}
 		}

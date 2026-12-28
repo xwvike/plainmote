@@ -631,7 +631,7 @@ BEGIN
     -- FK cascades on resource deletion already reclaim all its storage.
     INSERT INTO d2_gc(resource_id)
     SELECT resource_id FROM d2_roots d JOIN resources r ON r.id=d.resource_id
-    WHERE root=OLD.content_key ON CONFLICT DO NOTHING;
+    WHERE root=OLD.content_key ON CONFLICT(resource_id) DO UPDATE SET ticket=gen_random_uuid();
     RETURN NULL;
   END IF;
   IF OLD.append_bytes > 0 THEN
@@ -716,3 +716,24 @@ $$;
 -- Only links issued through a project grant follow the project boundary.
 ALTER TABLE links ADD COLUMN IF NOT EXISTS project_id UUID;
 CREATE INDEX IF NOT EXISTS links_project_idx ON links(project_id) WHERE project_id IS NOT NULL AND revoked_at IS NULL;
+
+-- Conversion parts are private reservations. Expiry cleanup removes the
+-- object and its metadata. Only the owner can atomically publish a batch.
+CREATE TABLE IF NOT EXISTS conversion_parts (
+ resource_id uuid NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+ version int NOT NULL,
+ batch uuid NOT NULL,
+ head text NOT NULL,
+ base int NOT NULL,
+ source text NOT NULL,
+ sealing boolean NOT NULL,
+ key text NOT NULL UNIQUE REFERENCES blob_garbage(key) ON DELETE CASCADE,
+ n bigint NOT NULL CHECK(n>0),
+ digest text NOT NULL,
+ typ text NOT NULL,
+ encoding text NOT NULL,
+ filename text NOT NULL,
+ meta bytea,
+ PRIMARY KEY(resource_id,version)
+);
+CREATE INDEX IF NOT EXISTS conversion_batch_versions ON conversion_parts(resource_id,batch,version);

@@ -166,13 +166,24 @@ func (s *S3) Copy(ctx context.Context, srcKey, dstKey, expectedETag string) erro
 }
 
 func (s *S3) Put(ctx context.Context, key string, r io.Reader, size int64) error {
+	return s.put(ctx, key, r, size, nil)
+}
+
+// PutNew refuses to overwrite a key even if another writer raced the empty
+// bucket check during a restore.
+func (s *S3) PutNew(ctx context.Context, key string, r io.Reader, size int64) error {
+	return s.put(ctx, key, r, size, aws.String("*"))
+}
+
+func (s *S3) put(ctx context.Context, key string, r io.Reader, size int64, ifNoneMatch *string) error {
 	if strings.TrimSpace(key) == "" {
 		return errors.New("blob key must not be empty")
 	}
 	input := &s3.PutObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
-		Body:   r,
+		Bucket:      aws.String(s.bucket),
+		Key:         aws.String(key),
+		Body:        r,
+		IfNoneMatch: ifNoneMatch,
 	}
 	if size >= 0 {
 		// Given a length the SDK can send a plain request instead of falling

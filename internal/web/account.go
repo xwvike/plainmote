@@ -50,10 +50,22 @@ var accountSections = map[string]string{
 	accountTrashPath:    "trash",
 }
 
-// exportWriteTimeout replaces the server's 30-second write timeout for the one
-// response that is a whole account: every body in the plan, over whatever
-// connection the owner happens to be on.
+// Renew the download deadline on progress. Slow or stalled writes still
+// have a deadline, while large archives can outlive a single time window.
 const exportWriteTimeout = 15 * time.Minute
+
+type exportWriter struct {
+	http.ResponseWriter
+	renew time.Time
+}
+
+func (w *exportWriter) Write(b []byte) (int, error) {
+	if now := time.Now(); now.After(w.renew) {
+		_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(now.Add(exportWriteTimeout))
+		w.renew = now.Add(time.Minute)
+	}
+	return w.ResponseWriter.Write(b)
+}
 
 func (a *App) handleAccount(w http.ResponseWriter, r *http.Request) {
 	user, sessionID, ok := a.requireUser(w, r)
@@ -387,12 +399,6 @@ func (a *App) handleAccountExport(w http.ResponseWriter, r *http.Request) {
 		a.serverError(w, "export resources", err)
 		return
 	}
-	versions, err := a.db.ExportVersions(ctx, user.ID)
-	if err != nil {
-		a.serverError(w, "export versions", err)
-		return
-	}
-
 	// Spent last, once nothing is left that could fail before the download
 	// starts: a refusal from an earlier step should not cost an export.
 	now := time.Now().UTC()
@@ -410,8 +416,8 @@ func (a *App) handleAccountExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	archive := zip.NewWriter(w)
-	if err := a.writeExport(r, archive, account, resources, versions, now); err != nil {
+	archive := zip.NewWriter(&exportWriter{ResponseWriter: w})
+	if err := a.writeExport(r, archive, account, resources, now); err != nil {
 		fmt.Fprintf(os.Stderr, "export account %s: %v\n", user.ID, err)
 		return
 	}
@@ -454,13 +460,13 @@ type exportAccessLog struct {
 	OccurredAt     time.Time `json:"occurred_at"`
 }
 
-func (a *App) writeExport(r *http.Request, archive *zip.Writer, account store.Account, resources []Resource, versions []store.Version, now time.Time) error {
+func (a *App) writeExport(r *http.Request, archive *zip.Writer, account store.Account, resources []Resource, now time.Time) error {
 	ctx := r.Context()
 	if err := writeExportAccount(archive, account, now); err != nil {
 		return err
 	}
 
-	// The log is written row by row; it is the part with no upper bound.
+	// Stream logs and history independently.
 	logs, err := archive.CreateHeader(&zip.FileHeader{Name: "access_logs.json", Method: zip.Deflate, Modified: now})
 	if err != nil {
 		return err
@@ -499,7 +505,7 @@ func (a *App) writeExport(r *http.Request, archive *zip.Writer, account store.Ac
 		return err
 	}
 
-	if err := a.writeExportSealed(r, archive, account.User.ID, resources, versions, now); err != nil {
+	if err := a.writeExportSealed(r, archive, account.User.ID, resources, now); err != nil {
 		return err
 	}
 	if err := writeExportTags(archive, resources, now); err != nil {
@@ -515,19 +521,14 @@ func (a *App) writeExport(r *http.Request, archive *zip.Writer, account store.Ac
 		}
 	}
 
-	// Earlier versions sit beside the current content, one directory each,
-	// under the name the resource has now.
-	byID := make(map[string]Resource, len(resources))
 	for _, resource := range resources {
-		byID[resource.ID] = resource
-	}
-	for _, version := range versions {
-		resource, ok := byID[version.ResourceID]
-		if !ok {
-			continue
-		}
-		if err := a.writeExportVersion(r, archive, resource, version); err != nil {
-			return fmt.Errorf("resource %s version %d: %w", resource.ID, version.Number, err)
+		if err := a.db.EachExportVersion(ctx, account.User.ID, resource, func(v store.Version) error {
+			if err := a.writeExportVersion(r, archive, resource, v); err != nil {
+				return fmt.Errorf("resource %s version %d: %w", resource.ID, v.Number, err)
+			}
+			return nil
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -727,45 +728,60 @@ const sealedExportName = "content.sealed"
 // it and of each earlier version. Nothing here opens without the master
 // password or the recovery key. The account page decrypts the archive in the
 // browser when it can; this is what remains when it cannot.
-func (a *App) writeExportSealed(r *http.Request, archive *zip.Writer, userID string, resources []Resource, versions []store.Version, now time.Time) error {
-	type sealedVersion struct {
-		Number int    `json:"n"`
-		Meta   string `json:"sealed_meta"`
-	}
-	type sealedResource struct {
-		ID        string          `json:"id"`
-		SealedKey string          `json:"sealed_key"`
-		Meta      string          `json:"sealed_meta"`
-		Versions  []sealedVersion `json:"versions"`
-	}
+func (a *App) writeExportSealed(r *http.Request, archive *zip.Writer, userID string, resources []Resource, now time.Time) error {
+	var entry io.Writer
 	encode := base64.RawURLEncoding.EncodeToString
-	var sealed []sealedResource
-	index := map[string]int{}
 	for _, resource := range resources {
-		if resource.Sealed() {
-			index[resource.ID] = len(sealed)
-			sealed = append(sealed, sealedResource{ID: resource.ID, SealedKey: encode(resource.SealedKey), Meta: encode(resource.SealedMeta), Versions: []sealedVersion{}})
+		if !resource.Sealed() {
+			continue
+		}
+		if entry == nil {
+			var err error
+			entry, err = archive.CreateHeader(&zip.FileHeader{Name: "sealed.json", Method: zip.Deflate, Modified: now})
+			if err != nil {
+				return err
+			}
+			if _, err = io.WriteString(entry, `{"format":"https://github.com/xwvike/plainmote/blob/main/docs/encryption.md","resources":[`); err != nil {
+				return err
+			}
+		} else if _, err := io.WriteString(entry, ","); err != nil {
+			return err
+		}
+		// UUID and URL-safe base64 contain no JSON control characters.
+		if _, err := fmt.Fprintf(entry, `{"id":%q,"sealed_key":%q,"sealed_meta":%q,"versions":[`, resource.ID, encode(resource.SealedKey), encode(resource.SealedMeta)); err != nil {
+			return err
+		}
+		sep := ""
+		if err := a.db.EachExportVersion(r.Context(), userID, resource, func(v store.Version) error {
+			if len(v.SealedMeta) == 0 {
+				return nil
+			}
+			_, err := fmt.Fprintf(entry, `%s{"n":%d,"sealed_meta":%q}`, sep, v.Number, encode(v.SealedMeta))
+			sep = ","
+			return err
+		}); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(entry, "]}"); err != nil {
+			return err
 		}
 	}
-	if len(sealed) == 0 {
+	if entry == nil {
 		return nil
 	}
-	for _, version := range versions {
-		if i, ok := index[version.ResourceID]; ok && len(version.SealedMeta) > 0 {
-			sealed[i].Versions = append(sealed[i].Versions, sealedVersion{Number: version.Number, Meta: encode(version.SealedMeta)})
-		}
+	if _, err := io.WriteString(entry, "]"); err != nil {
+		return err
 	}
-	manifest := map[string]any{"format": "https://github.com/xwvike/plainmote/blob/main/docs/encryption.md", "resources": sealed}
-	if keyring, err := a.db.Keyring(r.Context(), userID); err == nil {
-		manifest["keyring"] = keyringJSON(keyring)
+	if k, err := a.db.Keyring(r.Context(), userID); err == nil {
+		if _, err = io.WriteString(entry, `,"keyring":`); err != nil {
+			return err
+		}
+		if err = json.NewEncoder(entry).Encode(keyringJSON(k)); err != nil {
+			return err
+		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	entry, err := archive.CreateHeader(&zip.FileHeader{Name: "sealed.json", Method: zip.Deflate, Modified: now})
-	if err != nil {
-		return err
-	}
-	encoder := json.NewEncoder(entry)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(manifest)
+	_, err := io.WriteString(entry, "}")
+	return err
 }

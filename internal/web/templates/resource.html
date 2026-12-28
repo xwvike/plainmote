@@ -573,7 +573,7 @@
      with a master password; sealed.js enables it and asks for confirmation
      before doing anything. */}}
 {{define "seal-switch"}}<label class="sw" data-seal-switch{{if not .IsNew}}
-  data-resource="{{.Resource.ID}}" data-version="{{.Resource.Version}}" data-history="{{.HistoryJSON}}"
+  data-resource="{{.Resource.ID}}" data-version="{{.Resource.Version}}" data-history-count="{{.HistoryCount}}"
   data-name="{{.Resource.Name}}" data-filename="{{.Resource.Filename}}" data-type="{{.Resource.ContentType}}" data-encoding="{{.ContentEncoding}}"{{end}}
   data-msg-failed="{{tr .Locale "seal_failed"}}" data-msg-unlock="{{tr .Locale "seal_unlock_first"}}" data-msg-wrong="{{tr .Locale "keyring_wrong"}}" data-msg-progress="{{tr .Locale "seal_progress"}}">
   <input type="checkbox" role="switch"{{if .Resource.Sealed}} checked{{end}} disabled>

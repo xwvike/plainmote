@@ -112,7 +112,7 @@ func (d *Store) AdminOverview(ctx context.Context, now time.Time) (AdminOverview
  (SELECT count(*) FROM resources WHERE content_key LIKE 'd2:%'),
  (SELECT coalesce(sum(hi-lo),0) FROM d2_segments WHERE pack IS NULL),
  coalesce(sum(n),0),count(*),(SELECT count(*) FROM d2_gc),
- (SELECT sum(pg_total_relation_size(rel::regclass)) FROM unnest(ARRAY['d2_roots','d2_pages','d2_branch','d2_leaf','d2_packs','d2_segments','d2_readers','d2_gc','resource_versions']) rel)
+ (SELECT sum(pg_total_relation_size(rel::regclass)) FROM unnest(ARRAY['d2_roots','d2_nodes','d2_pack_backoff','d2_activation','d2_packs','d2_segments','d2_readers','d2_gc','resource_versions']) rel)
  FROM d2_packs`).Scan(&o.D2.Heads, &o.D2.HotBytes, &o.D2.PackBytes, &o.D2.PackCount, &o.D2.GCPending, &o.D2.DatabaseBytes); err != nil {
 		return o, fmt.Errorf("D2 usage: %w: %w", ErrInternal, err)
 	}

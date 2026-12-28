@@ -251,3 +251,105 @@ func TestSealedSaveRejectsOversizePartInsteadOfIgnoring(t *testing.T) {
 		t.Fatalf("resource modified despite oversize part: v%d err=%v", stored.Version, err)
 	}
 }
+
+func TestSealMetadataIsPagedAndPrivate(t *testing.T) {
+	db, user, r := testDatabase(t)
+	ctx := t.Context()
+	for i := 1; i <= 51; i++ {
+		if _, err := db.SaveResource(ctx, user.ID, r.ID, store.ResourceEdit{Name: r.Name, Filename: r.Filename, Content: []byte(strconv.Itoa(i))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := newVersionClient(t, db, user)
+	url := "/resources/" + r.ID + "/versions/metadata?before="
+	for _, p := range []struct{ before, count, next int }{{52, 50, 2}, {2, 1, 0}} {
+		response := client.do(http.MethodGet, url+strconv.Itoa(p.before), nil)
+		var body struct {
+			Current, Next int
+			Versions      []struct{ N int }
+		}
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil || body.Current != 52 || body.Next != p.next || len(body.Versions) != p.count || body.Versions[0].N != p.before-1 || !strings.Contains(response.Header().Get("Cache-Control"), "no-store") {
+			t.Fatal(response.Code, response.Body.String())
+		}
+	}
+	other, err := db.UpsertUser(ctx, "321", "bob", "Bob", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := newVersionClient(t, db, other).do(http.MethodGet, url+"52", nil).Code; code != http.StatusNotFound {
+		t.Fatal(code)
+	}
+}
+
+func TestStagedHistoryConversion(t *testing.T) {
+	db, u, r := testDatabaseWithOptions(t, store.Options{D2: true})
+
+	ctx := t.Context()
+	const last = 15
+	path := "/resources/" + r.ID + "/sealed"
+	for i := 2; i <= last; i++ {
+		if _, err := db.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), []byte("!"), 1024); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.CreateShare(ctx, u.ID, r.ID, "", time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	plain := func(i int) []byte { return []byte("answer=42\n" + strings.Repeat("!", i-1)) }
+	for _, sealing := range []bool{true, false} {
+		client := newVersionClient(t, db, u) // previous iteration prunes expired sessions
+		batch := uuid.NewString()
+		send := func(i int, token string) *httptest.ResponseRecorder {
+			fields := map[string]string{"base_version": itoa(last), "batch": token, "action": "unseal", "filename": "example.conf", "name": "Example"}
+			body := plain(i)
+			if sealing {
+				fields["action"] = "seal"
+				fields["sealed_key"] = b64(bytes.Repeat([]byte{2}, 60))
+				fields["meta"] = b64(fakeSealed("PMm1", byte(i), 40))
+				body = fakeSealed("PMr1", byte(i), 28+len(body))
+			}
+			if i != last {
+				fields["action"] = "stage_" + fields["action"]
+				fields["number"] = itoa(i)
+			}
+			return client.sealedPost(path, fields, map[string][]byte{"content": body})
+		}
+		for i := 1; i < last; i++ {
+			if res := send(i, batch); res.Code != 200 {
+				t.Fatalf("part %d: %d %s", i, res.Code, res.Body.String())
+			}
+			if i == 1 {
+				if res := send(last, batch); res.Code == 200 {
+					t.Fatal("committed incomplete history")
+				}
+				h, err := db.ResourceForOwner(ctx, u.ID, r.ID)
+				if err != nil || h.Sealed() == sealing {
+					t.Fatal("partial publication", err)
+				}
+			}
+		}
+		if res := send(last, uuid.NewString()); res.Code == 200 {
+			t.Fatal("accepted different batch")
+		}
+		if res := send(last, batch); res.Code != 200 || (sealing && !strings.Contains(res.Body.String(), `"revoked":1`)) {
+			t.Fatal(res.Code, res.Body.String())
+		}
+		if _, err := db.Prune(ctx, 0, time.Now().Add(2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i < last; i++ {
+			v, err := db.VersionForOwner(ctx, u.ID, r.ID, i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := plain(i)
+			if sealing {
+				want = fakeSealed("PMr1", byte(i), 28+len(want))
+			}
+			got, err := db.ReadVersion(ctx, v)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatal("invalid history", i, err)
+			}
+		}
+	}
+}

@@ -41,6 +41,8 @@ jobs:
         run: PLAINMOTE_TEST_D2=1 go test -race -count=1 ./internal/web
       - name: Verify D2 cold storage and migration
         run: PLAINMOTE_TEST_RUSTFS=1 go test -race -count=1 -run '^TestLocal(D2|MigrationCLI)' ./internal/store ./cmd/plainmote
+      - name: Rehearse a paired PostgreSQL and object restore
+        run: tools/backup-drill.sh
       - name: Remove test services
         if: always()
         run: docker compose -f compose.dev.yaml down --volumes

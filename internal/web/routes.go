@@ -271,16 +271,13 @@ type pageData struct {
 	// Kept confirms a quick share just kept as a resource.
 	Kept bool
 	// HasKeyring is whether the account has a master password, which
-	// encrypting a resource needs; HistoryJSON lists the resource's earlier
-	// versions for turning encryption on or off in the browser, which has to
-	// carry every one of them across.
+	// encrypting a resource needs.
 	HasKeyring     bool
 	keyringChecked bool
 	// DirectUpload tells the browser scripts that /uploads/presign is active.
 	DirectUpload bool
 	// SealedCompare is a comparison of encrypted versions, made in the browser.
 	SealedCompare bool
-	HistoryJSON   string
 	// Sealed and Unsealed confirm encryption just turned on or off.
 	Sealed   bool
 	Unsealed bool

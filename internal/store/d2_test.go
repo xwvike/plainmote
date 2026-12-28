@@ -150,12 +150,15 @@ func TestD2Migration(t *testing.T) {
 	if _, err := d.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), []byte("!"), 1024); err != nil {
 		t.Fatal(err)
 	}
-	migrateBatch(t, d, "object", true, 10, 3)
-	migrateBatch(t, d, "object", true, 10, 0)
+	for _, to := range []string{"inline", "object"} {
+		if _, err := d.MigrateBodies(ctx, Migration{To: to, Apply: true, Limit: 10}); !errors.Is(err, errD2Permanent) {
+			t.Fatal(err)
+		}
+	}
 	if err := d.collectD2(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if h, got := readCurrent(t, d, u, r.ID); d2Key(h.ContentKey) || got != expected+"!" || !appendOne().Replayed {
+	if h, got := readCurrent(t, d, u, r.ID); !d2Key(h.ContentKey) || got != expected+"!" || !appendOne().Replayed {
 		t.Fatal(h, got)
 	}
 	for i, text := range map[int]string{1: "answer=42\n", 3: expected} {
@@ -212,7 +215,7 @@ func TestD2ConcurrentAppendAndReads(t *testing.T) {
 	}
 }
 
-func TestD2CopyOnWritePages(t *testing.T) {
+func TestD2CopyOnWriteSubtrees(t *testing.T) {
 	d, u, r := testDatabase(t)
 	d.d2 = true
 	ctx := t.Context()
@@ -231,7 +234,12 @@ func TestD2CopyOnWritePages(t *testing.T) {
 		t.Fatal(got)
 	}
 	var shared int
-	if err := d.db.QueryRow(ctx, "SELECT count(*) FROM d2_branch a JOIN d2_branch b USING(resource_id,page) WHERE a.root=$1 AND b.root<>a.root", h.ContentKey).Scan(&shared); err != nil || shared == 0 {
+	if err := d.db.QueryRow(ctx, `WITH RECURSIVE trees(root,node) AS (
+ SELECT root,node FROM d2_roots WHERE resource_id=$1
+ UNION ALL SELECT t.root,x FROM trees t JOIN d2_nodes n ON n.node=t.node AND n.resource_id=$1
+ CROSS JOIN LATERAL (VALUES(n.l),(n.r)) c(x) WHERE n.height>1
+ ) SELECT count(*) FROM trees a JOIN trees b USING(node)
+ JOIN d2_nodes n USING(node) WHERE n.resource_id=$1 AND n.height>1 AND a.root=$2 AND b.root<>a.root`, r.ID, h.ContentKey).Scan(&shared); err != nil || shared == 0 {
 		t.Fatal(shared, err)
 	}
 	v, err := d.VersionForOwner(ctx, u.ID, r.ID, h.Version-1)
@@ -271,6 +279,9 @@ func TestD2PackFailureAndReaderLease(t *testing.T) {
 		t.Fatal("published corrupt pack", err)
 	}
 	d.blobs = original
+	if _, err := d.db.Exec(ctx, "UPDATE d2_pack_backoff SET until_at=now()"); err != nil {
+		t.Fatal(err)
+	}
 	rc, _, err := d.OpenContent(ctx, r)
 	if err != nil {
 		t.Fatal(err)
@@ -372,7 +383,9 @@ func TestLocalD2RustFS(t *testing.T) {
 	if err != nil || string(part) != original[1048573:1048588] {
 		t.Fatal(part, err)
 	}
-	migrateBatch(t, d, "object", true, 10, 2)
+	if err := d.DeleteVersion(ctx, u.ID, r.ID, 1); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.collectD2(ctx); err != nil {
 		t.Fatal(err)
 	}

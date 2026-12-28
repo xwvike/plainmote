@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -17,6 +19,7 @@ import (
 
 type Migration struct {
 	ResourceID string
+	After      string
 	To         string
 	Apply      bool
 	Limit      int
@@ -44,7 +47,27 @@ func (d *Store) MigrateBodies(ctx context.Context, m Migration) (MigrationReport
 	if (m.To != "inline" && m.To != "object" && m.To != "d2") || (m.ResourceID != "" && !validUUIDs(m.ResourceID)) || m.Limit < 1 || m.Limit > 1000 {
 		return report, errors.New("invalid resource, destination (inline, object or d2) or limit (1..1000)")
 	}
-	// Rollback must also include trash, renamed bodies and old versions.
+	// A failed source remains visible on a normal scan. Only an explicit
+	// cursor can move past it and it cannot change the resource filter.
+	var afterID string
+	var afterVersion int64
+	if m.After != "" {
+		id, version, ok := strings.Cut(m.After, "/")
+		n, err := strconv.ParseInt(version, 10, 32)
+		if !ok || m.To != "d2" || !validUUIDs(id) || n <= 0 || err != nil || (m.ResourceID != "" && !strings.EqualFold(id, m.ResourceID)) {
+			return report, errors.New("expected --after UUID/version in the selected D2 migration scope")
+		}
+		afterID, afterVersion = id, n
+	}
+	if m.To != "d2" {
+		var active bool
+		if err := d.db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM d2_activation)").Scan(&active); err != nil {
+			return report, err
+		}
+		if active || d.d2 {
+			return report, errD2Permanent
+		}
+	}
 	maxSize := int64(maxInlineBytes)
 	if m.To == "d2" {
 		maxSize = maxAppendDocument
@@ -57,14 +80,16 @@ func (d *Store) MigrateBodies(ctx context.Context, m Migration) (MigrationReport
  )
  SELECT b.id,r.owner_id,b.content_key,b.content_sha256,b.content_type,b.content_encoding,b.content_size,b.version,b.history,b.append_bytes,$1='object'
  FROM bodies b JOIN resources r ON r.id=b.id
- WHERE ($5='' OR b.id=NULLIF($5,'')::uuid) AND CASE WHEN $1<>'object' THEN
+ WHERE ($5='' OR b.id=NULLIF($5,'')::uuid)
+ AND ($6='' OR (b.id,b.version)>(NULLIF($6,'')::uuid,$7::int))
+ AND CASE WHEN $1<>'object' THEN
  b.content_key<>'' AND b.content_key NOT LIKE 'd2:%' AND ($1='d2' OR b.content_key NOT LIKE 'pg:%')
  AND r.owner_id<>$2 AND r.expires_at IS NULL AND r.deleted_at IS NULL AND r.taken_down_at IS NULL
  AND r.sealed_key IS NULL AND b.sealed_meta IS NULL
  AND b.content_size BETWEEN 1 AND $3 AND b.content_encoding='utf-8'
  AND (lower(split_part(b.content_type,';',1)) LIKE 'text/%' OR lower(split_part(b.content_type,';',1)) IN ('application/json','application/yaml','application/toml','application/xml'))
- ELSE b.content_key LIKE 'pg:%' OR b.content_key LIKE 'd2:%' OR b.append_bytes>0 END
- ORDER BY b.id,b.version LIMIT $4`, m.To, AnonymousUserID, maxSize, m.Limit, m.ResourceID)
+ ELSE b.content_key NOT LIKE 'd2:%' AND (b.content_key LIKE 'pg:%' OR b.append_bytes>0) END
+ ORDER BY b.id,b.version LIMIT $4`, m.To, AnonymousUserID, maxSize, m.Limit, m.ResourceID, afterID, afterVersion)
 	if err != nil {
 		return report, err
 	}
@@ -79,6 +104,9 @@ func (d *Store) MigrateBodies(ctx context.Context, m Migration) (MigrationReport
 	if m.Apply {
 		for _, ref := range refs {
 			if err := d.moveBodyTo(ctx, ref, false, m.To == "d2"); err != nil {
+				if m.To == "d2" {
+					return report, fmt.Errorf("resource %s version %d (cursor %s/%d): %w", ref.ID, ref.Version, ref.ID, ref.Version, err)
+				}
 				return report, fmt.Errorf("resource %s version %d: %w", ref.ID, ref.Version, err)
 			}
 			report.Moved++
@@ -113,12 +141,14 @@ func (d *Store) checkedBody(ctx context.Context, key string, ref bodyRef) ([]byt
 	return b, nil
 }
 
+var errD2Permanent = errors.New("D2 has been activated permanently, legacy migration is disabled")
+
 var errMigrationChanged = errors.New("body changed during migration, rescan before retrying")
 
-func (d *Store) moveBody(ctx context.Context, ref bodyRef, online bool) error {
-	return d.moveBodyTo(ctx, ref, online, false)
-}
 func (d *Store) moveBodyTo(ctx context.Context, ref bodyRef, online, toD2 bool) error {
+	if d2Key(ref.Key) {
+		return errD2Permanent
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	body, err := d.checkedBody(ctx, ref.Key, ref)
@@ -178,6 +208,18 @@ func (d *Store) moveBodyTo(ctx context.Context, ref bodyRef, online, toD2 bool) 
 			}
 			if tag.RowsAffected() != 1 {
 				return errors.New("object reservation expired")
+			}
+		}
+		if toD2 {
+			if _, err := tx.Exec(ctx, activateD2); err != nil {
+				return err
+			}
+		} else {
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM d2_activation)").Scan(&ok); err != nil {
+				return err
+			}
+			if ok {
+				return errD2Permanent
 			}
 		}
 		if err := publishBody(ctx, tx, ref.ID, key, body); err != nil {
@@ -244,7 +286,7 @@ func RunMigration(ctx context.Context, databaseURL string, objects blob.Store, m
 	}
 	defer pool.Close()
 	var ready bool
-	if err := pool.QueryRow(ctx, `SELECT to_regclass('inline_bodies') IS NOT NULL AND to_regclass('d2_roots') IS NOT NULL AND
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('inline_bodies') IS NOT NULL AND to_regclass('d2_nodes') IS NOT NULL AND to_regclass('d2_activation') IS NOT NULL AND
  (SELECT count(*) FROM pg_trigger WHERE tgrelid IN ('resources'::regclass,'resource_versions'::regclass)
  AND tgname IN ('queue_resource_replace','queue_version_replace') AND tgenabled IN ('O','A'))=2`).Scan(&ready); err != nil {
 		return MigrationReport{}, err

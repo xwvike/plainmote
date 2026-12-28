@@ -240,9 +240,15 @@ const versionColumns = `v.resource_id, v.version, v.content_key, v.append_bytes,
 
 func scanVersion(row rowScanner) (Version, error) {
 	var v Version
-	err := row.Scan(&v.ResourceID, &v.Number, &v.ContentKey, &v.AppendBytes, &v.ContentSize, &v.ContentType, &v.ContentEncoding,
-		&v.ContentSHA256, &v.RestoredFrom, &v.VersionMessage, &v.SavedAt, &v.ReplacedAt, &v.Filename, &v.SealedMeta)
+	err := row.Scan(versionFields(&v)...)
 	return v, err
+}
+
+// Keep versionColumns and its scan targets together. Exports reuse these
+// pointers across pages and append one key-consistency check.
+func versionFields(v *Version) []any {
+	return []any{&v.ResourceID, &v.Number, &v.ContentKey, &v.AppendBytes, &v.ContentSize, &v.ContentType, &v.ContentEncoding,
+		&v.ContentSHA256, &v.RestoredFrom, &v.VersionMessage, &v.SavedAt, &v.ReplacedAt, &v.Filename, &v.SealedMeta}
 }
 
 // ListVersions returns a resource's earlier versions, newest first. The

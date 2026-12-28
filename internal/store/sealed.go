@@ -274,9 +274,8 @@ func sameNumbers[T any](have []int, given map[int]T) bool {
 	return true
 }
 
-// putParts writes each content to a new object, keyed by version, and gives
-// back the keys - all of them written, or none left behind.
-func (d *Store) putParts(ctx context.Context, id string, contents map[int][]byte) (map[int]string, error) {
+// Write and verify the head and any inline parts before rechecking staged history.
+func (d *Store) putParts(ctx context.Context, id, batch string, contents map[int][]byte) (map[int]string, conversionProof, error) {
 	keys := make(map[int]string, len(contents))
 	numbers := make([]int, 0, len(contents))
 	for number := range contents {
@@ -284,14 +283,19 @@ func (d *Store) putParts(ctx context.Context, id string, contents map[int][]byte
 	}
 	sort.Ints(numbers)
 	for _, number := range numbers {
-		key := contentKey(id)
-		if err := d.blobs.Put(ctx, key, bytes.NewReader(contents[number]), int64(len(contents[number]))); err != nil {
+		key, _, err := d.uploadConversion(ctx, id, contents[number])
+		if err != nil {
 			d.dropObjects(ctx, slices.Collect(maps.Values(keys)))
-			return nil, fmt.Errorf("store body: %w: %w", ErrInternal, err)
+			return nil, conversionProof{}, err
 		}
 		keys[number] = key
 	}
-	return keys, nil
+	proof, err := d.conversionManifest(ctx, d.db, id, batch, true)
+	if err != nil {
+		d.dropObjects(ctx, slices.Collect(maps.Values(keys)))
+		return nil, conversionProof{}, err
+	}
+	return keys, proof, nil
 }
 
 // SealResource turns a resource into an encrypted one: the browser sends the
@@ -301,6 +305,14 @@ func (d *Store) putParts(ctx context.Context, id string, contents map[int][]byte
 // deliver now is ciphertext. The plaintext objects go after the commit.
 // The versions sent must be exactly the versions there are.
 func (d *Store) SealResource(ctx context.Context, ownerID, id string, baseVersion int, current SealedPart, versions map[int]SealedPart, sealedKey []byte) (revoked int, err error) {
+	return d.SealResourceBatch(ctx, ownerID, id, baseVersion, "", current, versions, sealedKey)
+}
+
+func (d *Store) SealResourceBatch(ctx context.Context, ownerID, id string, baseVersion int, batch string, current SealedPart, versions map[int]SealedPart, sealedKey []byte) (revoked int, err error) {
+	if batch != "" && (len(versions) != 0 || !validUUIDs(batch)) {
+		return 0, errSealedVersions
+	}
+
 	resource, err := d.ResourceForOwner(ctx, ownerID, id)
 	if err != nil {
 		return 0, err
@@ -324,7 +336,10 @@ func (d *Store) SealResource(ctx context.Context, ownerID, id string, baseVersio
 		}
 		contents[number] = part.Content
 	}
-	keys, err := d.putParts(ctx, id, contents)
+	if resource.Version != baseVersion {
+		return 0, &VersionConflict{Current: resource.Version, At: resource.VersionAt}
+	}
+	keys, proof, err := d.putParts(ctx, id, batch, contents)
 	if err != nil {
 		return 0, err
 	}
@@ -348,12 +363,26 @@ func (d *Store) SealResource(ctx context.Context, ownerID, id string, baseVersio
 		if locked.Version != baseVersion {
 			return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
 		}
-		numbers, oldKeys, err := historyNumbers(ctx, tx, id)
-		if err != nil {
+		if locked.TakenDown {
+			return ErrTakenDown
+		}
+		if err := claimConversion(ctx, tx, keys); err != nil {
 			return err
 		}
-		if !sameNumbers(numbers, versions) {
-			return errSealedVersions
+		var numbers []int
+		var oldKeys []string
+		if batch != "" {
+			if err := d.publishConversion(ctx, tx, id, batch, locked, proof); err != nil {
+				return err
+			}
+		} else {
+			numbers, oldKeys, err = historyNumbers(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if !sameNumbers(numbers, versions) {
+				return errSealedVersions
+			}
 		}
 		if usage.StorageBytes+int64(len(current.Content)) > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, int64(len(current.Content)))
@@ -405,6 +434,14 @@ WHERE id = $1 AND owner_id = $2
 // they are stored and typed as any save would be. Its links stay, and deliver
 // plaintext from now on; the keys they held for the ciphertext go.
 func (d *Store) UnsealResource(ctx context.Context, ownerID, id string, baseVersion int, current PlainPart, versions map[int]PlainPart) error {
+	return d.UnsealResourceBatch(ctx, ownerID, id, baseVersion, "", current, versions)
+}
+
+func (d *Store) UnsealResourceBatch(ctx context.Context, ownerID, id string, baseVersion int, batch string, current PlainPart, versions map[int]PlainPart) error {
+	if batch != "" && (len(versions) != 0 || !validUUIDs(batch)) {
+		return errSealedVersions
+	}
+
 	resource, err := d.ResourceForOwner(ctx, ownerID, id)
 	if err != nil {
 		return err
@@ -435,7 +472,10 @@ func (d *Store) UnsealResource(ctx context.Context, ownerID, id string, baseVers
 		typed[number] = input
 		contents[number] = input.Content
 	}
-	keys, err := d.putParts(ctx, id, contents)
+	if resource.Version != baseVersion {
+		return &VersionConflict{Current: resource.Version, At: resource.VersionAt}
+	}
+	keys, proof, err := d.putParts(ctx, id, batch, contents)
 	if err != nil {
 		return err
 	}
@@ -459,12 +499,26 @@ func (d *Store) UnsealResource(ctx context.Context, ownerID, id string, baseVers
 		if locked.Version != baseVersion {
 			return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
 		}
-		numbers, oldKeys, err := historyNumbers(ctx, tx, id)
-		if err != nil {
+		if locked.TakenDown {
+			return ErrTakenDown
+		}
+		if err := claimConversion(ctx, tx, keys); err != nil {
 			return err
 		}
-		if !sameNumbers(numbers, versions) {
-			return errSealedVersions
+		var numbers []int
+		var oldKeys []string
+		if batch != "" {
+			if err := d.publishConversion(ctx, tx, id, batch, locked, proof); err != nil {
+				return err
+			}
+		} else {
+			numbers, oldKeys, err = historyNumbers(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if !sameNumbers(numbers, versions) {
+				return errSealedVersions
+			}
 		}
 		if usage.StorageBytes+int64(len(head.Content)) > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, int64(len(head.Content)))

@@ -55,8 +55,8 @@ func (d *Store) CompactAppends(ctx context.Context) (int64, error) {
 	}
 	// Respect inline opt-in for small texts. Never upload small inline files
 	// merely to reduce row count on installations using inline storage.
-	ref.ToObject = !(d.inlineText && ref.Size <= maxInlineBytes && TextLike(ref.Type) && ref.Encoding == defaultTextEncoding)
-	if err := d.moveBody(ctx, ref, true); err != nil {
+	ref.ToObject = !d.d2 && !(d.inlineText && ref.Size <= maxInlineBytes && TextLike(ref.Type) && ref.Encoding == defaultTextEncoding)
+	if err := d.moveBodyTo(ctx, ref, true, d.d2); err != nil {
 		if errors.Is(err, errMigrationChanged) || errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil
 		}

@@ -2,13 +2,13 @@ package web
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"plainmote/internal/store"
 )
@@ -24,8 +24,8 @@ import (
 
 const sealedPath = "sealed"
 
-// sealedRequestLimit bounds one request: turning encryption on or off sends
-// the current content and every earlier version at once.
+// sealedRequestLimit bounds one request: older clients can send history in the
+// same request. Current clients stage earlier versions individually.
 func (a *App) sealedRequestLimit() int64 {
 	// Keep the existing multipart byte budget independent of history count.
 	const multipartBudget = 12
@@ -230,6 +230,10 @@ func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user Us
 	base := versionNumber(r.FormValue("base_version"))
 	var err error
 	answer := map[string]any{}
+	if action := r.FormValue("action"); action == "seal" || action == "unseal" {
+		// Final verification reads history before taking the publication lock.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Minute))
+	}
 	switch r.FormValue("action") {
 	case "save":
 		var result store.SaveResult
@@ -265,6 +269,15 @@ func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user Us
 			}
 			answer["location"] = appendModalParam(location, modalModeFromRequest(r))
 		}
+	case "abort_conversion":
+		err = a.db.AbortConversion(r.Context(), user.ID, resourceID, r.FormValue("batch"))
+	case "stage_seal", "stage_unseal":
+		content, partErr := a.part(r, "content")
+		if partErr != nil {
+			a.failSealedPart(w, r, partErr)
+			return
+		}
+		err = a.db.StageConversion(r.Context(), user.ID, resourceID, r.FormValue("batch"), base, versionNumber(r.FormValue("number")), r.FormValue("action") == "stage_seal", content, base64Field(r, "meta"), strings.TrimSpace(r.FormValue("filename")))
 	case "seal":
 		versions := map[int]store.SealedPart{}
 		for _, number := range versionNumbers(r) {
@@ -282,7 +295,7 @@ func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user Us
 			return
 		}
 		var revoked int
-		revoked, err = a.db.SealResource(r.Context(), user.ID, resourceID, base,
+		revoked, err = a.db.SealResourceBatch(r.Context(), user.ID, resourceID, base, r.FormValue("batch"),
 			store.SealedPart{Content: content, Meta: base64Field(r, "meta")}, versions, base64Field(r, "sealed_key"))
 		if err == nil {
 			answer["location"] = appendModalParam("/resources/"+resourceID+"?sealed=1", modalModeFromRequest(r))
@@ -304,7 +317,7 @@ func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user Us
 			a.failSealedPart(w, r, partErr)
 			return
 		}
-		err = a.db.UnsealResource(r.Context(), user.ID, resourceID, base, store.PlainPart{
+		err = a.db.UnsealResourceBatch(r.Context(), user.ID, resourceID, base, r.FormValue("batch"), store.PlainPart{
 			Content: content, Name: strings.TrimSpace(r.FormValue("name")), Filename: strings.TrimSpace(r.FormValue("filename")),
 		}, versions)
 		if err == nil {
@@ -345,13 +358,32 @@ func (a *App) createSealedShare(r *http.Request, user User, resourceID string) e
 	return err
 }
 
-// historyJSON describes a resource's earlier versions for sealed.js: their
-// numbers, and what each needs to be read - its filename and encoding while
-// in plaintext, its encrypted metadata once encrypted.
-func (a *App) historyJSON(r *http.Request, userID, resourceID string) (string, int, error) {
-	versions, err := a.db.ListVersions(r.Context(), userID, resourceID)
+// Serve conversion metadata in bounded pages, after handleVersions has
+// checked ownership. The final conversion still checks the exact version set.
+func (a *App) handleHistoryMetadata(w http.ResponseWriter, r *http.Request, user User, resource Resource) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if resource.TakenDown || resource.QuickShare() {
+		writePlainError(w, http.StatusNotFound, "resource not found")
+		return
+	}
+	before := versionNumber(r.URL.Query().Get("before"))
+	if before <= 0 || before > resource.Version {
+		writePlainError(w, http.StatusBadRequest, "invalid cursor")
+		return
+	}
+	versions, err := a.db.VersionsBefore(r.Context(), user.ID, resource.ID, before, 51)
 	if err != nil {
-		return "", 0, err
+		a.serverError(w, "read conversion history", err)
+		return
+	}
+	next := 0
+	if len(versions) > 50 {
+		versions = versions[:50]
+		next = versions[49].Number
 	}
 	type entry struct {
 		Number   int    `json:"n"`
@@ -368,6 +400,5 @@ func (a *App) historyJSON(r *http.Request, userID, resourceID string) (string, i
 		}
 		out = append(out, e)
 	}
-	encoded, err := json.Marshal(out)
-	return string(encoded), len(versions), err
+	a.writeJSON(w, http.StatusOK, map[string]any{"versions": out, "next": next, "current": resource.Version})
 }

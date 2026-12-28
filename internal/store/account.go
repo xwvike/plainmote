@@ -56,30 +56,58 @@ FROM resources r WHERE r.owner_id = $1 AND `+liveResource+` ORDER BY r.created_a
 	return resources, nil
 }
 
-// ExportVersions returns the earlier versions of every resource the account
-// owns, by resource and then oldest first.
-func (d *Store) ExportVersions(ctx context.Context, ownerID string) ([]Version, error) {
-	if !validUUIDs(ownerID) {
-		return nil, ErrNotFound
+// EachExportVersion fixes the upper bound at the exported head. Release
+// each page's database connection before opening any content (which may
+// itself need a connection) or waiting for the download client.
+func (d *Store) EachExportVersion(ctx context.Context, ownerID string, head Resource, fn func(Version) error) error {
+	if !validUUIDs(ownerID, head.ID) {
+		return ErrNotFound
 	}
-	rows, err := d.db.Query(ctx, `
-SELECT `+versionColumns+`
-FROM resource_versions v JOIN resources r ON r.id = v.resource_id
-WHERE r.owner_id = $1 AND `+liveResource+` ORDER BY v.resource_id, v.version
-`, ownerID)
-	if err != nil {
-		return nil, fmt.Errorf("export versions: %w: %w", ErrInternal, err)
+	const pageSize = 128
+	page := make([]Version, 0, pageSize)
+	var value Version
+	var sameKey bool
+	fields := append(versionFields(&value), &sameKey)
+	after := 0
+	for after+1 < head.Version {
+		rows, err := d.db.Query(ctx, `
+ SELECT `+versionColumns+`,r.sealed_key IS NOT DISTINCT FROM $6::bytea
+ FROM resource_versions v JOIN resources r ON r.id=v.resource_id
+ WHERE r.owner_id=$1 AND r.id=$2 AND `+liveResource+`
+ AND v.version>$3 AND v.version<$4
+ ORDER BY v.version LIMIT $5`, ownerID, head.ID, after, head.Version, pageSize, head.SealedKey)
+		if err != nil {
+			return fmt.Errorf("export versions: %w: %w", ErrInternal, err)
+		}
+		page = page[:0]
+		for rows.Next() {
+			if err := rows.Scan(fields...); err != nil {
+				rows.Close()
+				return err
+			}
+			if !sameKey {
+				rows.Close()
+				return ErrVersionConflict
+			}
+			page = append(page, value)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, v := range page {
+			if err = fn(v); err != nil {
+				return err
+			}
+			after = v.Number
+		}
+		if len(page) < pageSize {
+			break
+		}
 	}
-	versions, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Version, error) { return scanVersion(row) })
-	if err != nil {
-		return nil, fmt.Errorf("export versions: %w: %w", ErrInternal, err)
-	}
-	return versions, nil
+	return nil
 }
 
-// EachAccessLog streams the account's access log, oldest first. It is a
-// callback rather than a slice because the log is the one part of an account
-// with no quota on it: a month of traffic on a popular link is a lot of rows.
+// EachAccessLog streams the account's access log, oldest first.
 func (d *Store) EachAccessLog(ctx context.Context, ownerID string, fn func(AccessLog) error) error {
 	if !validUUIDs(ownerID) {
 		return ErrNotFound

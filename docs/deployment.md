@@ -159,7 +159,7 @@ Optional:
 | `PLAINMOTE_SESSION_TTL` | `720h` | Sign-in session lifetime |
 | `PLAINMOTE_MCP_COLLABORATION` | `false` | Enable MCP file collaboration. See [MCP](mcp.md). |
 | `PLAINMOTE_APPEND_COMPACTION` | `false` | Merge idle append tails in the background. |
-| `PLAINMOTE_D2` | `false` | Enable versioned UTF-8 text and cold packs. Read the [D2 migration guide](d2.md) before upgrading. |
+| `PLAINMOTE_D2` | `false` | Permanently enable versioned UTF-8 text and cold packs database-wide. Read the [D2 migration guide](d2.md) before upgrading. |
 | `PLAINMOTE_INLINE_TEXT` | `false` | Store newly written nonempty UTF-8 text up to 64 KiB in PostgreSQL. Read the rollback notes below first. |
 | `PLAINMOTE_MAX_CONTENT_MIB` | `10` | Size limit for one piece of content |
 | `PLAINMOTE_LOG_RETENTION` | `720h` | How long access history is kept; `0` keeps it forever |
@@ -290,7 +290,11 @@ Access history is kept for 30 days by default (`PLAINMOTE_LOG_RETENTION`). Ordin
 
 Compose limits each container's logs to 3 files of 10 MiB. The host's journald should also set `SystemMaxUse` and `SystemKeepFree`, otherwise system logs can still fill the root partition.
 
+Use [paired PostgreSQL and R2 backups](backup.md) for new captures and restore into empty targets. Anonymous shares can expire between capture and restore. Use the post-expiry digest for the final check.
+
 Run `pg_dump -Fc` at least daily and check each backup with `pg_restore --list`. A backup on the database's own disk covers accidental deletion and logical damage, not the loss of the disk or the VPS; production backups should also be copied, with separate credentials, to another machine or independent object storage.
+
+Before releasing a restored copy, run [read-only backup verification](d2.md#read-only-backup-verification) against the matching objects and token key. Compare the result with the trusted source scan.
 
 ## Small text storage and rollback
 
@@ -299,6 +303,8 @@ Object storage remains the default. With PLAINMOTE_INLINE_TEXT enabled, the appl
 Back up the database and objects and upgrade all instances before enabling. Turning the flag off stops new inline writes and preserves reads on compatible builds. Older builds cannot read inline bodies. For rollback keep a compatible reader. If restoring pre-upgrade backups, restore matching objects and separately preserve and reconcile later writes.
 
 ### Moving bodies in batches
+
+**The inline and object commands in this section are available only before D2 activation. Once active, only migrations into D2 are allowed.**
 
 The command covers all accounts in the configured database. Back up the database and matching objects, verify the bucket and check disk space. Start the compatible application once to initialize its schema. Drain downloads and exports and stop all application instances during maintenance, leaving PostgreSQL and object storage available. Readers holding old keys can fail during a switch. The command itself skips schema initialization and the web server.
 
@@ -315,9 +321,9 @@ The first command previews metadata for one batch without fetching bodies. The s
 
 ### D2 upgrade
 
-This release requires PostgreSQL 14 or newer. Even with D2 off, only the current content counts toward quota and history is never automatically trimmed. The merge thresholds below apply to legacy storage. Receipt limits apply to both formats. Follow the [D2 runbook](d2.md) before migrating or rolling back. Never restart a build that prunes history.
+This release requires PostgreSQL 14 or newer. Even with D2 off, only the current content counts toward quota and history is never automatically trimmed. The merge thresholds below apply to legacy storage. Receipt limits apply to both formats. Follow the [D2 runbook](d2.md) before permanent activation. Never restart a build that prunes history.
 
-### Append storage and rollback
+### Legacy append storage
 
 Appends use PostgreSQL independently of inline mode. Each file is bounded by the configured content limit or 10 MiB, whichever is lower. Unmerged tails including history and trash have limits of 50,000 entries or 32 MiB per account and 200,000 entries or 128 MiB globally. Limits return 413. Budget extra space for indexes, receipts, WAL and backups.
 
@@ -331,11 +337,7 @@ Set `PLAINMOTE_APPEND_COMPACTION=true` after upgrading all instances. This defau
 - With inline mode enabled, eligible results up to 64 KiB stay in PostgreSQL. Otherwise rewrite the complete object and verify by reading it back. Recheck state and revision before publishing. Conflicts leave newer writes intact. Links, timestamps, revisions and cursors stay valid. In-flight reads have two minutes to resume through the old key.
 - Each pass has a 45 second context and a 500 ms publication lock timeout. On error the instance waits five minutes. Check service logs for `append compaction`. Turn the flag off and restart to stop scheduling. Monitor disk, WAL and backups even after merges. Database space may only become available for reuse internally.
 
-Writable share links can append even when MCP collaboration is disabled. Before migrating back to object storage, stop accepting all writes, including share POST and PUT, and drain in-flight requests on every instance.
-
-#### Downgrade
-
-Disable D2, MCP file collaboration, compaction and inline flags on every instance, drain and stop the service, then run the above `--to object` batches with the compatible image until preview returns zero. This also merges object-backed tails, frees their records and preserves cursors. Older versions see only the base before consolidation. Do not downgrade directly. Back up both PostgreSQL and the matching objects.
+Writable shares can append independently of MCP. Stop all writers and drain requests before maintenance. After activation the legacy compactor also writes D2. Recover only with D2-compatible builds.
 
 ### MCP account access
 

@@ -575,11 +575,9 @@ func (a *App) renderResourcePage(w http.ResponseWriter, r *http.Request, user Us
 		}
 	}
 	data.keyringChecked = true
-	// Only a visible seal switch needs the version metadata and link warning.
+	// Load conversion metadata only when the owner starts converting.
 	canSeal := !parts && data.HasKeyring && !resource.QuickShare() && !resource.TakenDown
-	if canSeal {
-		data.HistoryJSON, data.HistoryCount, err = a.historyJSON(r, user.ID, resource.ID)
-	} else if detail && !resource.QuickShare() {
+	if canSeal || (detail && !resource.QuickShare()) {
 		data.HistoryCount, err = a.db.HistoryCount(r.Context(), user.ID, resource.ID)
 	}
 	if err != nil {

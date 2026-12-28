@@ -59,12 +59,34 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 	// Receipts survive sealing and history deletion. Protect even short,
 	// guessable messages against offline comparison with a database dump.
 	digest := "receipt:" + uuid.MustParse(id).String() + ":" + request.String() + ":" + contentSHA256(data)
+	var prepared bodyRef
+	var verified []byte
+	// Check access and replay under the usual locks before any legacy GET.
+	// A second pass reauthorizes and compares the exact snapshot after I/O.
+	for {
+		result, err := d.tryAppend(ctx, owner, id, request, data, maxContent, source, digest, &prepared, verified)
+		if !errors.Is(err, errPrepareD2) {
+			return result, err
+		}
+		verified, err = d.checkedBody(ctx, prepared.Key, prepared)
+		if err != nil {
+			return AppendResult{}, err
+		}
+		if !utf8.Valid(verified) {
+			return AppendResult{}, ErrNotAppendable
+		}
+	}
+}
+
+var errPrepareD2 = errors.New("verify legacy body before first D2 append")
+
+func (d *Store) tryAppend(ctx context.Context, owner, id string, request uuid.UUID, data []byte, maxContent int64, source appendSource, digest string, prepared *bodyRef, verified []byte) (AppendResult, error) {
 	var author, instance any
 	if w, ok := source.(*agentWrite); ok {
 		author, instance = w.agent.access.GrantID, w.agent.Instance
 	}
 	var result AppendResult
-	err = d.withTx(ctx, func(tx pgx.Tx) error {
+	err := d.withTx(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, owner, id, time.Now().UTC())
 		if err != nil {
 			return err
@@ -80,8 +102,8 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		if err != nil {
 			return err
 		}
-		var active bool
-		if err := tx.QueryRow(ctx, "SELECT suspended_at IS NULL FROM users WHERE id=$1", owner).Scan(&active); err != nil {
+		var active, enabled bool
+		if err := tx.QueryRow(ctx, "SELECT suspended_at IS NULL,EXISTS(SELECT FROM d2_activation) FROM users WHERE id=$1", owner).Scan(&active, &enabled); err != nil {
 			return err
 		}
 		if !active || head.TakenDown {
@@ -145,9 +167,17 @@ func (d *Store) appendResource(ctx context.Context, owner, id, requestID string,
 		// A full 64 KiB request plus its header can span two storage rows.
 		// Publish both under one revision and one receipt.
 		rows := 0
-		if d.d2 || d2Key(head.Key) {
+		if enabled || d.d2 || d2Key(head.Key) {
 			if !d2Key(head.Key) {
-				if err := adoptD2(ctx, tx, id, &head); err != nil {
+				ref := bodyRef{ID: id, Owner: owner, Key: head.Key, Hash: head.SHA256, Size: head.Size, Tail: head.AppendBytes, Version: head.Version, Type: head.Type, Encoding: head.Encoding}
+				if verified == nil {
+					*prepared = ref
+					return errPrepareD2
+				}
+				if ref != *prepared {
+					return &VersionConflict{Current: head.Version, At: head.VersionAt}
+				}
+				if err := adoptD2(ctx, tx, id, &head, verified); err != nil {
 					return err
 				}
 			}

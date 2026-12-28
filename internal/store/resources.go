@@ -648,10 +648,11 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 	nextSHA := ""
 	storedSHA := current.ContentSHA256
 	var before []byte
+	var downloads int
 	if replaceContent {
 		nextSHA = contentSHA256(input.Content)
 		if d2Key(current.ContentKey) && d2Eligible(input.ContentType, input.Encoding, input.Content) {
-			before, err = d.ReadContent(ctx, current)
+			before, downloads, err = d.readForSplice(ctx, current)
 			if err == nil {
 				digest := contentSHA256(before)
 				if storedSHA != "" && storedSHA != digest {
@@ -677,7 +678,15 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 	if replaceContent {
 		nextSize = int64(len(input.Content))
 		if before != nil {
-			delta := replacement(current, before, input.Content)
+			// Avoid carrying a costly scatter of cold fragments into a
+			// small new head. An abrupt shrink can strand tiny pieces in
+			// many future packs even when all bytes are still hot today.
+			var delta splice
+			if len(input.Content) <= d2Block && (downloads >= 8 || len(before) >= 8*len(input.Content)) {
+				delta = splice{insert: input.Content}
+			} else {
+				delta = replacement(current, before, input.Content)
+			}
 			change = &delta
 			nextKey = newRoot()
 		} else {

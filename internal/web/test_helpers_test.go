@@ -24,8 +24,13 @@ func testDatabase(t *testing.T) (*store.Store, User, Resource) {
 
 func testDatabaseWithOptions(t *testing.T, opts store.Options) (*store.Store, User, Resource) {
 	t.Helper()
+	return testDatabaseAt(t, testDatabaseURL(t), opts)
+}
+
+func testDatabaseAt(t *testing.T, url string, opts store.Options) (*store.Store, User, Resource) {
+	t.Helper()
 	ctx := context.Background()
-	db, err := store.OpenWithOptions(ctx, testDatabaseURL(t), bytes.Repeat([]byte{7}, 32), newMemoryBlobs(), opts)
+	db, err := store.OpenWithOptions(ctx, url, bytes.Repeat([]byte{7}, 32), newMemoryBlobs(), opts)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,7 +31,8 @@ type Store struct {
 }
 
 type Options struct {
-	// D2 opts new UTF-8 texts and legacy appends into immutable manifests.
+	// D2 permanently activates immutable text manifests for this database.
+	// False preserves the recorded activation state.
 	D2 bool
 	// InlineText enables new PostgreSQL writes. Existing bodies always remain readable.
 	InlineText bool

@@ -181,7 +181,7 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg.TokenKey, err = parseSecretKey(os.Getenv("PLAINMOTE_TOKEN_KEY"))
+	cfg.TokenKey, err = ParseTokenKey(os.Getenv("PLAINMOTE_TOKEN_KEY"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -378,7 +378,8 @@ func parseTrustedProxies(value string) ([]netip.Prefix, error) {
 	return prefixes, nil
 }
 
-func parseSecretKey(raw string) ([]byte, error) {
+// ParseTokenKey accepts the same token key encodings for the service and offline backups.
+func ParseTokenKey(raw string) ([]byte, error) {
 	value := strings.TrimSpace(raw)
 	if decoded, err := hex.DecodeString(value); err == nil && len(decoded) == 32 {
 		return decoded, nil

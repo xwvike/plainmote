@@ -406,44 +406,66 @@ function progress(dialog, done, total) {
   say(dialog.querySelector("[data-seal-progress]"), toggle.dataset.msgProgress.replace("%d", done).replace("%d", total));
 }
 
-async function sealResource(dialog) {
+async function* conversionHistory(id) {
+  const current = Number(toggle.dataset.version);
+  let before = current;
+  let index = 0;
+  while (before > 1) {
+    const response = await fetch(`/resources/${id}/versions/metadata?before=${before}`, { credentials: "same-origin" });
+    if (!response.ok) throw new Error(toggle.dataset.msgFailed);
+    const page = await response.json();
+    if (page.current !== current || page.next >= before) throw new Error(toggle.dataset.msgFailed);
+    for (const version of page.versions) yield [index++, version];
+    before = page.next;
+  }
+}
+
+async function stageVersion(id, fields, version, content, metadata) {
+  const response = await post(`/resources/${id}/sealed`, {
+    action: "stage_" + fields.action, batch: fields.batch, base_version: fields.base_version,
+    number: version.n, ...metadata,
+  }, { content });
+  if (!response.ok) throw new Error(response.answer.message || toggle.dataset.msgFailed);
+}
+
+async function sealResource(dialog, batch) {
   const key = await keyFor(dialog);
   const id = toggle.dataset.resource;
-  const history = JSON.parse(toggle.dataset.history || "[]");
-  const total = history.length + 1;
+  const total = Number(toggle.dataset.historyCount) + 1;
   const contentKey = await newContentKey();
   const fields = { action: "seal", base_version: toggle.dataset.version, sealed_key: toBase64URL(await wrapContentKey(contentKey, key, id)) };
+  if (batch) fields.batch = batch;
   if (document.body.dataset.modalMode) fields.modal = document.body.dataset.modalMode;
   const files = {};
   progress(dialog, 1, total);
   const current = utf8Bytes(await bytesOf(`/resources/${id}/raw`), toggle.dataset.type, toggle.dataset.encoding);
   files.content = await encryptContent(contentKey, id, current.bytes);
   fields.meta = toBase64URL(await encryptMeta(contentKey, id, { name: toggle.dataset.name, filename: toggle.dataset.filename, type: current.type }));
-  for (const [index, version] of history.entries()) {
+  for await (const [index, version] of conversionHistory(id)) {
     progress(dialog, index + 2, total);
     const plain = utf8Bytes(await bytesOf(`/resources/${id}/versions/${version.n}/raw`), version.t || "", version.e || "");
-    files[`version_${version.n}_content`] = await encryptContent(contentKey, id, plain.bytes);
-    fields[`version_${version.n}_meta`] = toBase64URL(await encryptMeta(contentKey, id, { name: "", filename: version.f || "", type: plain.type }));
+    const meta = toBase64URL(await encryptMeta(contentKey, id, { name: "", filename: version.f || "", type: plain.type }));
+    await stageVersion(id, fields, version, await encryptContent(contentKey, id, plain.bytes), { meta });
   }
   return post(`/resources/${id}/sealed`, fields, files);
 }
 
-async function unsealResource(dialog) {
+async function unsealResource(dialog, batch) {
   const key = await keyFor(dialog);
   const id = toggle.dataset.resource;
-  const history = JSON.parse(toggle.dataset.history || "[]");
-  const total = history.length + 1;
+  const total = Number(toggle.dataset.historyCount) + 1;
   const contentKey = await openContentKey(fromBase64URL(sealedRoot.dataset.sealedKey), key, id);
   progress(dialog, 1, total);
   const meta = await decryptMeta(contentKey, id, fromBase64URL(sealedRoot.dataset.sealedMeta));
   const fields = { action: "unseal", base_version: toggle.dataset.version, name: meta.filename || meta.name, filename: meta.filename };
   if (document.body.dataset.modalMode) fields.modal = document.body.dataset.modalMode;
+  if (batch) fields.batch = batch;
   const files = { content: await decryptContent(contentKey, id, await bytesOf(`/resources/${id}/raw`)) };
-  for (const [index, version] of history.entries()) {
+  for await (const [index, version] of conversionHistory(id)) {
     progress(dialog, index + 2, total);
     const versionMeta = await decryptMeta(contentKey, id, fromBase64URL(version.m));
-    files[`version_${version.n}_content`] = await decryptContent(contentKey, id, await bytesOf(`/resources/${id}/versions/${version.n}/raw`));
-    fields[`version_${version.n}_filename`] = versionMeta.filename;
+    const plain = await decryptContent(contentKey, id, await bytesOf(`/resources/${id}/versions/${version.n}/raw`));
+    await stageVersion(id, fields, version, plain, { filename: versionMeta.filename || "" });
   }
   return post(`/resources/${id}/sealed`, fields, files);
 }
@@ -470,11 +492,15 @@ function startToggle() {
     const form = event.currentTarget;
     for (const button of form.querySelectorAll("button")) button.disabled = true;
     say(dialog.querySelector("[data-seal-error]"), "");
+    let batch;
     try {
-      const result = await (sealed ? unsealResource(dialog) : sealResource(dialog));
+      if (Number(toggle.dataset.historyCount) > 0) batch = crypto.randomUUID();
+      const result = await (sealed ? unsealResource(dialog, batch) : sealResource(dialog, batch));
       if (!result.ok) throw new Error(result.answer.message || toggle.dataset.msgFailed);
       location.assign(result.answer.location);
     } catch (error) {
+      // Expiring reservations also cover tab closure or a network outage.
+      if (batch) post(`/resources/${toggle.dataset.resource}/sealed`, { action: "abort_conversion", batch }).catch(() => {});
       say(dialog.querySelector("[data-seal-error]"), error.message || toggle.dataset.msgFailed);
       say(dialog.querySelector("[data-seal-progress]"), "");
       for (const button of form.querySelectorAll("button")) button.disabled = false;

@@ -54,6 +54,8 @@ func (a *App) handleVersions(w http.ResponseWriter, r *http.Request, user User, 
 	switch {
 	case len(rest) == 0:
 		a.handleVersionList(w, r, user, resource)
+	case len(rest) == 1 && rest[0] == "metadata":
+		a.handleHistoryMetadata(w, r, user, resource)
 	case len(rest) == 1 && rest[0] == "compare":
 		a.handleCompare(w, r, user, resource)
 	default:

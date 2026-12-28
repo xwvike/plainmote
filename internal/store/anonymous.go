@@ -331,6 +331,15 @@ func (d *Store) ClaimAnonymousPaste(ctx context.Context, userID, resourceID stri
 	return resource, nil
 }
 
+// at is a SQL placeholder supplied by the caller. Keep the collector and
+// point-in-time backup policy identical, including multiple links and claims.
+func expiredAnonymous(at string) string {
+	return `r.owner_id = '` + AnonymousUserID + `' AND NOT EXISTS (
+    SELECT 1 FROM links l WHERE l.resource_id = r.id
+    AND l.revoked_at IS NULL AND (l.expires_at IS NULL OR l.expires_at > ` + at + `)
+  )`
+}
+
 // pruneAnonymous removes pastes nothing can reach any more. An anonymous link
 // always expires, so every paste reaches this state on its own; a paste whose
 // link was never written reaches it immediately, which is what cleans up after
@@ -342,10 +351,7 @@ func (d *Store) pruneAnonymous(ctx context.Context, conn *pgxpool.Conn, now time
 	return deleteInBatches(ctx, conn, `
 DELETE FROM resources WHERE owner_id = $3 AND id IN (
   SELECT r.id FROM resources r
-  WHERE r.owner_id = $3 AND NOT EXISTS (
-    SELECT 1 FROM links l WHERE l.resource_id = r.id
-    AND l.revoked_at IS NULL AND (l.expires_at IS NULL OR l.expires_at > $1)
-  )
+  WHERE `+expiredAnonymous("$1")+`
   ORDER BY r.created_at LIMIT $2
 )`, now, AnonymousUserID)
 }

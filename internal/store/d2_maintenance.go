@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"time"
 
@@ -16,6 +17,7 @@ func (d *Store) packD2(ctx context.Context) (int64, error) {
 	err := d.db.QueryRow(ctx, `SELECT s.resource_id FROM d2_segments s JOIN resources r ON s.resource_id=r.id
  JOIN users u ON u.id=r.owner_id
  WHERE s.pack IS NULL AND s.created_at<now()-interval '5 minutes'
+ AND NOT EXISTS(SELECT FROM d2_pack_backoff x WHERE x.resource_id=s.resource_id AND x.until_at>clock_timestamp())
  AND r.deleted_at IS NULL AND r.sealed_key IS NULL AND r.taken_down_at IS NULL AND u.suspended_at IS NULL
  GROUP BY s.resource_id
  HAVING min(s.created_at)<now()-interval '24 hours' OR count(*)>=512 OR sum(s.hi-s.lo)>=262144
@@ -26,6 +28,19 @@ func (d *Store) packD2(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	n, err := d.packD2Resource(ctx, id)
+	if err != nil || n == 0 {
+		// Skip an unavailable object or busy resource on the next pass.
+		record, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_, deferErr := d.db.Exec(record, `INSERT INTO d2_pack_backoff SELECT id,clock_timestamp()+interval '10 minutes' FROM resources WHERE id=$1
+ ON CONFLICT(resource_id) DO UPDATE SET until_at=excluded.until_at`, id)
+		err = errors.Join(err, deferErr)
+	}
+	return n, err
+}
+
+func (d *Store) packD2Resource(ctx context.Context, id string) (int64, error) {
 	rows, err := d.db.Query(ctx, `WITH candidates AS MATERIALIZED (
   SELECT stream,lo,hi FROM d2_segments WHERE resource_id=$1
    AND pack IS NULL AND created_at<now()-interval '5 minutes'
@@ -33,7 +48,7 @@ func (d *Store) packD2(ctx context.Context) (int64, error) {
  ), batch AS (
   SELECT stream,lo,sum(hi-lo) OVER(ORDER BY stream,lo) bytes FROM candidates
  )
- SELECT s.stream,s.lo,s.body FROM batch b JOIN d2_segments s USING(stream,lo)
+ SELECT s.stream,s.lo,s.body,s.digest=sha256(s.body) FROM batch b JOIN d2_segments s USING(stream,lo)
  WHERE s.resource_id=$1 AND (b.bytes<=1048576 OR b.bytes=s.hi-s.lo)
  ORDER BY s.stream,s.lo`, id)
 	if err != nil {
@@ -47,9 +62,14 @@ func (d *Store) packD2(ctx context.Context) (int64, error) {
 		var stream string
 		var start int64
 		var b []byte
-		if err := rows.Scan(&stream, &start, &b); err != nil {
+		var valid bool
+		if err := rows.Scan(&stream, &start, &b, &valid); err != nil {
 			rows.Close()
 			return 0, err
+		}
+		if !valid {
+			rows.Close()
+			return 0, errD2Corrupt
 		}
 		streams = append(streams, stream)
 		starts = append(starts, start)
@@ -73,9 +93,13 @@ func (d *Store) packD2(ctx context.Context) (int64, error) {
 	if _, err = d.fetchPack(ctx, p); err != nil {
 		return 0, err
 	}
+	hashes := d2BlockHashes(data)
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
 		var ok bool
 		if err := tx.QueryRow(ctx, "SELECT true FROM resources WHERE id=$1 AND sealed_key IS NULL AND deleted_at IS NULL AND taken_down_at IS NULL FOR UPDATE SKIP LOCKED", id).Scan(&ok); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE d2_gc SET ticket=gen_random_uuid() WHERE resource_id=$1", id); err != nil {
 			return err
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM blob_garbage WHERE key=$1 AND not_before>clock_timestamp()`, p.key)
@@ -85,7 +109,7 @@ func (d *Store) packD2(ctx context.Context) (int64, error) {
 		if tag.RowsAffected() != 1 {
 			return errMigrationChanged
 		}
-		if _, err = tx.Exec(ctx, "INSERT INTO d2_packs VALUES($1,$2,$3,$4)", id, p.key, p.size, p.hash); err != nil {
+		if _, err = tx.Exec(ctx, "INSERT INTO d2_packs(resource_id,key,n,digest,block_hashes) VALUES($1,$2,$3,$4,$5)", id, p.key, p.size, p.hash, hashes); err != nil {
 			return err
 		}
 		tag, err = tx.Exec(ctx, `DELETE FROM d2_segments s USING unnest($2::text[],$3::bigint[],$4::bytea[]) t(stream,lo,b)
@@ -100,8 +124,10 @@ func (d *Store) packD2(ctx context.Context) (int64, error) {
 		_, err = tx.Exec(ctx, `WITH parts AS (
     SELECT stream,lo,octet_length(b) n, sum(octet_length(b)) OVER(ORDER BY i)-octet_length(b) off_
     FROM unnest($2::text[],$3::bigint[],$4::bytea[]) WITH ORDINALITY AS t(stream,lo,b,i))
-    INSERT INTO d2_segments(resource_id,stream,lo,hi,pack,at_)
-    SELECT $1,stream,min(lo),max(lo+n),$5,min(off_) FROM parts GROUP BY stream,lo-off_`, id, streams, starts, chunks, p.key)
+    INSERT INTO d2_segments(resource_id,stream,lo,hi,pack,at_,mapping)
+    SELECT $1,stream,min(lo),max(lo+n),$5,min(off_),
+      d2_mapping($1,stream,min(lo),max(lo+n),$5,min(off_)::bigint)
+    FROM parts GROUP BY stream,lo-off_`, id, streams, starts, chunks, p.key)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, errMigrationChanged) {
@@ -116,7 +142,7 @@ func (d *Store) packD2(ctx context.Context) (int64, error) {
 // A partially live pack is rehydrated outside the transaction. Never delete
 // shared bytes on a missing object, failed checksum or changed selection.
 const d2Partial = `SELECT p.key,p.n,p.digest FROM d2_packs p JOIN d2_segments s ON s.pack=p.key
- LEFT JOIN d2_needed($1) n ON n.stream=s.stream
+ LEFT JOIN d2_needed($1,$2) n ON n.stream=s.stream
  WHERE p.resource_id=$1 GROUP BY p.key
  HAVING bool_or(coalesce(n.live && int8range(s.lo,s.hi),false))
  AND NOT bool_and(coalesce(n.live @> int8range(s.lo,s.hi),false))
@@ -134,7 +160,7 @@ func (d *Store) collectD2(ctx context.Context) error {
 	}
 	var p d2Pack
 	var data []byte
-	err = d.db.QueryRow(ctx, d2Partial, id).Scan(&p.key, &p.size, &p.hash)
+	err = d.db.QueryRow(ctx, d2Partial, id, true).Scan(&p.key, &p.size, &p.hash)
 	if err == nil {
 		data, err = d.fetchPack(ctx, p)
 		if err != nil {
@@ -143,56 +169,119 @@ func (d *Store) collectD2(ctx context.Context) error {
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	return d.withTx(ctx, func(tx pgx.Tx) error {
+	// Sweep tentatively. Other transactions see the old layout until commit.
+	// The head identifies appends/edits, the ticket covers retirements and
+	// repacking without a head change. Never publish on a stale generation.
+	err = d.withTx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"); err != nil {
+			return err
+		}
 		var ok bool
-		err := tx.QueryRow(ctx, "SELECT true FROM resources WHERE id=$1 FOR UPDATE SKIP LOCKED", id).Scan(&ok)
+		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(hashtextextended($1,92017))", id).Scan(&ok); err != nil || !ok {
+			return err
+		}
+		var version int
+		var key, ticket string
+		err := tx.QueryRow(ctx, `SELECT r.version,r.content_key,g.ticket
+ FROM resources r JOIN d2_gc g ON g.resource_id=r.id WHERE r.id=$1
+ AND NOT EXISTS(SELECT FROM d2_readers WHERE resource_id=r.id AND until_at>clock_timestamp())`, id).Scan(&version, &key, &ticket)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if err = tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM d2_readers WHERE resource_id=$1 AND until_at>clock_timestamp())`, id).Scan(&ok); err != nil || !ok {
+		// Lock only for the visibility change. The lease check must be a
+		// separate READ COMMITTED statement after acquiring the resource lock.
+		finish := func(more bool) error {
+			err := tx.QueryRow(ctx, `SELECT true FROM resources r JOIN d2_gc g ON g.resource_id=r.id
+ WHERE r.id=$1 AND r.version=$2 AND r.content_key=$3 AND g.ticket=$4 FOR UPDATE OF r,g SKIP LOCKED`, id, version, key, ticket).Scan(&ok)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errMigrationChanged
+			}
+			if err != nil {
+				return err
+			}
+			if err = tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM d2_readers WHERE resource_id=$1 AND until_at>clock_timestamp())`, id).Scan(&ok); err != nil {
+				return err
+			}
+			if !ok {
+				return errMigrationChanged
+			}
+			if !more {
+				_, err = tx.Exec(ctx, "DELETE FROM d2_gc WHERE resource_id=$1", id)
+			}
 			return err
+		}
+		if err = tx.QueryRow(ctx, "SELECT d2_intact($1)", id).Scan(&ok); err != nil {
+			return err
+		}
+		if !ok {
+			return errD2Corrupt
+		}
+		// Remove parents before children. A partial sweep must leave every
+		// remaining branch structurally valid for the next integrity check.
+		const batch = 8192
+		for _, q := range []string{
+			`DELETE FROM d2_roots WHERE root IN (SELECT d.root FROM d2_roots d WHERE resource_id=$1
+  AND NOT EXISTS(SELECT FROM resources WHERE content_key=d.root)
+  AND NOT EXISTS(SELECT FROM resource_versions WHERE content_key=d.root) LIMIT $2)`,
+			`WITH live AS MATERIALIZED (SELECT node FROM d2_live_nodes($1)), candidates AS (
+ SELECT p.node FROM d2_nodes p WHERE resource_id=$1 AND NOT EXISTS(SELECT FROM live WHERE node=p.node)
+ ORDER BY p.node DESC LIMIT $2)
+ DELETE FROM d2_nodes WHERE resource_id=$1 AND node IN(SELECT node FROM candidates)`,
+		} {
+			tag, err := tx.Exec(ctx, q, id, batch)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == batch {
+				return finish(true)
+			}
 		}
 		if len(data) > 0 {
 			// Match immutable pack ID. If reclaimed by another worker, this is a no-op.
-			if _, err := tx.Exec(ctx, `UPDATE d2_segments SET body=substring($3::bytea FROM at_::int+1 FOR (hi-lo)::int),pack=NULL,at_=0
+			if _, err := tx.Exec(ctx, `UPDATE d2_segments SET body=substring($3::bytea FROM at_::int+1 FOR (hi-lo)::int),digest=sha256(substring($3::bytea FROM at_::int+1 FOR (hi-lo)::int)),pack=NULL,at_=0,mapping=NULL
     WHERE resource_id=$1 AND pack=$2`, id, p.key, data); err != nil {
 				return err
 			}
 		}
 		for _, q := range []string{
-			`DELETE FROM d2_roots d WHERE resource_id=$1 AND NOT EXISTS(SELECT FROM resources WHERE content_key=d.root)
-   AND NOT EXISTS(SELECT FROM resource_versions WHERE content_key=d.root)`,
-			`DELETE FROM d2_pages p WHERE resource_id=$1 AND NOT EXISTS(SELECT FROM d2_branch WHERE resource_id=$1 AND page=p.page)`,
-			`WITH needed AS MATERIALIZED (SELECT * FROM d2_needed($1)), dead AS (
+			`WITH needed AS MATERIALIZED (SELECT * FROM d2_needed($1,false)), dead AS (
      SELECT pack FROM d2_segments s LEFT JOIN needed n USING(stream) WHERE s.resource_id=$1 AND pack IS NOT NULL
      GROUP BY pack HAVING NOT bool_or(coalesce(n.live && int8range(s.lo,s.hi),false)))
     DELETE FROM d2_segments WHERE resource_id=$1 AND pack IN(SELECT pack FROM dead)`,
 			`DELETE FROM d2_packs p WHERE resource_id=$1 AND NOT EXISTS(SELECT FROM d2_segments WHERE pack=p.key)`,
-			`WITH needed AS MATERIALIZED (SELECT * FROM d2_needed($1)), removed AS (
+			`WITH needed AS MATERIALIZED (SELECT * FROM d2_needed($1,false)), removed AS (
     DELETE FROM d2_segments s WHERE resource_id=$1 AND pack IS NULL AND NOT EXISTS(
     SELECT FROM needed n WHERE n.stream=s.stream AND n.live @> int8range(s.lo,s.hi))
     RETURNING stream,lo,hi,body)
-    INSERT INTO d2_segments(resource_id,stream,lo,hi,body)
-    SELECT $1,s.stream,lower(span),upper(span),substring(body FROM (lower(span)-lo)::int+1 FOR (upper(span)-lower(span))::int)
+    INSERT INTO d2_segments(resource_id,stream,lo,hi,body,digest)
+    SELECT $1,s.stream,lower(span),upper(span),part,sha256(part)
     FROM removed s JOIN needed n USING(stream)
-    CROSS JOIN LATERAL unnest(n.live * int8multirange(int8range(s.lo,s.hi))) span`,
-			`DELETE FROM d2_gc WHERE resource_id=$1 AND NOT EXISTS (` + d2Partial + `)`,
+    CROSS JOIN LATERAL unnest(n.live * int8multirange(int8range(s.lo,s.hi))) span
+    CROSS JOIN LATERAL (SELECT substring(body FROM (lower(span)-lo)::int+1 FOR (upper(span)-lower(span))::int) part) q`,
 		} {
 			if _, err := tx.Exec(ctx, q, id); err != nil {
 				return err
 			}
 		}
-		return nil
+		var more bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS (`+d2Partial+`)`, id, false).Scan(&more); err != nil {
+			return err
+		}
+		return finish(more)
 	})
+	if errors.Is(err, errMigrationChanged) {
+		return nil
+	}
+	return err
 }
 
 // Sealing replaces every retained version in a single transaction. No
 // plaintext stream may be left waiting for asynchronous reachability GC.
 func clearD2(ctx context.Context, tx pgx.Tx, id string) error {
-	for _, table := range []string{"d2_roots", "d2_pages", "d2_segments", "d2_packs", "d2_gc"} {
+	for _, table := range []string{"d2_roots", "d2_nodes", "d2_pack_backoff", "d2_segments", "d2_packs", "d2_gc"} {
 		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE resource_id=$1", id); err != nil {
 			return err
 		}
@@ -201,8 +290,12 @@ func clearD2(ctx context.Context, tx pgx.Tx, id string) error {
 }
 
 func (d *Store) MaintainD2(ctx context.Context) (int64, error) {
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
+	if _, err := d.db.Exec(ctx, "DELETE FROM d2_pack_backoff WHERE until_at<=clock_timestamp()"); err != nil {
+		return 0, err
+	}
 	if _, err := d.db.Exec(ctx, "DELETE FROM d2_readers WHERE until_at<=clock_timestamp()"); err != nil {
 		return 0, err
 	}
@@ -211,6 +304,17 @@ func (d *Store) MaintainD2(ctx context.Context) (int64, error) {
 	if !d.d2 {
 		return 0, gcErr
 	}
-	n, packErr := d.packD2(ctx)
+	packCtx, done := context.WithTimeout(parent, 45*time.Second)
+	defer done()
+	n, packErr := d.packD2(packCtx)
 	return n, errors.Join(gcErr, packErr)
+}
+
+func d2BlockHashes(data []byte) []byte {
+	var hashes []byte
+	for off := 0; off < len(data); off += d2Block {
+		sum := sha256.Sum256(data[off:min(off+d2Block, len(data))])
+		hashes = append(hashes, sum[:]...)
+	}
+	return hashes
 }

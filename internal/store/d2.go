@@ -19,6 +19,60 @@ type splice struct {
 	source                 string
 	size, tail, at, remove int64
 	insert                 []byte
+	shared                 []sharedSpan
+}
+
+// Within the changed middle, a shared span references a contiguous range
+// in the old version. literal is the number of new bytes preceding it in
+// the compact insertion stream. Old ranges never overlap or move backwards.
+type sharedSpan struct{ start, n, literal int64 }
+
+// Sample fixed anchors in the old bytes, then confirm every reused byte.
+// A single candidate per anchor and advancing past each match bound the
+// work even on repetitive input. Limit tree joins under the writer lock.
+func (s *splice) reuseMiddle(old []byte) {
+	const stride, anchor, limit = 1024, 16, 16
+	if min(len(old), len(s.insert)) < stride {
+		return
+	}
+	index := make(map[[anchor]byte]int, len(old)/stride+1)
+	for i := len(old) - anchor; i >= 0; i -= stride {
+		index[[anchor]byte(old[i:])] = i
+	}
+	data := s.insert
+	var added []byte
+	prev, from := 0, 0
+	for j := 0; j+anchor <= len(data) && len(s.shared) < limit; {
+		candidate := [anchor]byte(data[j:])
+		i, ok := index[candidate]
+		// Repetitive text may contain thousands of identical anchors.
+		// Prefer the aligned position for substitutions of equal length.
+		if j >= prev && j+anchor <= len(old) && [anchor]byte(old[j:]) == candidate {
+			i, ok = j, true
+		}
+		if !ok || i < prev {
+			j++
+			continue
+		}
+		left := 0
+		for i-left > prev && j-left > from && old[i-left-1] == data[j-left-1] {
+			left++
+		}
+		right := anchor
+		for i+right < len(old) && j+right < len(data) && old[i+right] == data[j+right] {
+			right++
+		}
+		if left+right >= stride {
+			added = append(added, data[from:j-left]...)
+			s.shared = append(s.shared, sharedSpan{s.at + int64(i-left), int64(left + right), int64(len(added))})
+			from = j + right
+			prev = i + right
+		}
+		j += right
+	}
+	if len(s.shared) > 0 {
+		s.insert = append(added, data[from:]...)
+	}
 }
 
 func replacement(old Resource, before, after []byte) splice {
@@ -30,11 +84,28 @@ func replacement(old Resource, before, after []byte) splice {
 	for j < n-i && before[len(before)-1-j] == after[len(after)-1-j] {
 		j++
 	}
-	return splice{old.ContentKey, old.ContentSize, old.AppendBytes, int64(i), int64(len(before) - i - j), after[i : len(after)-j]}
+	s := splice{source: old.ContentKey, size: old.ContentSize, tail: old.AppendBytes, at: int64(i), remove: int64(len(before) - i - j), insert: after[i : len(after)-j]}
+	s.reuseMiddle(before[i : len(before)-j])
+	return s
 }
 
 func (s splice) publish(ctx context.Context, tx pgx.Tx, id, key string) error {
-	if _, err := tx.Exec(ctx, "SELECT d2_splice($1,$2,$3,$4,$5,$6,$7,$8)", id, key, s.source, s.size, s.tail, s.at, s.remove, len(s.insert)); err != nil {
+	tree := d2Tree{ctx, tx, id}
+	root, err := tree.splice(s, key)
+	if err != nil {
+		return err
+	}
+	want := s.size - s.remove + int64(len(s.insert))
+	for _, span := range s.shared {
+		want += span.n
+	}
+	if root == nil || root.n != want {
+		return errD2Corrupt
+	}
+	if err = tree.persist(root); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "INSERT INTO d2_roots(resource_id,root,base,node) VALUES($1,$2,$3,$4)", id, key, root.n, root.id); err != nil {
 		return err
 	}
 	return insertD2(ctx, tx, id, key, 0, s.insert)
@@ -44,65 +115,27 @@ func insertD2(ctx context.Context, tx pgx.Tx, id, key string, start int64, body 
 	if len(body) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO d2_segments(resource_id,stream,lo,hi,body)
- SELECT $1,$2,$3::bigint+i,$3::bigint+least(i+65536,octet_length($4::bytea)),substring($4::bytea from i+1 for 65536)
- FROM generate_series(0,octet_length($4::bytea)-1,65536) i`, id, key, start, body)
+	_, err := tx.Exec(ctx, `INSERT INTO d2_segments(resource_id,stream,lo,hi,body,digest)
+ SELECT $1,$2,$3::bigint+i,$3::bigint+least(i+65536,octet_length($4::bytea)),chunk,sha256(chunk)
+ FROM generate_series(0,octet_length($4::bytea)-1,65536) i CROSS JOIN LATERAL (SELECT substring($4::bytea from i+1 for 65536) AS chunk) c`, id, key, start, body)
 	return err
 }
 
-// First append after activation. Transfer the old immutable object (no GET)
-// or inline bytes and index the exact old tail. No earlier version boundaries
-// are inferred from receipts. The UPDATE is a relocation, not a new revision.
-func adoptD2(ctx context.Context, tx pgx.Tx, id string, h *currentContent) error {
+// Rechunk the verified snapshot once. The prior object remains recoverable
+// through the same grace period used by offline migration.
+func adoptD2(ctx context.Context, tx pgx.Tx, id string, h *currentContent, body []byte) error {
 	k := newRoot()
-	base := h.Size - h.AppendBytes
-	if base <= 0 || h.AppendBytes < 0 {
-		return errTailMissing
-	}
-	if _, err := tx.Exec(ctx, "SELECT d2_splice($1,$2,'',0,0,0,0,$3)", id, k, h.Size); err != nil {
+	if err := publishBody(ctx, tx, id, k, body); err != nil {
 		return err
-	}
-	if inlineKey(h.Key) {
-		tag, err := tx.Exec(ctx, `INSERT INTO d2_segments(resource_id,stream,lo,hi,body)
-  SELECT $1,$2,0,$3,body FROM inline_bodies WHERE key=$4`, id, k, base, h.Key)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return errTailMissing
-		}
-	} else {
-		// A tail makes the logical checksum unsuitable for the base object.
-		digest := h.SHA256
-		if h.AppendBytes != 0 {
-			digest = ""
-		}
-		if _, err := tx.Exec(ctx, "INSERT INTO d2_packs VALUES($1,$2,$3,$4)", id, h.Key, base, digest); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO d2_segments(resource_id,stream,lo,hi,pack) VALUES($1,$2,0,$3,$4)`, id, k, base, h.Key); err != nil {
-			return err
-		}
-	}
-	if h.AppendBytes > 0 {
-		var valid bool
-		err := tx.QueryRow(ctx, `WITH moved AS (
-   INSERT INTO d2_segments(resource_id,stream,lo,hi,body)
-   SELECT $1,$2,start_byte,start_byte+octet_length(body),body FROM content_appends WHERE content_key=$3
-   RETURNING lo,hi)
-   SELECT coalesce(bool_and(lo=prev) AND max(hi)=$5,false)
-   FROM (SELECT lo,hi,lag(hi,1,$4::bigint) OVER(ORDER BY lo) prev FROM moved) x`, id, k, h.Key, base, h.Size).Scan(&valid)
-		if err != nil {
-			return err
-		}
-		if !valid {
-			return errTailMissing
-		}
 	}
 	if err := redirectSnapshot(ctx, tx, h.Key, k); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE resources SET content_key=$2 WHERE id=$1", id, k); err != nil {
+	h.SHA256 = contentSHA256(body)
+	if _, err := tx.Exec(ctx, "UPDATE resources SET content_key=$2,content_sha256=$3 WHERE id=$1", id, k, h.SHA256); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE blob_garbage SET not_before=clock_timestamp()+interval '24 hours' WHERE key=$1", h.Key); err != nil {
 		return err
 	}
 	h.Key, h.AppendBytes = k, 0
