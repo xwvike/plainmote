@@ -63,7 +63,7 @@ var mcpWriteTools = []*mcpTool{
 	{
 		Name:        "update_resource",
 		Title:       "Save a new version",
-		Description: "Replace the entire text of a resource (requires base_version; snapshots the previous version). Exact retries matching text and metadata are idempotent no-ops. Preserves encoding and line endings.",
+		Description: "Replace the entire text of a resource (requires base_version; snapshots the previous version). Exact retries matching text and metadata are idempotent no-ops. Keeps encoding and uniform line endings. For mixed endings, supply the exact desired text.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -177,9 +177,9 @@ var mcpShareTools = []*mcpTool{
 			"type": "object",
 			"properties": map[string]any{
 				"resource":   resourceRefSchema,
-				"name":       map[string]any{"type": "string", "description": "Optional note shown in the share list."},
-				"expires_in": map[string]any{"type": "string", "description": "Duration up to 30d (e.g. 1h, 24h, 7d; default 7d)."},
-				"max_uses":   map[string]any{"type": "integer", "minimum": 0, "description": "Use limit (0 = unlimited)."},
+				"name":       map[string]any{"type": "string", "maxLength": mcpShareNameRune, "description": "Optional note shown in the share list."},
+				"expires_in": map[string]any{"type": "string", "minLength": 1, "description": "Duration up to 30d (e.g. 1h, 24h, 7d; default 7d)."},
+				"max_uses":   map[string]any{"type": "integer", "minimum": 0, "maximum": mcpShareMaxUses, "description": "Use limit (0 or omitted = unlimited)."},
 			},
 			"required":             []string{"resource"},
 			"additionalProperties": false,
@@ -331,15 +331,29 @@ func (a *App) mcpUpdateResource(x mcpExchange, args json.RawMessage) (mcpOutcome
 	if problem := mcpUnwritable(resource); problem != "" {
 		return mcpProblem("%s", problem)
 	}
-	// The new text is written the way the file is: in its encoding, with its
-	// line endings, as the editor on the resource page does.
-	eol := store.EOLLF
-	if stored, err := a.db.ReadContent(x.r.Context(), resource); err == nil {
-		if text, _, err := store.DecodeText(stored, resource.ContentEncoding); err == nil {
-			eol = store.DetectEOL(text)
-		}
+	source, problem, err := a.mcpSourceText(x, resource)
+	if err != nil || problem != "" {
+		return mcpOutcome{problem: problem}, err
 	}
-	return a.mcpSaveText(x, resource, name, filename, *in.Content, eol, in.BaseVersion, in.Message)
+	text := mcpWholeText(source.text, *in.Content)
+	return a.mcpSaveText(x, resource, name, filename, text, source, in.BaseVersion, in.Message)
+}
+
+type mcpTextSource struct {
+	stored         []byte
+	text, encoding string
+}
+
+func (a *App) mcpSourceText(x mcpExchange, resource Resource) (mcpTextSource, string, error) {
+	stored, err := a.db.ReadContent(x.r.Context(), resource)
+	if err != nil {
+		return mcpTextSource{}, "", err
+	}
+	text, encoding, err := store.DecodeText(stored, resource.ContentEncoding)
+	if err != nil {
+		return mcpTextSource{}, fmt.Sprintf("read_only_resource: %s is not readable as text, so it cannot be edited here.", mcpLabel(resource)), nil
+	}
+	return mcpTextSource{stored, text, encoding}, "", nil
 }
 
 func (a *App) mcpRestoreVersion(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
@@ -417,18 +431,19 @@ func (a *App) mcpEditResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	if resource.Version != in.BaseVersion {
 		return mcpConflict(resource, in.BaseVersion, resource.Version)
 	}
-	stored, err := a.db.ReadContent(x.r.Context(), resource)
-	if err != nil {
-		return mcpOutcome{}, err
+	source, problem, err := a.mcpSourceText(x, resource)
+	if err != nil || problem != "" {
+		return mcpOutcome{problem: problem}, err
 	}
-	text, _, err := store.DecodeText(stored, resource.ContentEncoding)
-	if err != nil {
-		return mcpProblem("read_only_resource: %s is not readable as text, so it cannot be edited here.", mcpLabel(resource))
+	// Uniform files need only one normalization for the entire edit batch.
+	text := source.text
+	uniform := mcpUniformBreak(text)
+	extraBreak := "\n"
+	if uniform != "" {
+		text = store.ApplyEOL(text, store.EOLLF)
+	} else if store.DetectEOL(text) == store.EOLCRLF {
+		extraBreak = "\r\n"
 	}
-	// Matching is on line breaks as LF, whatever the file uses, and the file
-	// gets its own back when it is written.
-	eol := store.DetectEOL(text)
-	text = store.ApplyEOL(text, store.EOLLF)
 	replaced := 0
 	for i, edit := range in.Edits {
 		if edit.Old == nil || edit.New == nil {
@@ -438,7 +453,11 @@ func (a *App) mcpEditResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 		if old == "" {
 			return mcpProblem("invalid_arguments: edit %d has an empty old_text. To write the whole text, use update_resource.", i+1)
 		}
-		switch count := strings.Count(text, old); {
+		normalized := text
+		if uniform == "" {
+			normalized = store.ApplyEOL(text, store.EOLLF)
+		}
+		switch count := strings.Count(normalized, old); {
 		case count == 0:
 			return mcpProblem("edit_mismatch: Nothing was saved: the old_text of edit %d is not in version %d of %s%s. "+
 				"Copy it exactly as read_resource gave it, spaces and line breaks included.", i+1, resource.Version, mcpLabel(resource), mcpAfterEarlier(i))
@@ -446,26 +465,24 @@ func (a *App) mcpEditResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 			return mcpProblem("edit_mismatch: Nothing was saved: the old_text of edit %d appears %d times in %s%s. "+
 				"Include more of the text around it to pick one, or set replace_all to change every one.", i+1, count, mcpLabel(resource), mcpAfterEarlier(i))
 		default:
-			replacements := int64(1)
-			if edit.ReplaceAll {
-				replacements = int64(count)
-			}
 			if delta := int64(len(replacement)) - int64(len(old)); delta > 0 {
-				room := a.cfg.MaxContent - int64(len(text))
-				if room < 0 || replacements > room/delta {
+				room := a.cfg.MaxContent - int64(len(normalized))
+				if room < 0 || int64(count) > room/delta {
 					return mcpProblem("content_too_large: Nothing was saved: edit %d would make %s larger than the %d-byte limit.", i+1, mcpLabel(resource), a.cfg.MaxContent)
 				}
 			}
-			if edit.ReplaceAll {
+			if uniform != "" {
 				text = strings.ReplaceAll(text, old, replacement)
-				replaced += count
 			} else {
-				text = strings.Replace(text, old, replacement, 1)
-				replaced++
+				text = mcpReplaceMixed(text, normalized, old, replacement, extraBreak)
 			}
+			replaced += count
 		}
 	}
-	outcome, err := a.mcpSaveText(x, resource, resource.Name, resource.Filename, text, eol, in.BaseVersion, in.Message)
+	if uniform != "" && uniform != "\n" {
+		text = strings.ReplaceAll(text, "\n", uniform)
+	}
+	outcome, err := a.mcpSaveText(x, resource, resource.Name, resource.Filename, text, source, in.BaseVersion, in.Message)
 	if structured, ok := outcome.structured.(map[string]any); ok {
 		structured["replacements"] = replaced
 	}
@@ -499,9 +516,8 @@ func mcpConflict(resource Resource, base, current int) (mcpOutcome, error) {
 		mcpLabel(resource), base, current, current)
 }
 
-// mcpSaveText saves text as a resource's next version, in its encoding and
-// with the line endings eol names, unless it was saved since base.
-func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text, eol string, base int, note string) (mcpOutcome, error) {
+// Keep original bytes for a metadata-only save, even with non-round-tripping encodings.
+func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text string, source mcpTextSource, base int, note string) (mcpOutcome, error) {
 	note, err := store.NormalizeVersionMessage(note)
 	if err != nil {
 		return mcpStoreProblem(err)
@@ -509,9 +525,12 @@ func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text
 	if problem := a.mcpTextProblem(text, name); problem != "" {
 		return mcpProblem("%s", problem)
 	}
-	encoded, encoding, err := store.EncodeText(store.ApplyEOL(text, eol), resource.ContentEncoding)
-	if err != nil {
-		return mcpStoreProblem(err)
+	encoded, encoding := source.stored, source.encoding
+	if text != source.text {
+		encoded, encoding, err = store.EncodeText(text, encoding)
+		if err != nil {
+			return mcpStoreProblem(err)
+		}
 	}
 	if int64(len(encoded)) > a.cfg.MaxContent {
 		return mcpProblem("content_too_large: The encoded content is %d bytes; a resource can hold at most %d.", len(encoded), a.cfg.MaxContent)
@@ -557,34 +576,33 @@ func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text
 }
 
 func (a *App) mcpShareResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var in struct {
-		Resource  string `json:"resource"`
-		Name      string `json:"name"`
-		ExpiresIn string `json:"expires_in"`
-		MaxUses   int    `json:"max_uses"`
-	}
-	if problem := mcpArguments(args, &in); problem != "" {
-		return mcpProblem("%s", problem)
+	var resourceRef, name string
+	var expiresIn *string
+	var maxUses int
+	if !mcpExactArguments(args, map[string]any{
+		"resource": &resourceRef, "name": &name, "expires_in": &expiresIn, "max_uses": &maxUses,
+	}) {
+		return mcpProblem("invalid_arguments: Expected resource and optional name, expires_in (duration string), max_uses (integer). Omit unused fields. No null or duplicate fields.")
 	}
 	ttl := mcpShareDefault
-	switch value := strings.ToLower(strings.TrimSpace(in.ExpiresIn)); value {
-	case "":
-	case "never":
-		return mcpProblem("invalid_arguments: A link made by an app lasts at most 30 days. A link that never expires can only be made by the owner, on the resource's page.")
-	default:
+	if expiresIn != nil {
+		value := strings.ToLower(strings.TrimSpace(*expiresIn))
+		if value == "never" {
+			return mcpProblem("invalid_arguments: A link made by an app lasts at most 30 days. A link that never expires can only be made by the owner, on the resource's page.")
+		}
 		parsed, err := parseShareDuration(value)
-		if err != nil || parsed <= 0 || parsed > mcpShareMax {
+		if err != nil || parsed <= 0 || parsed > mcpShareMax || strings.ContainsAny(value, "+-") {
 			return mcpProblem("invalid_arguments: expires_in must be a duration such as 1h, 24h or 7d, at most 30d.")
 		}
 		ttl = parsed
 	}
-	if in.MaxUses < 0 || in.MaxUses > mcpShareMaxUses {
+	if maxUses < 0 || maxUses > mcpShareMaxUses {
 		return mcpProblem("invalid_arguments: max_uses must be 0 for no limit, or a number of uses up to %d.", mcpShareMaxUses)
 	}
-	if utf8.RuneCountInString(in.Name) > mcpShareNameRune {
+	if utf8.RuneCountInString(name) > mcpShareNameRune {
 		return mcpProblem("invalid_arguments: name can be at most %d characters.", mcpShareNameRune)
 	}
-	resource, problem, err := a.mcpResolve(x, in.Resource)
+	resource, problem, err := a.mcpResolve(x, resourceRef)
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
@@ -594,7 +612,7 @@ func (a *App) mcpShareResource(x mcpExchange, args json.RawMessage) (mcpOutcome,
 	if !a.limits.mcpShares.allow(x.access.GrantID, time.Now().UTC()) {
 		return mcpProblem("rate_limited: This app has made too many share links in the last hour. Try again later, or make the link on the resource's page.")
 	}
-	link, err := a.db.CreateAppShare(x.r.Context(), x.user.ID, resource.ID, strings.TrimSpace(in.Name), ttl, in.MaxUses, x.access.ClientName)
+	link, err := a.db.CreateAppShare(x.r.Context(), x.user.ID, resource.ID, strings.TrimSpace(name), ttl, maxUses, x.access.ClientName)
 	if errors.Is(err, store.ErrNotFound) {
 		return mcpProblem("not_found: %s no longer exists.", mcpLabel(resource))
 	}
@@ -617,26 +635,19 @@ func (a *App) mcpShareResource(x mcpExchange, args json.RawMessage) (mcpOutcome,
 }
 
 func (a *App) mcpUnshareResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var fields map[string]json.RawMessage
-	if problem := mcpArguments(args, &fields); problem != "" {
-		return mcpProblem("%s", problem)
-	}
-	for key := range fields {
-		if key != "resource" && key != "link" {
-			return mcpProblem("invalid_arguments: Expected resource and optional link.")
-		}
-	}
 	var ref string
-	if json.Unmarshal(fields["resource"], &ref) != nil || strings.TrimSpace(ref) == "" {
+	var target *string
+	if !mcpExactArguments(args, map[string]any{"resource": &ref, "link": &target}) {
+		return mcpProblem("invalid_arguments: Expected resource and optional link. Omit link only to revoke all. No null or duplicate fields.")
+	}
+	if strings.TrimSpace(ref) == "" {
 		return mcpProblem("invalid_arguments: resource is required.")
 	}
-	var target *string
-	if raw, present := fields["link"]; present {
-		var link string
-		if json.Unmarshal(raw, &link) != nil || strings.TrimSpace(link) == "" {
+	if target != nil {
+		link := strings.TrimSpace(*target)
+		if link == "" {
 			return mcpProblem("invalid_arguments: link must be a nonempty link ID or URL.")
 		}
-		link = strings.TrimSpace(link)
 		if id, err := uuid.Parse(link); err == nil {
 			link = id.String()
 		} else {

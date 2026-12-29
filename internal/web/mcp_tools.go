@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -177,7 +178,7 @@ var mcpReadTools = []*mcpTool{
 			"type": "object",
 			"properties": map[string]any{
 				"resource": resourceRefSchema,
-				"version":  map[string]any{"type": "integer", "minimum": 1, "description": "Snapshot version from list_versions; omit for current."},
+				"version":  map[string]any{"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "Snapshot version from list_versions; omit for current."},
 				"offset":   map[string]any{"type": "integer", "minimum": 0, "description": "UTF-8 byte offset from next_offset."},
 				"limit":    map[string]any{"type": "integer", "minimum": mcpReadMin, "maximum": mcpReadMax, "description": "Max UTF-8 bytes per chunk (4096–262144, default 32768)."},
 			},
@@ -205,13 +206,13 @@ var mcpReadTools = []*mcpTool{
 	{
 		Name:        "diff_versions",
 		Title:       "Compare versions",
-		Description: "Compare two retained versions as a unified diff (defaults to current vs the snapshot before it).",
+		Description: "Compare two retained versions as a unified diff (defaults to current vs the snapshot before it). Over 32 KiB, returns a marked preview of changed lines.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"resource": resourceRefSchema,
-				"from":     map[string]any{"type": "integer", "minimum": 1, "description": "Older snapshot version; omit for the snapshot before `to`."},
-				"to":       map[string]any{"type": "integer", "minimum": 1, "description": "Newer snapshot version; omit for current."},
+				"from":     map[string]any{"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "Older snapshot version; omit for the snapshot before `to`."},
+				"to":       map[string]any{"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "Newer snapshot version; omit for current."},
 			},
 			"required":             []string{"resource"},
 			"additionalProperties": false,
@@ -257,6 +258,32 @@ func (a *App) mcpCallTool(w http.ResponseWriter, x mcpExchange, req rpcRequest, 
 		return
 	}
 	a.mcpAnswer(w, x, req, outcome.result())
+}
+
+// Decode each supplied argument exactly once. Struct unmarshalling accepts
+// case variants and nulls, and a map would silently collapse duplicate keys.
+// Never echo unknown keys or values here: either may contain a credential.
+func mcpExactArguments(args json.RawMessage, fields map[string]any) bool {
+	if !utf8.Valid(args) || !json.Valid(args) {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(args))
+	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
+		return false
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		name, ok := key.(string)
+		if err != nil || !ok || fields[name] == nil {
+			return false
+		}
+		var raw json.RawMessage
+		if dec.Decode(&raw) != nil || string(raw) == "null" || json.Unmarshal(raw, fields[name]) != nil {
+			return false
+		}
+		delete(fields, name)
+	}
+	return true
 }
 
 // mcpArguments reads a call's arguments into into, saying what is wrong in a
@@ -538,27 +565,25 @@ func (a *App) mcpResolve(x mcpExchange, ref string) (Resource, string, error) {
 	return Resource{}, fmt.Sprintf("ambiguous_resource: %q matches more than one resource: %s. Use the id.", clipText(ref, 200), strings.Join(names, ", ")), nil
 }
 
+func mcpValidVersion(v *int) bool {
+	return v == nil || (*v >= 1 && *v <= 2147483647)
+}
+
 func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var in struct {
-		Resource string `json:"resource"`
-		Version  int    `json:"version"`
-		Offset   int64  `json:"offset"`
-		Limit    int64  `json:"limit"`
-	}
-	if problem := mcpArguments(args, &in); problem != "" {
-		return mcpProblem("%s", problem)
-	}
-	if in.Version < 0 || in.Offset < 0 {
-		return mcpProblem("invalid_arguments: version and offset cannot be negative.")
-	}
+	var ref string
+	var requested *int
+	var offset int64
 	chunk := int64(mcpReadChunk)
-	if in.Limit != 0 {
-		if in.Limit < mcpReadMin || in.Limit > mcpReadMax {
-			return mcpProblem("invalid_arguments: limit must be from %d to %d bytes.", mcpReadMin, mcpReadMax)
-		}
-		chunk = in.Limit
+	if !mcpExactArguments(args, map[string]any{"resource": &ref, "version": &requested, "offset": &offset, "limit": &chunk}) {
+		return mcpProblem("invalid_arguments: Expected resource and optional integer version, offset and limit. Omit unused fields.")
 	}
-	resource, problem, err := a.mcpResolve(x, in.Resource)
+	if !mcpValidVersion(requested) || offset < 0 {
+		return mcpProblem("invalid_arguments: version must be from 1 to 2147483647 and offset cannot be negative.")
+	}
+	if chunk < mcpReadMin || chunk > mcpReadMax {
+		return mcpProblem("invalid_arguments: limit must be from %d to %d bytes.", mcpReadMin, mcpReadMax)
+	}
+	resource, problem, err := a.mcpResolve(x, ref)
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
@@ -573,10 +598,10 @@ func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	openRange := func(start, end int64) (io.ReadCloser, int64, error) {
 		return a.db.OpenContentRange(ctx, resource, start, end)
 	}
-	if in.Version != 0 && in.Version != resource.Version {
-		earlier, err := a.db.VersionForOwner(ctx, x.user.ID, resource.ID, in.Version)
+	if requested != nil && *requested != resource.Version {
+		earlier, err := a.db.VersionForOwner(ctx, x.user.ID, resource.ID, *requested)
 		if errors.Is(err, store.ErrNotFound) {
-			return mcpProblem("not_found: %s has no version %d; list_versions shows retained snapshots.", mcpLabel(resource), in.Version)
+			return mcpProblem("not_found: %s has no version %d; list_versions shows retained snapshots.", mcpLabel(resource), *requested)
 		}
 		if err != nil {
 			return mcpOutcome{}, err
@@ -624,7 +649,7 @@ func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	if !store.TextLike(contentType) {
 		return binary(), nil
 	}
-	part, ok, err := mcpUTF8Part(encoding, size, in.Offset, chunk, openRange)
+	part, ok, err := mcpUTF8Part(encoding, size, offset, chunk, openRange)
 	if err != nil {
 		return mcpOutcome{}, err
 	}
@@ -643,10 +668,10 @@ func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 			return binary(), nil
 		}
 		encoding = decodedAs
-		part = textPart(text, in.Offset, chunk)
+		part = textPart(text, offset, chunk)
 	}
 	if part.past {
-		return mcpProblem("invalid_arguments: offset %d is past the end: the text of this version is %d bytes long.", in.Offset, part.length)
+		return mcpProblem("invalid_arguments: offset %d is past the end: the text of this version is %d bytes long.", offset, part.length)
 	}
 	structured["encoding"], structured["text"] = encoding, part.text
 	structured["offset"], structured["length"] = part.start, part.length
@@ -760,27 +785,22 @@ func mcpUTF8Part(encoding string, size, offset, chunk int64, openRange func(star
 }
 
 func (a *App) mcpListVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var in struct {
-		Resource string `json:"resource"`
-		Before   *int   `json:"before"`
-		Limit    *int   `json:"limit"`
+	var ref string
+	var requested *int
+	limit := 50
+	if !mcpExactArguments(args, map[string]any{"resource": &ref, "before": &requested, "limit": &limit}) {
+		return mcpProblem("invalid_arguments: Expected resource and optional integer before and limit. Omit unused fields.")
 	}
-	if problem := mcpArguments(args, &in); problem != "" {
-		return mcpProblem("%s", problem)
+	if !mcpValidVersion(requested) || limit < 1 || limit > 100 {
+		return mcpProblem("invalid_arguments: expected a positive version and limit of 1 to 100.")
 	}
-	resource, problem, err := a.mcpResolve(x, in.Resource)
+	resource, problem, err := a.mcpResolve(x, ref)
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
-	limit, before := 50, resource.Version
-	if in.Limit != nil {
-		limit = *in.Limit
-	}
-	if in.Before != nil {
-		before = *in.Before
-	}
-	if before < 1 || before > 2147483647 || limit < 1 || limit > 100 {
-		return mcpProblem("invalid_arguments: expected a positive version and limit of 1 to 100.")
+	before := resource.Version
+	if requested != nil {
+		before = *requested
 	}
 	earlier, err := a.db.VersionsBefore(x.r.Context(), x.user.ID, resource.ID, min(before, resource.Version), limit+1)
 	if err != nil {
@@ -798,7 +818,7 @@ func (a *App) mcpListVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	}
 	encrypted := mcpEncrypted(resource)
 	versions := make([]versionItem, 0, len(earlier)+1)
-	if in.Before == nil || before > resource.Version {
+	if requested == nil || before > resource.Version {
 		versions = append(versions, versionItem{Version: resource.Version, Size: resource.ContentSize, SHA256: resource.ContentSHA256,
 			SavedAt: resource.VersionAt, Current: true, RestoredFrom: resource.RestoredFrom, Message: resource.VersionMessage})
 	}

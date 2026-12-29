@@ -79,7 +79,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 | `create_folder` | `path`、`parent` | 幂等创建文件夹或多级斜杠路径（如 `/work/specs`）；目标目录已存在时返回 `created=false` |
 | `update_folder` | `folder`、`name`、`parent` | 重命名文件夹，或将其移动到其他父目录（`/` 表示根目录） |
 | `create_resource` | `content`、`filename`、`name`、`folder`、`tags` | 在根目录或指定文件夹中以文本新建资源 |
-| `update_resource` | `resource`、`base_version`、`content`、`name`、`filename`、`message` | 将全文保存为新版本（并将被替换版本存为历史快照），沿用资源原有的编码和换行符 |
+| `update_resource` | `resource`、`base_version`、`content`、`name`、`filename`、`message` | 将全文保存为新版本（并将被替换版本存为历史快照），沿用原编码，换行格式统一时沿用原格式 |
 | `edit_resource` | `resource`、`base_version`、`edits`、`message` | 将文本中的各处 `old_text` 替换为对应的 `new_text`，保存为新版本（并将被替换版本存为历史快照） |
 | `restore_version` | `resource`、`version`、`base_version` | 将保留的未加密历史文本恢复为新版本，记录 `restored_from`。现有分享链接会显示恢复后的内容。 |
 | `move_resource` | `resource`、`folder` | 将资源移动到指定文件夹或根目录（`/`），保留正文，返回标签和未加密资源的版本号。移出旧版授权目录时，该授权创建的链接会被撤销 |
@@ -93,18 +93,21 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 - `folder`（及 `parent`）可以是文件夹 UUID、不区分大小写的斜杠路径（如 `/work/specs`）、`/resources?folder=<id>` 页面地址，或表示根目录的 `/`。目录最多嵌套 10 层，每个账号最多 500 个文件夹。
 - `list_resources` 按更新时间倒序排列，时间相同时按资源 ID 倒序排列。下一页将 `next_cursor` 原样传给 `cursor`，保持筛选条件不变。翻页期间有新文件加入时，已读记录不会因此重复。列表实时变化，尚未读到的文件如果更新到游标之前，需要从第一页重新查看。升级前的偏移量游标已失效，请从第一页开始。
 - `read_resource` 的 `version` 是实际读取的版本，`current_version` 是读取时的最新版本。例如读取 V3 而当前为 V7 时，返回的 `message`、`restored_from` 和 `sha256` 均属于 V3，仅在有值时返回。编辑前请先读取最新正文，避免用旧内容覆盖后续修改。
+- `read_resource` 省略 `version` 时读取最新版，省略 `limit` 时每段最多 32768 字节。显式指定 `limit` 时范围为 4096 至 262144 字节。`offset: 0` 表示从头读取。版本号从 1 开始，`diff_versions` 的 `from` 和 `to` 也遵循这一规则。这两个工具和 `list_versions` 都要求省略不用的可选参数，传入未知字段、重复键或 `null` 会返回 `invalid_arguments`。
 - `sha256` 对应完整版本的原始存储字节，包含可能存在的 BOM。读取优先返回已有摘要，缺失时只对本次已完整加载且不超过 256 KiB 的原始字节计算。此计算不会写回数据库。分段读取不会为计算摘要额外下载全文，也不会把单页摘要当成全文摘要。`list_versions` 仅读取已有元数据。
 - 从 `list_versions` 获取当前版本和要恢复的版本。例如在 V6 调用 `restore_version`，传入 `{"resource":"notes.md","version":3,"base_version":6}`，服务端直接用 V3 的原始字节生成 V7，保留 V6 和更早的历史，返回 `restored_from: 3`。无需传输正文。仅适用于当前版和目标版均为未加密文本的普通资源，仍受单文件大小和存储配额限制。若当前仍是这次恢复生成的 V7 且来源仍可用，重复请求返回 `new_version: false`。遇到 `version_conflict` 时先核对新变更，避免直接重试覆盖。
 - `edit_resource` 要求 `base_version` 为当前版本。`update_resource` 允许完全相同的重试。正文、编码、名称、文件名及类型均与当前资源一致时，返回当前版本和 `new_version=false`，保留更新时间、历史和分享权限。追加记录合并前后规则一致。
 - 使用旧版本改名或改写正文会返回冲突，即使改名时提交的正文与当前正文相同。请重新读取，核对最新内容和文件名后再操作。使用当前版本只改名称或文件名不会增加正文版本号。
 - `tag_resource` 在同一事务内读取最新标签，先移除再添加。两个客户端同时添加不同标签时，两项都会保留。标签操作不改变正文版本和更新时间。
 - `update_resource` 和 `edit_resource` 改变正文时保留前一版。D2 还保留每次追加前的版本，包括分享链接追加。重试窗口内使用同一请求 ID 重放已成功的追加不会再产生版本。主动删除或旧格式追加可能造成编号缺口，应直接使用返回的编号。`size_delta` 相对上一份可用版本计算。追加后或旧数据中可能缺少 `sha256`。历史不计入配额，不自动裁剪。
-- `edit_resource` 按顺序执行各项替换，每一项作用于前面各项替换后的文本。每个 `old_text` 必须恰好出现一次，或者设置 `replace_all`，否则不保存任何内容。无论文件使用 LF 还是 CRLF，换行都能匹配。
+- `edit_resource` 按顺序执行各项替换，每一项作用于前面各项替换后的文本。每个 `old_text` 必须恰好出现一次，或者设置 `replace_all`，否则不保存任何内容。匹配时 LF、CRLF 和 CR 等价。未匹配部分保留原换行符。每处替换按顺序复用匹配范围内的换行符，额外插入的换行沿用文件常用格式。
+- `update_resource` 在原文件换行格式统一时沿用该格式。若原文件混用多种换行符，则按提交的全文保存换行。只改名时请原样传回 `read_resource` 读到的完整 `text`，分段读取时直接拼接，段间不加分隔符。此时服务端复用原始字节，不增加正文版本号。
 - `update_resource`、`edit_resource` 和 `append_resource` 可用 `message` 为新版本附上一行变更说明（最多 200 个字符）。网页历史页、`list_versions` 和 `read_resource` 会显示说明。未产生新版本时不会覆盖原说明。说明按明文保存，请勿写入密钥。转为端到端加密时会清除所有版本的说明。
 - `unshare_resource` 的 `link` 接受链接 ID 或本站分享地址。仅省略该字段时才撤销该资源的全部链接。空字符串、空白、`null` 和误用参数名 `link_id` 均返回 `invalid_arguments`。重复撤销已撤销且仍有记录的链接返回 `revoked: 0`。链接不存在或不属于该资源时返回 `not_found`。
-- `share_resource` 的 `expires_in` 为 `1h`、`24h`、`7d` 等时长（最长 `30d`，默认 `7d`）；`max_uses` 为 `0`（不限）至 1,000,000。应用不能创建永不过期的链接，所有者可在资源页面上创建。由应用创建的链接会在资源的分享列表中标注创建它的应用名称。
+- `share_resource` 的 `expires_in` 为 `1h`、`24h`、`7d` 等时长（最长 `30d`，默认 `7d`）；`max_uses` 为 `0`（不限）至 1,000,000。两项都省略时，链接有效期为 7 天且不限次数。可选的 `name` 最长 100 个字符。未知字段、重复键、`null`、参数类型错误或空白时长都会返回 `invalid_arguments`，不会创建链接。例如只允许访问一次应传 `{"max_uses":1}`，误写为 `{"max_use":1}` 会被拒绝。只有所有者可以在资源页面创建永不过期的链接。由应用创建的链接会在资源的分享列表中标注创建它的应用名称。
 - 标签是最长 24 个字符的自由文本；与账号已用标签仅大小写不同的标签视为同一个。加密资源和快速分享也可以打标签；标签不加密，因此会在列表中显示。
-- 二进制内容只返回说明，不返回内容。超过一段长度的文本分段返回；超过 32 KiB 的 unified diff 会被截断。快速分享可以列出、读取、打标签或移至回收站，但不能修改或再次分享。
+- `diff_versions` 的统一差异文本上限为 32 KiB。超过时返回 `truncated: true`，并明确标记为预览，只展示带行号的变更行，超长行可能只显示片段。`added` 和 `removed` 仍为完整的增删行数。需要完整内容时请用 `read_resource` 分别读取两个版本，切勿将预览作为补丁应用。`too_large: true` 表示超出比较能力，此时没有差异文本。
+- 二进制文件只返回元数据，长文本分段返回。快速分享可以列出、读取、打标签或移至回收站，但不能修改或再次分享。
 - 优先读取 `structuredContent`。只显示文本的客户端也可以从第一块取得资源 ID、版本和适用的分页字段。`read_resource` 和 `diff_versions` 返回正文或差异时，只有第二块是原文。保存时不要拼入第一块的说明。续读时复用 `id` 和 `version`，把 `next_offset` 原样传给 `offset`，避免混入后续修改。
 - 写入确认使用保存后的名称。仅改名时 `new_version` 为 `false`，正文版本号不变。重复创建同一目录会返回已有目录的 ID 和 `created=false`。
 - 每个工具都通过 `outputSchema` 声明其结构化结果的格式。服务端顶层 `initialize.instructions` 特意控制在约 300 字符以内，因为部分 MCP 客户端或适配层会将 `initialize.instructions` 拼接到每个工具的描述末尾。
@@ -154,6 +157,8 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 追加、增量读取和确认都支持普通未加密的 UTF-8 文本资源。可传完整 UUID（带连字符，大小写均可）、至少 6 个字符的 ID 前缀、精确名称或文件名、本站资源地址或分享地址。只在授权范围内查找，多个匹配项会返回 `ambiguous_resource`。完整 UUID 始终指向该 ID，不能用同名文件替代。三个工具都返回完整的 `id`，后续调用优先复用它。
 
 例如，调用 `read_increments({"resource":"notes.md"})` 后，处理该页的 `text`。如果返回了 `ack`，调用 `ack_increments` 时把该页的 `id` 作为 `resource`，原样传回 `ack`。无需先调用 `list_resources`。
+
+单次追加超过 65536 个 UTF-8 字节时返回 `content_too_large`，提示字节上限且不写入。请在字符边界分段，按顺序提交，每段使用独立的请求 ID。每段成功后单独生效。
 
 每次追加生成新的非零 UUID 作为 `request_id`。超时后在 24 小时内用同一授权和完全相同的参数重试。同一资源复用请求 ID 但内容、去除首尾空白后的变更说明或身份不同会返回 `idempotency_conflict`。按名称、前缀或地址追加时，服务还会在同一授权下记录请求对应的资源 ID。若重试时该引用改指另一文件，追加会被拒绝。即使原文件被永久删除，绑定也会保留至重试窗口结束后清理。回执过期后切勿重发旧请求。通过 MCP 追加时不会为腾空间清理历史版本。
 

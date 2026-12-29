@@ -106,9 +106,9 @@ var mcpDiffVersionsOut = mcpObjectOut([]string{"id", "from", "to", "added", "rem
 	"to":        mcpIntegerOut,
 	"added":     mcpDescribed(mcpIntegerOut, "Lines only to has."),
 	"removed":   mcpDescribed(mcpIntegerOut, "Lines only from has."),
-	"diff":      mcpDescribed(mcpStringOut, "The unified diff; absent when too_large."),
+	"diff":      mcpDescribed(mcpStringOut, "Unified diff or a marked preview when truncated. Absent when too_large."),
 	"too_large": mcpDescribed(mcpBooleanOut, "Too many changes to compare line by line."),
-	"truncated": mcpDescribed(mcpBooleanOut, "The diff was cut short."),
+	"truncated": mcpDescribed(mcpBooleanOut, "Preview only. Read both versions for complete changes."),
 	"url":       mcpStringOut,
 })
 

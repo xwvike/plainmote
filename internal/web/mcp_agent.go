@@ -100,6 +100,9 @@ func (a *App) agentIdentity(x mcpExchange, agent store.Agent, _ agentArgs) (mcpO
 	return mcpOutcome{structured: map[string]any{"agent_id": x.access.GrantID, "instance_id": agent.Instance, "folder_id": x.access.FolderID, "scope": x.access.Scope}}, nil
 }
 func (a *App) agentAppend(x mcpExchange, agent store.Agent, in agentArgs) (mcpOutcome, error) {
+	if len(in.Text) > store.MaxAppendBytes {
+		return mcpProblem("content_too_large: Append text is %d UTF-8 bytes. Split into chunks of at most %d bytes, each with a fresh request_id.", len(in.Text), store.MaxAppendBytes)
+	}
 	result, err := a.db.AppendAsAgentWithOptions(x.r.Context(), x.user.ID, in.Resource, in.Request, []byte(in.Text), a.cfg.MaxContent, agent, store.AgentAppendOptions{Resolved: in.resolved, Message: in.Message})
 	if err != nil {
 		return agentProblem(err)
