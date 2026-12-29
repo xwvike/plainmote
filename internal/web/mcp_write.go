@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -109,6 +110,24 @@ var mcpWriteTools = []*mcpTool{
 		OutputSchema: mcpSaveOut,
 		Annotations:  mcpWriteAnnotations,
 		run:          (*App).mcpEditResource,
+	},
+	{
+		Name:        "restore_version",
+		Title:       "Restore a text version",
+		Description: "Restore a retained text version as a new current version without sending its contents. Keeps history and records the source. Existing links serve the restored text.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"resource":     resourceRefSchema,
+				"version":      map[string]any{"type": "integer", "minimum": 1, "description": "Earlier version from list_versions."},
+				"base_version": map[string]any{"type": "integer", "minimum": 2, "description": "Expected current version."},
+			},
+			"required":             []string{"resource", "version", "base_version"},
+			"additionalProperties": false,
+		},
+		OutputSchema: mcpRestoreOut,
+		Annotations:  map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
+		run:          (*App).mcpRestoreVersion,
 	},
 	{
 		Name:        "tag_resource",
@@ -320,6 +339,48 @@ func (a *App) mcpUpdateResource(x mcpExchange, args json.RawMessage) (mcpOutcome
 		}
 	}
 	return a.mcpSaveText(x, resource, name, filename, *in.Content, eol, in.BaseVersion, in.Message)
+}
+
+func (a *App) mcpRestoreVersion(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
+	var in struct {
+		Resource    string `json:"resource"`
+		Version     int    `json:"version"`
+		BaseVersion int    `json:"base_version"`
+	}
+	// Never silently ignore a caller's extra conditions or a dry-run flag.
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return mcpProblem("invalid_arguments: Expected only resource, version and base_version.")
+	}
+	if in.Version < 1 || in.Version >= in.BaseVersion || in.BaseVersion > 2147483647 {
+		return mcpProblem("invalid_arguments: version must be a retained version earlier than base_version. Use list_versions for both numbers.")
+	}
+	r, problem, err := a.mcpResolve(x, in.Resource)
+	if err != nil || problem != "" {
+		return mcpOutcome{problem: problem}, err
+	}
+	if problem := mcpUnwritable(r); problem != "" {
+		return mcpProblem("%s", problem)
+	}
+	result, err := a.db.RestoreTextVersion(x.r.Context(), x.user.ID, r.ID, in.Version, in.BaseVersion, a.cfg.MaxContent)
+	var conflict *store.VersionConflict
+	switch {
+	case errors.As(err, &conflict):
+		return mcpProblem("version_conflict: Nothing was restored. Review the current version (%d) with list_versions before retrying.", conflict.Current)
+	case errors.Is(err, store.ErrNotFound):
+		return mcpProblem("not_found: The resource or version is unavailable. Check list_versions.")
+	case errors.Is(err, store.ErrRestoreTextOnly):
+		return mcpProblem("read_only_resource: Only unencrypted text versions can be restored here.")
+	case errors.Is(err, store.ErrRestoreTooLarge):
+		return mcpProblem("content_too_large: The version exceeds the current file size limit.")
+	case err != nil:
+		return mcpStoreProblem(err)
+	}
+	return mcpOutcome{structured: map[string]any{
+		"id": r.ID, "version": result.Version, "restored_from": in.Version,
+		"new_version": result.NewVersion, "url": a.baseURL(x.r) + "/resources/" + r.ID,
+	}}, nil
 }
 
 // mcpEditMax bounds the replacements one call makes.

@@ -117,6 +117,14 @@ var mcpSaveOut = mcpObjectOut([]string{"id", "name", "filename", "version", "new
 	"url":             mcpStringOut,
 })
 
+var mcpRestoreOut = mcpObjectOut([]string{"id", "version", "restored_from", "new_version", "url"}, map[string]any{
+	"id":            mcpStringOut,
+	"version":       mcpIntegerOut,
+	"restored_from": mcpDescribed(mcpIntegerOut, "The retained version used as the source."),
+	"new_version":   mcpDescribed(mcpBooleanOut, "False on a retry of the current restore."),
+	"url":           mcpStringOut,
+})
+
 var mcpTagResourceOut = mcpObjectOut([]string{"id", "tags"}, map[string]any{
 	"id":   mcpStringOut,
 	"tags": mcpDescribed(mcpStringsOut, "Every tag it carries now."),

@@ -101,6 +101,7 @@ func TestMCPLegacyProjectTools(t *testing.T) {
 	}
 	for name, args := range map[string]map[string]any{
 		"list_versions": {}, "diff_versions": {"from": 1, "to": 2},
+		"restore_version": {"base_version": 2, "version": 1},
 		"edit_resource":   {"base_version": 1, "edits": []any{map[string]any{"old_text": "42", "new_text": "1"}}},
 		"update_resource": {"base_version": 1, "content": "oops"}, "tag_resource": {"add": []string{"x"}},
 		"append_resource": {"text": "x", "request_id": uuid.NewString()}, "read_increments": {},

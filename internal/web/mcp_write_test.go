@@ -266,6 +266,9 @@ func TestMCPWritesStayWithinTheAccount(t *testing.T) {
 		{"update_resource", func(ref string) map[string]any {
 			return map[string]any{"resource": ref, "base_version": 1, "content": "taken\n"}
 		}},
+		{"restore_version", func(ref string) map[string]any {
+			return map[string]any{"resource": ref, "base_version": 2, "version": 1}
+		}},
 		{"delete_resource", func(ref string) map[string]any { return map[string]any{"resource": ref} }},
 		{"share_resource", func(ref string) map[string]any { return map[string]any{"resource": ref} }},
 		{"unshare_resource", func(ref string) map[string]any { return map[string]any{"resource": ref} }},
@@ -497,5 +500,65 @@ func TestD2MCPPagination(t *testing.T) {
 	}
 	if html := client.page(url + "?before=4"); !strings.Contains(html, url+"/1\"") {
 		t.Fatal("lost earliest version")
+	}
+}
+
+func TestMCPRestoreVersion(t *testing.T) {
+	db, user, r := testDatabaseWithOptions(t, store.Options{D2: true})
+	app := newTestApp(db)
+	app.cfg.MCPCollaboration = true
+	token := mcpToken(t, db, user, "", testMCPResource).AccessToken
+	invoke := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		args["resource"] = r.ID
+		got := toolCall(t, app, token, name, args)
+		if got.isError {
+			t.Fatal(name, got.texts)
+		}
+		return got.structured
+	}
+	appendLine := func(text string) {
+		t.Helper()
+		invoke("append_resource", map[string]any{"text": text, "request_id": uuid.NewString()})
+	}
+	appendLine("初稿\n")
+	appendLine("review\n")
+	invoke("update_resource", map[string]any{"base_version": 3, "content": "new\n"})
+	args := map[string]any{"resource": r.ID, "base_version": 4, "version": 2}
+	refuse := func(prefix string) {
+		t.Helper()
+		got := toolCall(t, app, token, "restore_version", args)
+		if !got.isError || !strings.HasPrefix(got.texts[0], prefix) {
+			t.Fatal(prefix, got)
+		}
+	}
+	limit := app.cfg.MaxContent
+	app.cfg.MaxContent = 4
+	refuse("content_too_large:")
+	app.cfg.MaxContent = limit
+	for _, fresh := range []bool{true, false} {
+		got := invoke("restore_version", args)
+		if got["version"] != float64(5) || got["restored_from"] != float64(2) || got["new_version"] != fresh || got["id"] != r.ID {
+			t.Fatal(got)
+		}
+	}
+	appendLine("after\n")
+	refuse("version_conflict:")
+	versions := invoke("list_versions", map[string]any{})["versions"].([]any)
+	if len(versions) != 6 || versions[1].(map[string]any)["restored_from"] != float64(2) || versions[0].(map[string]any)["restored_from"] != nil {
+		t.Fatal(versions)
+	}
+	for i, want := range []string{"answer=42\n", "answer=42\n初稿\n", "answer=42\n初稿\nreview\n", "new\n", "answer=42\n初稿\n", "answer=42\n初稿\nafter\n"} {
+		if got := invoke("read_resource", map[string]any{"version": i + 1}); got["text"] != want {
+			t.Fatal(i+1, got)
+		}
+	}
+	if err := db.DeleteVersion(t.Context(), user.ID, r.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	args["base_version"] = 6
+	refuse("not_found:")
+	if got := invoke("read_resource", map[string]any{}); got["text"] != "answer=42\n初稿\nafter\n" {
+		t.Fatal(got)
 	}
 }

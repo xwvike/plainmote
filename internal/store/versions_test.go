@@ -413,3 +413,30 @@ func TestRestoreRejectsRewrappedVersion(t *testing.T) {
 		t.Fatalf("sealed content replaced: %v", err)
 	}
 }
+
+func TestRestoreTextVersionChecksBaseAtPublication(t *testing.T) {
+	db, u, r := testDatabase(t)
+	save(t, db, u, r, "second\n")
+	db.blobs = &sealDuringRead{Store: db.blobs, seal: func() {
+		save(t, db, u, r, "concurrent\n")
+	}}
+	_, err := db.RestoreTextVersion(t.Context(), u.ID, r.ID, 1, 2, 1024)
+	if !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("expected conflict, got %v", err)
+	}
+	if head, text := readCurrent(t, db, u, r.ID); head.Version != 3 || text != "concurrent\n" {
+		t.Fatalf("unexpected v%d %q", head.Version, text)
+	}
+}
+
+func TestRestoreTextVersionPreservesOriginalBytes(t *testing.T) {
+	db, u, r := testDatabase(t)
+	save(t, db, u, r, "a\r\nb\r\n")
+	save(t, db, u, r, "a\nb\n")
+	if _, err := db.RestoreTextVersion(t.Context(), u.ID, r.ID, 2, 3, 1024); err != nil {
+		t.Fatal(err)
+	}
+	if head, text := readCurrent(t, db, u, r.ID); head.RestoredFrom != 2 || text != "a\r\nb\r\n" {
+		t.Fatalf("unexpected v%d %q", head.Version, text)
+	}
+}

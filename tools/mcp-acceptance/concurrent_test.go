@@ -133,3 +133,21 @@ func TestConcurrentLog(t *testing.T) {
 	}
 	qa.ack(t, id, fresh)
 }
+
+func TestRestoreAcrossClients(t *testing.T) {
+	f := start(t)
+	dev := f.developer(t, f.grant(t, "Writer", "read write"))
+	qa := f.reviewer(t, f.grant(t, "Reviewer", "read write"))
+	id := dev.call(t, "create_resource", obj{"filename": "restore.md", "content": "原文\r\n"})["id"]
+	dev.call(t, "update_resource", obj{"resource": id, "base_version": 1, "content": "rewrite"})
+	args := obj{"resource": id, "base_version": 2, "version": 1}
+	if got := qa.call(t, "restore_version", args); got["restored_from"] != float64(1) || got["version"] != float64(3) {
+		t.Fatal(got)
+	}
+	if got := dev.call(t, "restore_version", args); got["new_version"] != false {
+		t.Fatal(got)
+	}
+	if got := dev.call(t, "read_resource", obj{"resource": id}); got["text"] != "原文\r\n" {
+		t.Fatal(got)
+	}
+}

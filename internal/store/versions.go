@@ -334,13 +334,27 @@ WHERE v.resource_id = $1 AND r.owner_id = $2 AND r.deleted_at IS NULL AND v.vers
 // restored stays where it was, and the content it replaces joins the history,
 // so a restore is undone by restoring again.
 func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, number int) (SaveResult, error) {
+	return d.restoreVersion(ctx, ownerID, resourceID, number, 0, 0)
+}
+
+var (
+	ErrRestoreTextOnly = errors.New("restore requires unencrypted text")
+	ErrRestoreTooLarge = errors.New("version exceeds the current file size limit")
+)
+
+// RestoreTextVersion restores bytes without accepting replacement text from
+// a client. Only the web owner flow may restore without a base or change type.
+func (d *Store) RestoreTextVersion(ctx context.Context, ownerID, resourceID string, number, base int, maxBytes int64) (SaveResult, error) {
+	if number < 1 || base <= number || base > 2147483647 {
+		return SaveResult{}, ErrNotFound
+	}
+	return d.restoreVersion(ctx, ownerID, resourceID, number, base, maxBytes)
+}
+
+func (d *Store) restoreVersion(ctx context.Context, ownerID, resourceID string, number, base int, maxBytes int64) (SaveResult, error) {
 	source, err := d.VersionForOwner(ctx, ownerID, resourceID, number)
 	if err != nil {
 		return SaveResult{}, err
-	}
-	body, err := d.ReadVersion(ctx, source)
-	if err != nil {
-		return SaveResult{}, fmt.Errorf("read version %d: %w: %w", number, ErrInternal, err)
 	}
 	resource, err := d.ResourceForOwner(ctx, ownerID, resourceID)
 	if err != nil {
@@ -349,18 +363,49 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 	if err := refuseQuickShare(resource); err != nil {
 		return SaveResult{}, err
 	}
+	if base != 0 {
+		if resource.Sealed() || resource.Encrypted() || !TextLike(resource.ContentType) ||
+			len(source.SealedMeta) != 0 || !TextLike(source.ContentType) {
+			return SaveResult{}, ErrRestoreTextOnly
+		}
+		// A retry can only acknowledge the exact successor of the caller's
+		// base. Never replay a restore over a subsequent edit or append.
+		if resource.Version-1 == base && resource.RestoredFrom == number {
+			return SaveResult{Version: resource.Version}, nil
+		}
+		if resource.Version != base {
+			return SaveResult{}, &VersionConflict{Current: resource.Version, At: resource.VersionAt}
+		}
+		if source.ContentSize > maxBytes {
+			return SaveResult{}, ErrRestoreTooLarge
+		}
+	}
+	body, err := d.ReadVersion(ctx, source)
+	if err != nil {
+		return SaveResult{}, fmt.Errorf("read version %d: %w: %w", number, ErrInternal, err)
+	}
 	// The name stays unless it would misname what comes back, and the type is
 	// read from the bytes under that name, the way a save reads it - not taken
 	// from the row, which may predate what detection knows now.
-	filename := RefitFilename(resource.Filename, source.Filename, body)
+	filename := resource.Filename
+	if base == 0 {
+		filename = RefitFilename(filename, source.Filename, body)
+	}
 	contentType, encoding := DetectContent(filename, body, source.ContentEncoding)
+	if base != 0 && !TextLike(contentType) {
+		return SaveResult{}, ErrRestoreTextOnly
+	}
 	// An encrypted version comes back as it is, with the name it had: the
 	// service cannot read either, and needs to read neither.
 	if resource.Sealed() {
 		filename, contentType, encoding = "", SealedContentType, ""
 	}
-	if d2Key(source.ContentKey) && source.ContentSHA256 != "" && source.ContentSHA256 != contentSHA256(body) {
-		return SaveResult{}, errD2Corrupt
+	sha := contentSHA256(body)
+	if int64(len(body)) != source.ContentSize || source.ContentSHA256 != "" && source.ContentSHA256 != sha {
+		if d2Key(source.ContentKey) {
+			return SaveResult{}, errD2Corrupt
+		}
+		return SaveResult{}, fmt.Errorf("restore: source integrity check failed: %w", ErrInternal)
 	}
 	// D2 restores share the source ranges but start a fresh append stream.
 	var key string
@@ -372,16 +417,14 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 	if err != nil {
 		return SaveResult{}, err
 	}
-	sha := source.ContentSHA256
-	if sha == "" {
-		sha = contentSHA256(body)
-	}
-
 	now := time.Now().UTC()
 	var result SaveResult
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, ownerID, resourceID, now)
 		if err != nil {
+			return err
+		}
+		if err := checkProjectTx(ctx, tx, ownerID, resourceID); err != nil {
 			return err
 		}
 		current, err := lockContentTx(ctx, tx, ownerID, resourceID)
@@ -399,7 +442,13 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 		if sourceKey != source.ContentKey || current.Version != resource.Version || current.Key != resource.ContentKey || current.Filename != resource.Filename || current.Sealed != resource.Sealed() {
 			return &VersionConflict{Current: current.Version, At: current.VersionAt}
 		}
+		if base != 0 && (current.QuickShare || !TextLike(current.Type)) {
+			return ErrRestoreTextOnly
+		}
 		if usage.StorageBytes+source.ContentSize > limit.StorageBytes {
+			if project(ctx).FolderID != "" {
+				return refusal("project storage limit reached")
+			}
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, source.ContentSize)
 		}
 		if d2Key(source.ContentKey) {
@@ -415,6 +464,7 @@ func (d *Store) RestoreVersion(ctx context.Context, ownerID, resourceID string, 
 			return err
 		}
 		result.Version = current.Version + 1
+		result.NewVersion = true
 		if _, err := tx.Exec(ctx, `
 UPDATE resources
 SET content_key = $1, content_size = $2, content_type = $3, content_encoding = $4, content_sha256 = $5,

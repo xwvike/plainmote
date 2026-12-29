@@ -81,6 +81,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 | `create_resource` | `content`、`filename`、`name`、`folder`、`tags` | 在根目录或指定文件夹中以文本新建资源 |
 | `update_resource` | `resource`、`base_version`、`content`、`name`、`filename`、`message` | 将全文保存为新版本（并将被替换版本存为历史快照），沿用资源原有的编码和换行符 |
 | `edit_resource` | `resource`、`base_version`、`edits`、`message` | 将文本中的各处 `old_text` 替换为对应的 `new_text`，保存为新版本（并将被替换版本存为历史快照） |
+| `restore_version` | `resource`、`version`、`base_version` | 将保留的未加密历史文本恢复为新版本，记录 `restored_from`。现有分享链接会显示恢复后的内容。 |
 | `move_resource` | `resource`、`folder` | 将资源移动到指定文件夹或根目录（`/`），保留正文、版本和分享链接 |
 | `tag_resource` | `resource`、`add`、`remove` | 添加、移除标签；内容和版本不变 |
 | `delete_resource` | `resource` | 将普通资源或快速分享移入回收站并撤销其全部分享链接（保留 30 天，仅可在网页端恢复或永久删除；不支持加密资源） |
@@ -91,6 +92,7 @@ Claude 和 ChatGPT 从其自身的服务器发起连接，所以部署必须能�
 - `resource` 可以是 ID、至少 6 个字符的 ID 前缀、完整的名称或文件名，也可以是资源页面或其某条分享链接的地址。以分享链接地址指定资源时，不消耗该链接的使用次数，也不要求该链接仍然有效。
 - `folder`（及 `parent`）可以是文件夹 UUID、不区分大小写的斜杠路径（如 `/work/specs`）、`/resources?folder=<id>` 页面地址，或表示根目录的 `/`。目录最多嵌套 10 层，每个账号最多 500 个文件夹。
 - `list_resources` 按更新时间倒序排列，时间相同时按资源 ID 倒序排列。下一页将 `next_cursor` 原样传给 `cursor`，保持筛选条件不变。翻页期间有新文件加入时，已读记录不会因此重复。列表实时变化，尚未读到的文件如果更新到游标之前，需要从第一页重新查看。升级前的偏移量游标已失效，请从第一页开始。
+- 从 `list_versions` 获取当前版本和要恢复的版本。例如在 V6 调用 `restore_version`，传入 `{"resource":"notes.md","version":3,"base_version":6}`，服务端直接用 V3 的原始字节生成 V7，保留 V6 和更早的历史，返回 `restored_from: 3`。无需传输正文。仅适用于当前版和目标版均为未加密文本的普通资源，仍受单文件大小和存储配额限制。若当前仍是这次恢复生成的 V7 且来源仍可用，重复请求返回 `new_version: false`。遇到 `version_conflict` 时先核对新变更，避免直接重试覆盖。
 - `edit_resource` 要求 `base_version` 为当前版本。`update_resource` 允许完全相同的重试。正文、编码、名称、文件名及类型均与当前资源一致时，返回当前版本和 `new_version=false`，保留更新时间、历史和分享权限。追加记录合并前后规则一致。
 - 使用旧版本改名或改写正文会返回冲突，即使改名时提交的正文与当前正文相同。请重新读取，核对最新内容和文件名后再操作。使用当前版本只改名称或文件名不会增加正文版本号。
 - `tag_resource` 在同一事务内读取最新标签，先移除再添加。两个客户端同时添加不同标签时，两项都会保留。标签操作不改变正文版本和更新时间。

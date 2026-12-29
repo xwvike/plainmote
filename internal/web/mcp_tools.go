@@ -91,9 +91,9 @@ var mcpTools = func() []*mcpTool {
 	all = append(all, mcpFolderReadTools...)
 	all = append(all, mcpReadTools...)
 	all = append(all, mcpFolderWriteTools[:2]...)
-	all = append(all, mcpWriteTools[:3]...)
+	all = append(all, mcpWriteTools[:4]...)
 	all = append(all, mcpFolderWriteTools[2])
-	all = append(all, mcpWriteTools[3:]...)
+	all = append(all, mcpWriteTools[4:]...)
 	all = append(all, mcpFolderWriteTools[3])
 	all = append(all, mcpShareTools...)
 	return all
