@@ -452,6 +452,12 @@ func TestMCPVersionMessages(t *testing.T) {
 	if len(versions) != 3 || versions[0].(map[string]any)["message"] != "bump port" || versions[1].(map[string]any)["message"] != "修改 <port>" || versions[2].(map[string]any)["message"] != nil {
 		t.Fatal(versions)
 	}
+	for version, note := range map[int]string{2: "修改 <port>", 3: "bump port"} {
+		read := toolCall(t, c.app, token, "read_resource", map[string]any{"resource": r.ID, "version": version})
+		if read.isError || read.structured["message"] != note || read.structured["sha256"] != versions[3-version].(map[string]any)["sha256"] {
+			t.Fatal(read)
+		}
+	}
 	page := c.do(http.MethodGet, versionsPath(r.ID), nil).Body.String()
 	if !strings.Contains(page, "修改 &lt;port&gt;") || !strings.Contains(page, "bump port") {
 		t.Fatal("missing escaped notes in history")
@@ -549,7 +555,7 @@ func TestMCPRestoreVersion(t *testing.T) {
 		t.Fatal(versions)
 	}
 	for i, want := range []string{"answer=42\n", "answer=42\n初稿\n", "answer=42\n初稿\nreview\n", "new\n", "answer=42\n初稿\n", "answer=42\n初稿\nafter\n"} {
-		if got := invoke("read_resource", map[string]any{"version": i + 1}); got["text"] != want {
+		if got := invoke("read_resource", map[string]any{"version": i + 1}); got["text"] != want || (i+1 == 5 && got["restored_from"] != float64(2)) || (i+1 != 5 && got["restored_from"] != nil) {
 			t.Fatal(i+1, got)
 		}
 	}

@@ -82,6 +82,7 @@ var errPrepareD2 = errors.New("verify legacy body before first D2 append")
 
 func (d *Store) tryAppend(ctx context.Context, owner, id string, request uuid.UUID, data []byte, maxContent int64, source appendSource, digest string, prepared *bodyRef, verified []byte) (AppendResult, error) {
 	var author, instance any
+	var message string
 	if w, ok := source.(*agentWrite); ok {
 		author, instance = w.agent.access.GrantID, w.agent.Instance
 	}
@@ -96,7 +97,18 @@ func (d *Store) tryAppend(ctx context.Context, owner, id string, request uuid.UU
 			if err != nil {
 				return err
 			}
+			if agent.options.Resolved {
+				if err := agent.pinTarget(ctx, tx, request); err != nil {
+					return err
+				}
+			}
 			digest += identity
+			// Preserve the exact legacy receipt for appends without a note.
+			// A changed note on retry must not silently rewrite history.
+			message = agent.options.Message
+			if message != "" {
+				digest += ":message:" + contentSHA256([]byte(message))
+			}
 		}
 		head, err := lockContentTx(ctx, tx, owner, id)
 		if err != nil {
@@ -201,7 +213,7 @@ func (d *Store) tryAppend(ctx context.Context, owner, id string, request uuid.UU
 		}
 		if _, err = tx.Exec(ctx, `
  UPDATE resources SET content_size=$2,append_bytes=append_bytes+$3,version=$4,
- updated_at=$5,version_at=$5,content_sha256='',restored_from=NULL,version_message='' WHERE id=$1`, id, size, len(data), result.Version, now); err != nil {
+ updated_at=$5,version_at=$5,content_sha256='',restored_from=NULL,version_message=$6 WHERE id=$1`, id, size, len(data), result.Version, now, message); err != nil {
 			return err
 		}
 		if rows > 0 {

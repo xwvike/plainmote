@@ -6,7 +6,7 @@ Go SDK v1.8.0 扮演开发端，TypeScript SDK v1.32.1 在独立 Node 进程中�
 
 ## 自动回归
 
-[独立 MCP 工作流](../../.github/workflows/mcp.yml) 在拉取请求和推送到 `main` 时执行，也可以手动启动。它启动 PostgreSQL 和 RustFS，运行存储与网页处理层的竞态测试，再分别以对象存储和小文本入库两种模式运行本套件。它不会启动真实模型、发布镜像或部署服务。
+[独立 MCP 工作流](../../.github/workflows/mcp.yml) 在拉取请求和推送到 `main` 时执行，也可以手动启动。它启动 PostgreSQL 和 RustFS，运行存储与网页处理层的竞态测试，再分别以对象存储、小文本入库和 D2 三种模式运行本套件。它不会启动真实模型、发布镜像或部署服务。
 
 [处理层回归测试](../../internal/web/mcp_consistency_test.go) 覆盖旧版本改名、追加合并前后的重复保存、两个独立授权并发添加标签，以及翻页期间有新文件插入的情况。[授权页面测试](../../internal/web/authserver_test.go)覆盖账号授权、表单完整性、刷新和撤销。[兼容性测试](../../internal/web/mcp_project_test.go)覆盖旧连接的文件夹限制。另有存储层测试覆盖项目内相同更新时间的记录和暂存上传重试。仓库根目录的数据库测试需要设置下文的 `PLAINMOTE_TEST_DATABASE_URL`，否则会跳过。
 
@@ -25,6 +25,7 @@ export NO_PROXY=127.0.0.1,localhost
   go vet ./...
   PLAINMOTE_TEST_INLINE_TEXT=0 go test -race -count=3 -timeout=120s ./...
   PLAINMOTE_TEST_INLINE_TEXT=1 go test -race -count=3 -timeout=120s ./...
+  PLAINMOTE_TEST_D2=1 go test -race -count=1 -timeout=120s -skip '^TestLive' ./...
 )
 export PLAINMOTE_TEST_DATABASE_URL='postgres://plainmote:plainmote@127.0.0.1:54329/plainmote?sslmode=disable'
 export PLAINMOTE_TEST_RUSTFS=1
@@ -38,7 +39,7 @@ go vet ./... && go test -count=1 ./...
 两种存储配置各通过三轮竞态检测。每轮检查下列场景。
 
 - 两个客户端各发现 22 个工具，独立授权的身份不同。新连接能跨文件夹读写和管理目录及本账号文件，其他账号的文件不可访问。
-- 开发端发布 v1 报告后更新到 v2。验收端在确认前断线，刷新令牌后重新读取未确认的报告引用，核对 v1、版本历史和差异，回写结论。重复提交和重复确认均成功，原分享链接及账户导出包含完整讨论。
+- 开发端发布 v1 报告后更新到 v2。验收端按文件名读取，核对完整 ID 和短确认凭据，在确认前断线，刷新令牌后重新读取未确认的报告引用，核对 v1、版本历史和差异，按 ID 前缀回写结论和变更说明。开发端核对分享 ID、追加说明和完整小文本的摘要，分享查询结果不含分享地址。改用完整 ID 重试追加、按分享地址确认、再按 ID 重复确认均成功，原分享链接及账户导出包含完整讨论。
 - 旧版文件夹授权下，父子目录中的同名文件、标签、UUID、前缀和页面链接遵守授权边界。文件移出后旧确认及追加重试被拒，撤权后写入返回 401。伪造其他授权身份的追加请求被拒。
 - 每轮 8 对并发写入，按返回版本重建正文。相同请求重试不重复写入，跨身份或换内容重用请求号被拒。分页按 UTF-8 字节核对，在页间执行存储迁移并复核回执与进度。全文覆盖后需要重新同步。
 

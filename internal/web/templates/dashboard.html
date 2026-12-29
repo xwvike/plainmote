@@ -27,7 +27,7 @@
     {{end}}
     {{/* Filters sit above the browser they narrow, on the page itself. */}}
     {{template "dashboard-filters" .}}
-    <div class="resource-browser{{if .Tags}} with-tags{{end}}">
+    <div class="resource-browser{{if .Tags}} with-tags{{end}}" data-dashboard-revision="{{.ListRevision}}">
       {{if .Tags}}<aside class="tag-sidebar" aria-label="{{tr .Locale "tags"}}" data-tag-sidebar>
         <div class="tag-sidebar-h"><span>{{tr .Locale "tags"}}</span>{{template "dashboard-tag-clear" .}}</div>
         <input type="search" data-tag-search hidden placeholder="{{tr .Locale "tag_search"}}" aria-label="{{tr .Locale "tag_search"}}">

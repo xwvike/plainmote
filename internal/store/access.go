@@ -411,6 +411,13 @@ DELETE FROM append_receipts WHERE (resource_id,request_id) IN (
 		return result, fmt.Errorf("prune append receipts: %w", err)
 	}
 
+	if _, err = deleteInBatches(ctx, conn, `
+DELETE FROM agent_append_targets WHERE (grant_id,request_id) IN (
+ SELECT grant_id,request_id FROM agent_append_targets WHERE created_at < $1 ORDER BY created_at LIMIT $2)
+`, now.Add(-24*time.Hour)); err != nil {
+		return result, fmt.Errorf("prune agent append targets: %w", err)
+	}
+
 	result.Sessions, err = deleteInBatches(ctx, conn, `
 DELETE FROM sessions
 WHERE id IN (SELECT id FROM sessions WHERE expires_at < $1 ORDER BY expires_at LIMIT $2)

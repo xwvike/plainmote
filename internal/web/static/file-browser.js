@@ -184,6 +184,12 @@ export async function navigateFolder(href, push = true, selectId = "", onError =
   try {
     const { response, doc } = await fetchHTML(href, { fragment: "1", signal: request.signal });
     if (request.signal.aborted) return;
+    // A redirect can remove an obsolete tag filter. Fragments don't include
+    // the sidebar or the tag picker, so rebuild both at the corrected URL.
+    if (response.redirected) {
+      location.replace(response.url);
+      return;
+    }
     const nextResults = doc.getElementById("resource-results");
     const nextFilters = doc.getElementById("resource-filters");
     if (!nextResults || !nextFilters || nextResults.dataset.csrf !== results.dataset.csrf) {
@@ -224,53 +230,69 @@ export async function navigateFolder(href, push = true, selectId = "", onError =
   }
 }
 
-function syncTagSidebarIfUnchanged(doc) {
-  const curSidebar = document.querySelector("[data-tag-sidebar]");
-  const nextSidebar = doc.querySelector("[data-tag-sidebar]");
-  if (!curSidebar && !nextSidebar) return true;
-  if (!curSidebar || !nextSidebar) return false;
-  const curOpts = [...curSidebar.querySelectorAll("[data-tag-option]")];
-  const nextOpts = [...nextSidebar.querySelectorAll("[data-tag-option]")];
-  if (curOpts.length !== nextOpts.length) return false;
-  for (let i = 0; i < curOpts.length; i++) {
-    const curInput = curOpts[i].querySelector("input");
-    const nextInput = nextOpts[i].querySelector("input");
-    if (!curInput || !nextInput || curInput.value !== nextInput.value) return false;
-  }
-  for (let i = 0; i < curOpts.length; i++) {
-    const curCount = curOpts[i].querySelector("small");
-    const nextCount = nextOpts[i].querySelector("small");
-    if (curCount && nextCount) curCount.textContent = nextCount.textContent;
-  }
-  return true;
+let revision = document.querySelector("[data-dashboard-revision]")?.dataset.dashboardRevision;
+let uploading = 0;
+let refreshTimer;
+const refreshInterval = 30000;
+
+function canRefresh() {
+  const search = document.querySelector("#resource-filters [data-auto-search]");
+  const scroller = document.querySelector("[data-fb-scroll]");
+  return !document.hidden && navigator.onLine !== false && !loadingMore && !dragState && !uploading &&
+    !document.querySelector("dialog[open], .fb-menu:not([hidden]), .is-moving-out") &&
+    !document.activeElement?.matches("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]") &&
+    (!search || search.value === search.defaultValue) &&
+    !document.querySelector("[data-sealed-unlock] input")?.value &&
+    // Don't replace an expanded list with page one while reading further down.
+    !(scroller?.dataset.expanded && scroller.scrollTop > 0);
 }
 
-async function refreshCurrentFolder() {
-  const results = resultsRoot();
-  if (!results) {
-    location.reload();
-    return;
-  }
-  showError("");
-  const prevSelectedId = selectedEl?.dataset.itemId || "";
-  const prevScrollTop = results.querySelector("[data-fb-scroll]")?.scrollTop || 0;
-  const prevScrollLeft = results.querySelector(".table-scroll")?.scrollLeft || 0;
-  navigationController?.abort();
-  const request = new AbortController();
-  navigationController = request;
-  cancelPendingBatch();
-  closeMenu();
-  setSelected(null);
-  results.setAttribute("aria-busy", "true");
-  try {
-    const { response, doc } = await fetchHTML(location.href, { signal: request.signal });
-    if (request.signal.aborted) return;
-    const nextResults = doc.getElementById("resource-results");
-    const nextFilters = doc.getElementById("resource-filters");
-    if (!nextResults || !nextFilters || nextResults.dataset.csrf !== results.dataset.csrf || !syncTagSidebarIfUnchanged(doc)) {
-      location.assign(response.url);
+function scheduleRefresh(delay = refreshInterval) {
+  clearTimeout(refreshTimer);
+  if (document.hidden || !revision) return;
+  refreshTimer = setTimeout(async () => {
+    if (navigationController || !canRefresh()) {
+      scheduleRefresh(5000);
       return;
     }
+    await refreshCurrentFolder(true);
+    scheduleRefresh();
+  }, delay);
+}
+
+async function refreshCurrentFolder(automatic = false) {
+  const results = resultsRoot();
+  if (!results) {
+    if (!automatic) location.reload();
+    return;
+  }
+  if (!automatic) {
+    showError("");
+    navigationController?.abort();
+    cancelPendingBatch();
+    closeMenu();
+    results.setAttribute("aria-busy", "true");
+  }
+  const request = new AbortController();
+  navigationController = request;
+  const timeout = automatic ? setTimeout(() => request.abort(), 15000) : null;
+  try {
+    const { response, doc } = await fetchHTML(location.href, {
+      signal: request.signal, revision: automatic ? revision : undefined,
+    });
+    if (request.signal.aborted || !doc || (automatic && !canRefresh())) return;
+    const nextResults = doc.getElementById("resource-results");
+    const nextFilters = doc.getElementById("resource-filters");
+    const nextRevision = doc.querySelector("[data-dashboard-revision]")?.dataset.dashboardRevision;
+    if (!nextResults || !nextFilters || nextResults.dataset.csrf !== results.dataset.csrf ||
+        Boolean(document.querySelector("[data-tag-sidebar]")) !== Boolean(doc.querySelector("[data-tag-sidebar]"))) {
+      location.replace(response.url);
+      return;
+    }
+    const prevSelectedId = selectedEl?.dataset.itemId || "";
+    const prevScrollTop = results.querySelector("[data-fb-scroll]")?.scrollTop || 0;
+    const prevScrollLeft = results.querySelector(".table-scroll")?.scrollLeft || 0;
+    revision = nextRevision;
     const curMoveSelect = document.getElementById("fb-move-select");
     const nextMoveSelect = doc.getElementById("fb-move-select");
     if (curMoveSelect && nextMoveSelect) {
@@ -300,11 +322,13 @@ async function refreshCurrentFolder() {
       history.replaceState(history.state, "", response.url);
     }
     document.dispatchEvent(new CustomEvent("plainmote:resource-results", { detail: doc }));
-    if (prevSelectedId) selectById(prevSelectedId);
+    if (prevSelectedId) {
+      setSelected(nextResults.querySelector(`[data-fb-item][data-item-id="${CSS.escape(prevSelectedId)}"]`));
+    }
   } catch {
-    if (request.signal.aborted) return;
-    location.reload();
+    if (!automatic && !request.signal.aborted) location.reload();
   } finally {
+    clearTimeout(timeout);
     if (navigationController === request) {
       navigationController = null;
       results.removeAttribute("aria-busy");
@@ -407,6 +431,7 @@ async function uploadDirectFile(file) {
   if (folder) formData.set("folder_id", folder);
 
   try {
+    uploading++;
     setProgress(0.01);
     const direct = await presignAndUpload({
       purpose: "resource_create",
@@ -442,6 +467,8 @@ async function uploadDirectFile(file) {
   } catch (err) {
     updateStatusBar();
     showError(err instanceof Error && err.message ? err.message : (document.body.dataset.msgRequestFailed || "Upload failed"));
+  } finally {
+    uploading--;
   }
 }
 
@@ -1059,7 +1086,10 @@ async function loadNextBatch(wrap) {
       appended++;
     }
     const sealed = Boolean(fragment.querySelector("[data-sealed-name]"));
-    if (appended > 0) container.append(fragment);
+    if (appended > 0) {
+      container.append(fragment);
+      wrap.closest("[data-fb-scroll]").dataset.expanded = "1";
+    }
 
     const stat = document.querySelector("[data-fb-stat]");
     if (stat && meta.dataset.total !== undefined) {
@@ -1418,6 +1448,15 @@ document.addEventListener("keydown", (event) => {
     items[next].scrollIntoView({ block: "nearest" });
   }
 });
+
+// Debounce the overlapping events generated when switching back to this tab.
+document.addEventListener("visibilitychange", () => scheduleRefresh(350));
+window.addEventListener("focus", () => scheduleRefresh(350));
+window.addEventListener("online", () => scheduleRefresh(350));
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) scheduleRefresh(350);
+});
+scheduleRefresh();
 
 window.addEventListener("popstate", () => {
   if (location.pathname === "/resources/" || location.pathname === "/resources") {

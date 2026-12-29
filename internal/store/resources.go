@@ -226,6 +226,29 @@ const unexpiredResource = `(r.expires_at IS NULL OR r.expires_at > now())`
 // but which the sweep has not reached yet: neither is active.
 const liveResource = `r.deleted_at IS NULL AND ` + unexpiredResource
 
+// DashboardRevision is an account-wide change hint for the signed-in file
+// browser. Row versions also catch tag-only changes that leave updated_at
+// alone. Include only live link IDs so reads don't trigger a refresh unless
+// they spend the last use. No bodies or version history are read.
+func (d *Store) DashboardRevision(ctx context.Context, ownerID string) (string, error) {
+	if !validUUIDs(ownerID) || project(ctx).GrantID != "" {
+		return "", ErrNotFound
+	}
+	var revision string
+	err := d.db.QueryRow(ctx, `
+WITH files AS (
+  SELECT r.id, r.xmin AS rev FROM resources r WHERE r.owner_id = $1 AND `+liveResource+`
+), changes AS (
+  SELECT 'r' || id::text || ':' || rev::text AS item FROM files
+  UNION ALL SELECT 'f' || id::text || ':' || xmin::text FROM folders WHERE owner_id = $1
+  UNION ALL SELECT 'l' || l.id::text FROM files f JOIN links l ON l.resource_id = f.id
+    WHERE l.revoked_at IS NULL AND (l.expires_at IS NULL OR l.expires_at > now())
+      AND (l.max_uses = 0 OR l.used_count < l.max_uses)
+)
+SELECT md5($1::uuid::text || COALESCE(string_agg(item, ',' ORDER BY item), '')) FROM changes`, ownerID).Scan(&revision)
+	return revision, err
+}
+
 // trashedResource selects resources in the trash that have not expired.
 const trashedResource = `r.deleted_at IS NOT NULL AND ` + unexpiredResource
 

@@ -27,6 +27,7 @@ const dashboardPath = "/resources/"
 // batch request queries only the next slice of resources and returns pure item
 // markup to append into the active grid or list.
 const batchHeader = "X-PlainMote-Batch"
+const revisionHeader = "X-PlainMote-Revision"
 
 const (
 	// Table-view pagination defaults (used by Trash and Access Logs).
@@ -96,6 +97,26 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 		folderID = openResource.FolderID
 		openResourceID = openResource.ID
 	}
+	parts := wantsParts(r)
+	var revision string
+	if !parts && r.Header.Get(batchHeader) == "" {
+		// Check before reading the listing. A concurrent write may cause an
+		// extra refresh, but cannot make an old listing look up to date.
+		var err error
+		revision, err = a.db.DashboardRevision(r.Context(), user.ID)
+		if err != nil {
+			if r.Context().Err() == nil {
+				a.renderError(w, http.StatusInternalServerError, err)
+			}
+			return
+		}
+		w.Header().Add("Vary", revisionHeader)
+		if r.Header.Get(revisionHeader) == revision {
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
 	viewMode := a.resolveViewMode(w, r)
 	after := decodeResourceCursor(query.Get("cursor"))
 
@@ -144,8 +165,7 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 	}
 
 	// The sidebar, move dialog and top bar stay mounted during navigation.
-	// Only full documents need their tags, folder tree and keyring state.
-	parts := wantsParts(r)
+	// A fragment only needs a tag lookup if its tag filter has gone empty.
 	group, ctx := errgroup.WithContext(r.Context())
 	var (
 		allFolders, childFolders, crumbs []store.Folder
@@ -156,6 +176,9 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 	)
 	group.Go(func() (err error) {
 		batch, err = a.db.ListResourcesCursor(ctx, user.ID, filter, batchLimit, after)
+		if err == nil && parts && len(filter.Tags) > 0 && batch.Total == 0 {
+			tags, err = a.db.AccountTags(ctx, user.ID)
+		}
 		return err
 	})
 	group.Go(func() (err error) {
@@ -195,6 +218,24 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 			a.renderError(w, http.StatusInternalServerError, err)
 		}
 		return
+	}
+	// An open tab or bookmark can still select a tag whose last resource
+	// was trashed. Empty search results alone do not invalidate a tag.
+	if len(filter.Tags) > 0 && (!parts || batch.Total == 0) {
+		live := slices.DeleteFunc(filter.Tags, func(name string) bool {
+			return !slices.ContainsFunc(tags, func(tag store.Tag) bool { return strings.EqualFold(tag.Name, name) })
+		})
+		if len(live) != len(filter.Tags) {
+			query["tag"] = live
+			query.Del("cursor")
+			target := r.URL.Path
+			if encoded := query.Encode(); encoded != "" {
+				target += "?" + encoded
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, target, http.StatusSeeOther)
+			return
+		}
 	}
 	if folderID != "" {
 		if !parts {
@@ -254,6 +295,7 @@ func (a *App) handleDashboard(w http.ResponseWriter, r *http.Request, user User,
 		FolderCrumbs:    crumbs,
 		FolderOptions:   buildFolderOptions(allFolders),
 		CurrentFolderID: folderID,
+		ListRevision:    revision,
 		OpenResourceID:  openResourceID,
 		BrowsingFolder:  browsingFolder,
 		ViewMode:        viewMode,
@@ -310,14 +352,6 @@ func dashboardTags(tags []store.Tag, selectedTags []string) []tagChip {
 	for _, tag := range tags {
 		chips = append(chips, tagChip{Name: tag.Name, Count: tag.Count, On: containsFold(selectedTags, tag.Name)})
 	}
-	// A tag may have been removed since this URL was saved. Keep it selectable
-	// so it can be cleared individually, even if it currently matches nothing.
-	for _, selected := range selectedTags {
-		if !slices.ContainsFunc(tags, func(tag store.Tag) bool { return strings.EqualFold(tag.Name, selected) }) {
-			chips = append(chips, tagChip{Name: selected, On: true})
-		}
-	}
-
 	return chips
 }
 

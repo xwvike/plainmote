@@ -543,13 +543,18 @@ func uniqueSiblingFilenameTx(ctx context.Context, q storeQuerier, ownerID, folde
 // MoveResource moves a live resource into targetFolderID (empty = root),
 // refusing when the target folder already holds a live file with the same name.
 func (d *Store) MoveResource(ctx context.Context, ownerID, resourceID, targetFolderID string) error {
-	if !validUUIDs(ownerID, resourceID) {
-		return ErrNotFound
+	_, err := d.MoveResourceSnapshot(ctx, ownerID, resourceID, targetFolderID)
+	return err
+}
+
+// MoveResourceSnapshot returns the metadata under the same lock as the move,
+// including a concurrent edit that committed before the lock was acquired.
+func (d *Store) MoveResourceSnapshot(ctx context.Context, ownerID, resourceID, targetFolderID string) (Resource, error) {
+	if !validUUIDs(ownerID, resourceID) || (targetFolderID != "" && !validUUIDs(targetFolderID)) {
+		return Resource{}, ErrNotFound
 	}
-	if targetFolderID != "" && !validUUIDs(targetFolderID) {
-		return ErrNotFound
-	}
-	return d.withTx(ctx, func(tx pgx.Tx) error {
+	var moved Resource
+	err := d.withTx(ctx, func(tx pgx.Tx) error {
 		var locked string
 		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
 			return translateNotFound(err)
@@ -560,16 +565,13 @@ func (d *Store) MoveResource(ctx context.Context, ownerID, resourceID, targetFol
 		if err := checkDestinationFolder(ctx, tx, ownerID, targetFolderID); err != nil {
 			return err
 		}
-		var currentFolder, curName, curFile string
-		if err := tx.QueryRow(ctx, `
-SELECT COALESCE(r.folder_id::text, ''), r.name, r.filename
-FROM resources r
-WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource+`
-FOR UPDATE
-`, resourceID, ownerID).Scan(&currentFolder, &curName, &curFile); err != nil {
+		var err error
+		moved, err = scanResource(tx.QueryRow(ctx, `SELECT `+resourceColumns+`
+ FROM resources r WHERE r.id=$1 AND r.owner_id=$2 AND `+liveResource+` FOR UPDATE`, resourceID, ownerID))
+		if err != nil {
 			return translateNotFound(err)
 		}
-		if currentFolder == targetFolderID {
+		if moved.FolderID == targetFolderID {
 			return nil
 		}
 		if targetFolderID != "" {
@@ -578,7 +580,7 @@ FOR UPDATE
 				return translateNotFound(err)
 			}
 		}
-		if eff := effectiveResourceFilename(curName, curFile); eff != "" {
+		if eff := effectiveResourceFilename(moved.Name, moved.Filename); eff != "" {
 			exists, err := hasSiblingFilenameTx(ctx, tx, ownerID, targetFolderID, resourceID, eff)
 			if err != nil {
 				return err
@@ -599,6 +601,11 @@ WHERE r.id = $1 AND r.owner_id = $2 AND `+liveResource, resourceID, ownerID, tar
 		}
 		return revokeDepartedLinks(ctx, tx, ownerID)
 	})
+	if err != nil {
+		return Resource{}, err
+	}
+	moved.FolderID = targetFolderID
+	return moved, nil
 }
 
 // TrashFolder removes folderID and all of its subfolders while moving every

@@ -136,3 +136,120 @@ func TestDashboardFragmentKeepsPageShellOutOfResponse(t *testing.T) {
 		t.Error("fragment includes the page shell or tag sidebar")
 	}
 }
+
+func TestDashboardDropsOnlyUnusedTags(t *testing.T) {
+	db, user, file := testDatabase(t)
+	ctx := t.Context()
+	c := newVersionClient(t, db, user)
+	const gone = "bbbbbbbbbbbbbbbbbbbbbbbb"
+	other, err := db.CreateResource(ctx, user.ID, "Other", "other.txt", []byte("other"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(id string, tags ...string) {
+		t.Helper()
+		if _, err := db.SetResourceTags(ctx, user.ID, id, tags); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(file.ID, gone, "Ops")
+	set(other.ID, "Ops", "keep")
+	if body := c.page("/resources/?tag=" + gone); !strings.Contains(body, `name="tag" value="`+gone+`" checked`) {
+		t.Fatal("missing original tag")
+	}
+	if _, err := db.TrashResource(ctx, user.ID, file.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, want string }{
+		{"/resources/?tag=" + gone, "/resources/"},
+		{"/resources/?tag=" + gone + "&tag=ops&kind=resource&q=Other&view=list&cursor=stale", "/resources/?kind=resource&q=Other&tag=ops&view=list"},
+	} {
+		for _, rec := range []*httptest.ResponseRecorder{c.do(http.MethodGet, tc.path, nil), c.parts(http.MethodGet, tc.path, nil)} {
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tc.want {
+				t.Fatalf("%s: got %d %q, want redirect to %q", tc.path, rec.Code, rec.Header().Get("Location"), tc.want)
+			}
+		}
+	}
+	if body := c.page("/resources/"); strings.Contains(body, gone) || !strings.Contains(body, "<span>Ops</span><small>1</small>") {
+		t.Fatal("stale sidebar or suggestions")
+	}
+	if _, err := db.RestoreResource(ctx, user.ID, file.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if body := c.page("/resources/?tag=" + gone); !strings.Contains(body, "<span>"+gone+"</span><small>1</small>") {
+		t.Fatal("trash restore lost tag")
+	}
+	for _, path := range []string{"/resources/?tag=ops&q=absent", "/resources/?tag=OPS&kind=quick", "/resources/?tag=keep&tag=" + gone} {
+		for _, body := range []string{c.page(path), c.partsPage(path)} {
+			if !strings.Contains(body, `data-total-count="0"`) || !strings.Contains(body, `name="tag"`) {
+				t.Fatalf("lost a valid empty filter: %s", path)
+			}
+		}
+	}
+	set(file.ID)
+	set(other.ID)
+	if rec := c.parts(http.MethodGet, "/resources/?tag=Ops", nil); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/resources/" {
+		t.Fatal("last untag left an active filter")
+	}
+	if body := c.page("/resources/"); strings.Contains(body, "data-tag-sidebar") || strings.Contains(body, "data-tag-pick=") {
+		t.Fatal("empty tag sidebar still visible")
+	}
+}
+
+func TestDashboardConditionalRefresh(t *testing.T) {
+	db, u, r := testDatabase(t)
+	ctx := t.Context()
+	c := signedIn(t, db, u)
+	cookies := []*http.Cookie{{Name: sessionCookie, Value: c.session}, {Name: csrfCookie, Value: c.csrf}}
+	var rev string
+	check := func(changed bool) {
+		t.Helper()
+		reply := httptestRequest(c.app, http.MethodGet, dashboardPath, nil, cookies, revisionHeader, rev)
+		if reply.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("private response may be cached")
+		}
+		if !changed {
+			if reply.Code != http.StatusNoContent || reply.Body.Len() != 0 {
+				t.Fatalf("unchanged dashboard sent %d (%d bytes)", reply.Code, reply.Body.Len())
+			}
+			return
+		}
+		_, value, ok := strings.Cut(reply.Body.String(), `data-dashboard-revision="`)
+		next, _, _ := strings.Cut(value, `"`)
+		if reply.Code != http.StatusOK || !ok || next == "" || next == rev {
+			t.Fatalf("missing new revision, status %d", reply.Code)
+		}
+		rev = next
+	}
+	check(true)
+	check(false)
+	if res := httptestRequest(c.app, http.MethodGet, dashboardPath, nil, nil, revisionHeader, rev); res.Code == http.StatusNoContent || res.Code == http.StatusOK {
+		t.Fatal("revision bypassed authentication")
+	}
+	if _, err := db.SetResourceTags(ctx, u.ID, r.ID, []string{"new"}); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	check(false)
+	if _, err := db.CreateFolder(ctx, u.ID, "", "docs"); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if _, err := db.CreateShare(ctx, u.ID, r.ID, "test", time.Hour, 0); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if _, err := db.AppendResource(ctx, u.ID, r.ID, "c695b2a6-69c8-4b90-8a83-10293d5531bf", []byte("append"), 1024); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if _, err := db.TrashResource(ctx, u.ID, r.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	check(false)
+	if _, err := db.RestoreResource(ctx, u.ID, r.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+}

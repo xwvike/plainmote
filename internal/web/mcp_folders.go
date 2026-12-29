@@ -265,7 +265,7 @@ var mcpFolderWriteTools = []*mcpTool{
 	{
 		Name:        "move_resource",
 		Title:       "Move a resource to a folder",
-		Description: "Move a resource into a folder or back to the root directory (/). Content, version and share links stay intact.",
+		Description: "Move a resource into a folder or back to the root directory (/). Returns tags and the unencrypted file version. Links made under a legacy folder grant are revoked if the file leaves its scope.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -502,12 +502,14 @@ func (a *App) mcpMoveResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	if problem != "" {
 		return mcpProblem("%s", problem)
 	}
-	if err := a.db.MoveResource(ctx, x.user.ID, resource.ID, targetFolderID); err != nil {
+	moved, err := a.db.MoveResourceSnapshot(ctx, x.user.ID, resource.ID, targetFolderID)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return mcpProblem("not_found: %s or destination folder no longer exists.", mcpLabel(resource))
 		}
 		return mcpStoreProblem(err)
 	}
+	resource = moved
 	name := resource.Name
 	filename := resource.Filename
 	if mcpEncrypted(resource) {
@@ -519,6 +521,10 @@ func (a *App) mcpMoveResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 		"id":   resource.ID,
 		"name": name,
 		"url":  url,
+	}
+	structured["tags"] = append([]string{}, resource.Tags...)
+	if !mcpEncrypted(resource) {
+		structured["version"] = resource.Version
 	}
 	if filename != "" {
 		structured["filename"] = filename

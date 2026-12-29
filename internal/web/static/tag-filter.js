@@ -4,10 +4,11 @@ const sidebar = document.querySelector("[data-tag-sidebar]");
 const search = sidebar.querySelector("[data-tag-search]");
 const empty = sidebar.querySelector("[data-tag-empty]");
 const error = document.querySelector("#tag-filter-error");
-const options = [...sidebar.querySelectorAll("[data-tag-option]")].map((row) => {
+function tagOption(row) {
   const input = row.querySelector("input");
   return { row, input, name: input.value.toLowerCase() };
-});
+}
+let options = [...sidebar.querySelectorAll("[data-tag-option]")].map(tagOption);
 
 function filterTags() {
   const query = search.value.trim().toLowerCase();
@@ -39,8 +40,17 @@ function refreshResults(url) {
 
 document.addEventListener("plainmote:resource-results", (event) => {
   const tags = event.detail?.getElementById("resource-selected-tags")?.content;
-  if (!tags) return;
-  applied = selectedTags(tags);
+  const fresh = event.detail?.querySelector("[data-tag-sidebar]");
+  if (fresh) {
+    // Full refreshes include live counts and newly created or removed tags.
+    // Keep the search field and container so their text and scroll survive.
+    const rows = [...fresh.querySelectorAll("[data-tag-option]")];
+    empty.parentElement.replaceChildren(...rows, empty);
+    options = rows.map(tagOption);
+    filterTags();
+  }
+  if (!tags && !fresh) return;
+  applied = selectedTags(tags || sidebar);
   showSelection(applied);
   error.hidden = true;
 });

@@ -688,6 +688,18 @@ ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS generation UUID;
 ALTER TABLE append_receipts ADD COLUMN IF NOT EXISTS start_byte BIGINT;
 CREATE INDEX IF NOT EXISTS append_authors_idx ON append_receipts(resource_id,generation,end_byte) WHERE agent_id IS NOT NULL;
 
+-- A mutable reference can point elsewhere on retry, even after a purge.
+-- Keep only the resolved UUID until the retry window closes, with no FK
+-- to resources and no copy of names, URLs or file contents.
+CREATE TABLE IF NOT EXISTS agent_append_targets (
+ grant_id UUID NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+ request_id UUID NOT NULL,
+ resource_id UUID NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(grant_id, request_id)
+);
+CREATE INDEX IF NOT EXISTS agent_append_targets_created_idx ON agent_append_targets(created_at);
+
 CREATE TABLE IF NOT EXISTS agent_offsets (
  grant_id UUID NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
  resource_id UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -36,6 +35,8 @@ const (
 	mcpShareNameRune = 100
 )
 
+var mcpMessageSchema = map[string]any{"type": "string", "maxLength": 200, "description": "Optional single-line change summary for the new version. Never include secrets."}
+
 var mcpWriteAnnotations = map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
 
 var mcpWriteTools = []*mcpTool{
@@ -46,7 +47,7 @@ var mcpWriteTools = []*mcpTool{
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"content":  map[string]any{"type": "string", "description": "Text content."},
+				"content":  map[string]any{"type": "string", "minLength": 1, "description": "Nonempty text content."},
 				"filename": map[string]any{"type": "string", "description": "Filename (e.g. nginx.conf)."},
 				"name":     map[string]any{"type": "string", "description": "Display name; defaults to filename."},
 				"folder":   folderRefSchema,
@@ -67,9 +68,9 @@ var mcpWriteTools = []*mcpTool{
 			"type": "object",
 			"properties": map[string]any{
 				"resource":     resourceRefSchema,
-				"message":      map[string]any{"type": "string", "maxLength": 200, "description": "Optional single-line change summary for the new version. Never include secrets."},
+				"message":      mcpMessageSchema,
 				"base_version": map[string]any{"type": "integer", "minimum": 1, "description": "Current version read from read_resource."},
-				"content":      map[string]any{"type": "string", "description": "Complete new text."},
+				"content":      map[string]any{"type": "string", "minLength": 1, "description": "Complete nonempty new text."},
 				"name":         map[string]any{"type": "string", "description": "New display name; omit to keep."},
 				"filename":     map[string]any{"type": "string", "description": "New filename; omit to keep."},
 			},
@@ -88,7 +89,7 @@ var mcpWriteTools = []*mcpTool{
 			"type": "object",
 			"properties": map[string]any{
 				"resource":     resourceRefSchema,
-				"message":      map[string]any{"type": "string", "maxLength": 200, "description": "Optional single-line change summary for the new version. Never include secrets."},
+				"message":      mcpMessageSchema,
 				"base_version": map[string]any{"type": "integer", "minimum": 1, "description": "Current version read from read_resource."},
 				"edits": map[string]any{
 					"type": "array", "minItems": 1, "maxItems": mcpEditMax,
@@ -195,7 +196,7 @@ var mcpShareTools = []*mcpTool{
 			"type": "object",
 			"properties": map[string]any{
 				"resource": resourceRefSchema,
-				"link":     map[string]any{"type": "string", "minLength": 1, "description": "Specific link_id or share URL; omit to revoke all."},
+				"link":     map[string]any{"type": "string", "minLength": 1, "description": "Specific link_id from list_resources(shares_for) or share URL; omit to revoke all."},
 			},
 			"required":             []string{"resource"},
 			"additionalProperties": false,
@@ -501,12 +502,10 @@ func mcpConflict(resource Resource, base, current int) (mcpOutcome, error) {
 // mcpSaveText saves text as a resource's next version, in its encoding and
 // with the line endings eol names, unless it was saved since base.
 func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text, eol string, base int, note string) (mcpOutcome, error) {
-	if utf8.RuneCountInString(note) > 200 || strings.IndexFunc(note, func(r rune) bool {
-		return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
-	}) >= 0 {
-		return mcpProblem("invalid_arguments: message must be a single line of at most 200 characters.")
+	note, err := store.NormalizeVersionMessage(note)
+	if err != nil {
+		return mcpStoreProblem(err)
 	}
-	note = strings.TrimSpace(note)
 	if problem := a.mcpTextProblem(text, name); problem != "" {
 		return mcpProblem("%s", problem)
 	}
@@ -529,13 +528,26 @@ func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text
 	if err != nil {
 		return mcpStoreProblem(err)
 	}
+	// Match the store's normalization on both saves and idempotent retries.
+	previousFilename := resource.Filename
+	resource.Name, resource.Filename = strings.TrimSpace(name), strings.TrimSpace(filename)
+	if resource.Name == "" {
+		resource.Name = resource.Filename
+	}
 	structured := map[string]any{
-		"id": resource.ID, "name": name, "filename": filename, "version": result.Version, "new_version": result.NewVersion,
+		"id": resource.ID, "name": resource.Name, "filename": resource.Filename, "version": result.Version, "new_version": result.NewVersion,
 		"url": a.baseURL(x.r) + "/resources/" + resource.ID,
 	}
 	message := fmt.Sprintf("Saved %s as version %d.", mcpLabel(resource), result.Version)
 	if !result.NewVersion {
 		message = fmt.Sprintf("The text is what %s already holds; it stays at version %d.", mcpLabel(resource), result.Version)
+	}
+	if resource.Filename != previousFilename && resource.Filename != resource.Name {
+		if resource.Filename == "" {
+			message += " The filename was cleared."
+		} else {
+			message += fmt.Sprintf(" The saved filename is %q.", resource.Filename)
+		}
 	}
 	if result.Trimmed > 0 {
 		structured["history_trimmed"] = result.Trimmed

@@ -35,23 +35,32 @@ func newTokenCipher(key []byte) (*tokenCipher, error) {
 }
 
 func (c *tokenCipher) seal(value string) ([]byte, error) {
+	return c.sealBound([]byte(value), nil)
+}
+
+func (c *tokenCipher) sealBound(value, aad []byte) ([]byte, error) {
 	nonce := make([]byte, c.aead.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, fmt.Errorf("generate token nonce: %w", err)
 	}
-	return c.aead.Seal(nonce, nonce, []byte(value), nil), nil
+	return c.aead.Seal(nonce, nonce, value, aad), nil
 }
 
 func (c *tokenCipher) open(value []byte) (string, error) {
+	plain, err := c.openBound(value, nil)
+	return string(plain), err
+}
+
+func (c *tokenCipher) openBound(value, aad []byte) ([]byte, error) {
 	if len(value) < c.aead.NonceSize() {
-		return "", fmt.Errorf("encrypted token is too short")
+		return nil, fmt.Errorf("encrypted token is too short")
 	}
 	nonce, ciphertext := value[:c.aead.NonceSize()], value[c.aead.NonceSize():]
-	plaintext, err := c.aead.Open(nil, nonce, ciphertext, nil)
+	plaintext, err := c.aead.Open(nil, nonce, ciphertext, aad)
 	if err != nil {
-		return "", fmt.Errorf("decrypt token: %w", err)
+		return nil, fmt.Errorf("decrypt token: %w", err)
 	}
-	return string(plaintext), nil
+	return plaintext, nil
 }
 
 func generateToken() (string, error) {

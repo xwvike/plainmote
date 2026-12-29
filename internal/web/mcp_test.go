@@ -384,6 +384,9 @@ func TestMCPReadTools(t *testing.T) {
 	if logo := toolCall(t, app, token, "read_resource", map[string]any{"resource": "logo.png"}); logo.isError || logo.structured["binary"] != true || logo.structured["text"] != nil {
 		t.Fatalf("binary: %v", logo.structured)
 	}
+	if got := toolCall(t, app, token, "list_resources", map[string]any{"shares_for": sealedID}); !got.isError || got.structured != nil || !strings.HasPrefix(got.texts[0], "encrypted_resource:") {
+		t.Fatal("encrypted link metadata")
+	}
 	sealed := toolCall(t, app, token, "read_resource", map[string]any{"resource": sealedID})
 	if !sealed.isError || sealed.structured != nil || strings.Contains(strings.Join(sealed.texts, ""), "SSSS") {
 		t.Fatalf("an encrypted resource was read: %v", sealed)
@@ -497,5 +500,59 @@ func TestMCPServerPage(t *testing.T) {
 		if moved := get(from); moved.Code != http.StatusMovedPermanently || moved.Header().Get("Location") != to {
 			t.Fatalf("%s: %d %q", from, moved.Code, moved.Header().Get("Location"))
 		}
+	}
+}
+
+func TestMCPTextOnlyResults(t *testing.T) {
+	db, u, _ := testDatabase(t)
+	app := newTestApp(db)
+	token := mcpToken(t, db, u, "read write share", testMCPResource).AccessToken
+	check := func(name string, args map[string]any, keys ...string) toolAnswer {
+		t.Helper()
+		got := toolCall(t, app, token, name, args)
+		if got.isError || len(got.texts) == 0 {
+			t.Fatal(name, got)
+		}
+		_, tail, found := strings.Cut(got.texts[0], "\n{")
+		line, _, _ := strings.Cut(tail, "\n")
+		var meta map[string]any
+		if !found || json.Unmarshal([]byte("{"+line), &meta) != nil {
+			t.Fatal("missing metadata", name)
+		}
+		for _, key := range keys {
+			if v, ok := meta[key]; !ok || v != got.structured[key] {
+				t.Fatalf("%s %s metadata mismatch: %v", name, key, meta)
+			}
+		}
+		return got
+	}
+	for _, created := range []bool{true, false} {
+		out := check("create_folder", map[string]any{"path": "text-only"}, "id", "created")
+		if out.structured["created"] != created {
+			t.Fatal(out)
+		}
+	}
+	body := "raw-file-data\n" + strings.Repeat("界", 1800)
+	created := check("create_resource", map[string]any{"filename": "before.txt", "content": body}, "id", "version")
+	id := created.structured["id"]
+	rename := check("update_resource", map[string]any{"resource": id, "base_version": 1, "content": body, "name": "  New label  ", "filename": "after.txt"}, "id", "version", "new_version")
+	if rename.structured["new_version"] != false || rename.structured["name"] != "New label" || strings.Contains(rename.texts[0], "before.txt") || !strings.Contains(rename.texts[0], "New label") {
+		t.Fatal(rename)
+	}
+	saved := check("update_resource", map[string]any{"resource": id, "base_version": 1, "content": "changed\n", "name": " ", "filename": "final.txt"}, "id", "version", "new_version")
+	if saved.structured["new_version"] != true || saved.structured["name"] != "final.txt" || strings.Contains(saved.texts[0], "New label") || !strings.Contains(saved.texts[0], "final.txt") {
+		t.Fatal(saved)
+	}
+	read := check("read_resource", map[string]any{"resource": "final.txt", "version": 1, "limit": 4096}, "id", "version", "current_version", "encoding", "length", "offset", "next_offset")
+	if len(read.texts) != 2 || !strings.Contains(read.texts[0], "Next text block") || strings.Contains(read.texts[0], "raw-file-data") || read.texts[1] != body[:int(read.structured["next_offset"].(float64))] {
+		t.Fatal("body boundary")
+	}
+	diff := check("diff_versions", map[string]any{"resource": id}, "id", "from", "to")
+	if len(diff.texts) != 2 || diff.texts[1] != diff.structured["diff"] || strings.Contains(diff.texts[0], "raw-file-data") {
+		t.Fatal("diff boundary")
+	}
+	share := check("share_resource", map[string]any{"resource": id}, "resource_id", "link_id")
+	if strings.Count(share.texts[0], share.structured["url"].(string)) != 1 {
+		t.Fatal("repeated share URL")
 	}
 }

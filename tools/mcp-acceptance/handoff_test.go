@@ -27,7 +27,8 @@ func (c client) rejected(t *testing.T, name string, args obj) {
 
 func (c client) ack(t *testing.T, id any, page obj) {
 	t.Helper()
-	if c.call(t, "ack_increments", obj{"resource": id, "ack": page["ack"]})["position"] != page["end"] {
+	got := c.call(t, "ack_increments", obj{"resource": id, "ack": page["ack"]})
+	if got["position"] != page["end"] || got["id"] != page["id"] {
 		t.Fatal("wrong checkpoint")
 	}
 }
@@ -40,7 +41,12 @@ func TestHandoff(t *testing.T) {
 	report := dev.call(t, "create_resource", obj{"filename": "report.json", "content": `{"passed":12,"total":12}`, "tags": []string{"build"}})
 	id := dev.call(t, "create_resource", obj{"filename": "discussion.md", "content": "交接📝\n"})["id"]
 	args := obj{"resource": id}
-	link := dev.call(t, "share_resource", args)["url"].(string)
+	shared := dev.call(t, "share_resource", args)
+	link := shared["url"].(string)
+	links := dev.call(t, "list_resources", obj{"shares_for": id})["shares"].([]any)
+	if len(links) != 1 || links[0].(obj)["link_id"] != shared["link_id"] || links[0].(obj)["url"] != nil {
+		t.Fatal("unsafe or incomplete link metadata")
+	}
 	line, err := json.Marshal(obj{"report": report["id"], "version": report["version"]})
 	must(t, err)
 	dev.call(t, "append_resource", appendArgs(id, string(line)+"\n"))
@@ -55,7 +61,10 @@ func TestHandoff(t *testing.T) {
 		if len(found) != 1 || found[0].(obj)["id"] != report["id"] {
 			t.Fatal("tag search")
 		}
-		first = qa.call(t, "read_increments", args)
+		first = qa.call(t, "read_increments", obj{"resource": "discussion.md"})
+		if first["id"] != id || len(first["ack"].(string)) > 100 {
+			t.Fatal("missing canonical id or oversized acknowledgement")
+		}
 		if first["text"] != "交接📝\n"+string(line)+"\n" || first["authors"].([]any)[0].(obj)["agent_id"] != author {
 			t.Fatal("handoff")
 		}
@@ -81,12 +90,19 @@ func TestHandoff(t *testing.T) {
 		t.Fatal("history")
 	}
 	const verdict = "PASS v1 12/12\n"
-	reply := appendArgs(id, verdict)
-	qa.call(t, "append_resource", reply)
+	reply := appendArgs(id.(string)[:8], verdict)
+	reply["message"] = "Reviewed v1"
+	if qa.call(t, "append_resource", reply)["id"] != id {
+		t.Fatal("wrong append target")
+	}
+	reply["resource"] = id
 	if qa.call(t, "append_resource", reply)["replayed"] != true {
 		t.Fatal("duplicate verdict")
 	}
-	qa.ack(t, id, first)
+	if read := dev.call(t, "read_resource", args); read["message"] != "Reviewed v1" || len(read["sha256"].(string)) != 64 {
+		t.Fatal("missing append metadata")
+	}
+	qa.ack(t, link, first)
 	qa.ack(t, id, first)
 	if qa.call(t, "read_increments", args)["text"] != verdict {
 		t.Fatal("lost concurrent tail")

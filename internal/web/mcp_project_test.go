@@ -97,7 +97,10 @@ func TestMCPLegacyProjectTools(t *testing.T) {
 		t.Fatal("second project")
 	}
 	for _, ref := range []string{out.ID, out.ID[:9], "https://cfg.test/resources/" + out.ID, "https://cfg.test" + shareAddress(link.Token, out.Filename)} {
+		invoke(a, "list_resources", map[string]any{"shares_for": ref}, true)
 		invoke(a, "read_resource", map[string]any{"resource": ref}, true)
+		invoke(a, "read_increments", map[string]any{"resource": ref}, true)
+		invoke(a, "append_resource", map[string]any{"resource": ref, "text": "oops", "request_id": uuid.NewString()}, true)
 	}
 	for name, args := range map[string]map[string]any{
 		"list_versions": {}, "diff_versions": {"from": 1, "to": 2},
@@ -148,10 +151,14 @@ func TestMCPLegacyProjectTools(t *testing.T) {
 	ok("diff_versions", map[string]any{"resource": in.ID, "from": 1, "to": 2})
 	ok("append_resource", map[string]any{"resource": in.ID, "text": "!", "request_id": uuid.NewString()})
 	p := ok("read_increments", map[string]any{"resource": in.ID})
-	ok("share_resource", map[string]any{"resource": in.ID})
+	shared := ok("share_resource", map[string]any{"resource": in.ID})
+	if got := ok("list_resources", map[string]any{"shares_for": in.ID})["shares"].([]any); len(got) != 1 || got[0].(map[string]any)["link_id"] != shared["link_id"] {
+		t.Fatal("project shares")
+	}
 	if err := d.MoveFolder(ctx, u.ID, sub.ID, other.ID); err != nil {
 		t.Fatal(err)
 	}
+	invoke(a, "list_resources", map[string]any{"shares_for": in.ID}, true)
 	invoke(a, "ack_increments", map[string]any{"resource": in.ID, "ack": p["ack"]}, true)
 	invoke(a, "read_resource", map[string]any{"resource": in.ID}, true)
 	if invoke(b, "read_resource", map[string]any{"resource": in.ID}, false)["text"] != "v2!" {

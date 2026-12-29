@@ -2,10 +2,7 @@ package store
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,6 +49,7 @@ type Attribution struct {
 	At       time.Time `json:"at"`
 }
 type Delivery struct {
+	ID        string        `json:"id"`
 	Text      string        `json:"text"`
 	Version   int           `json:"version"`
 	More      bool          `json:"more"`
@@ -116,7 +114,7 @@ func (d *Store) ReadAgentPage(ctx context.Context, owner, id string, a Agent, li
 		return Delivery{}, err
 	}
 	cp.End = start + int64(len(page.Text))
-	out := Delivery{Text: page.Text, Version: page.Version, More: page.More, Start: start, End: cp.End}
+	out := Delivery{ID: head.ID, Text: page.Text, Version: page.Version, More: page.More, Start: start, End: cp.End}
 	if cp.End == start && (cp.Previous == "" || cp.Previous == cp.Generation) {
 		return out, nil
 	}
@@ -133,15 +131,10 @@ func (d *Store) ReadAgentPage(ctx context.Context, owner, id string, a Agent, li
 		out.Authors = out.Authors[:64]
 		out.Truncated = true
 	}
-	b, err := json.Marshal(cp)
+	out.Ack, err = d.cipher.sealCheckpoint(cp)
 	if err != nil {
 		return Delivery{}, err
 	}
-	raw, err := d.cipher.seal("ack:" + string(b))
-	if err != nil {
-		return Delivery{}, err
-	}
-	out.Ack = base64.RawURLEncoding.EncodeToString(raw)
 	return out, nil
 }
 
@@ -151,13 +144,8 @@ func (d *Store) AckAgentPage(ctx context.Context, owner, id string, a Agent, tok
 	if !validUUIDs(owner, id) || len(token) > 1024 {
 		return 0, ErrResync
 	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	cp, err := d.cipher.openCheckpoint(token, a.access.GrantID, a.Instance, id)
 	if err != nil {
-		return 0, ErrResync
-	}
-	plain, err := d.cipher.open(raw)
-	var cp checkpoint
-	if err != nil || !strings.HasPrefix(plain, "ack:") || json.Unmarshal([]byte(plain[4:]), &cp) != nil || cp.Grant != a.access.GrantID || cp.Instance != a.Instance || cp.ID != id {
 		return 0, ErrResync
 	}
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
