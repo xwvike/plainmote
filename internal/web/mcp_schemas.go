@@ -101,15 +101,16 @@ var mcpListVersionsOut = mcpObjectOut([]string{"id", "name", "current_version", 
 })
 
 var mcpDiffVersionsOut = mcpObjectOut([]string{"id", "from", "to", "added", "removed", "url"}, map[string]any{
-	"id":        mcpStringOut,
-	"from":      mcpIntegerOut,
-	"to":        mcpIntegerOut,
-	"added":     mcpDescribed(mcpIntegerOut, "Lines only to has."),
-	"removed":   mcpDescribed(mcpIntegerOut, "Lines only from has."),
-	"diff":      mcpDescribed(mcpStringOut, "Unified diff or a marked preview when truncated. Absent when too_large."),
-	"too_large": mcpDescribed(mcpBooleanOut, "Too many changes to compare line by line."),
-	"truncated": mcpDescribed(mcpBooleanOut, "Preview only. Read both versions for complete changes."),
-	"url":       mcpStringOut,
+	"id":          mcpStringOut,
+	"from":        mcpIntegerOut,
+	"to":          mcpIntegerOut,
+	"added":       mcpDescribed(mcpIntegerOut, "Added lines, or -1 when too_large."),
+	"removed":     mcpDescribed(mcpIntegerOut, "Removed lines, or -1 when too_large."),
+	"diff":        mcpDescribed(mcpStringOut, "Unified diff or a marked preview when truncated. Absent when too_large."),
+	"format_only": mcpDescribed(mcpBooleanOut, "Only line endings or the final newline changed in the decoded text."),
+	"too_large":   mcpDescribed(mcpBooleanOut, "Too many changes to compare line by line."),
+	"truncated":   mcpDescribed(mcpBooleanOut, "Preview only. Read both versions for complete changes."),
+	"url":         mcpStringOut,
 })
 
 var mcpSaveOut = mcpObjectOut([]string{"id", "name", "filename", "version", "new_version", "url"}, map[string]any{

@@ -226,7 +226,7 @@ func TestMCPAgentReferences(t *testing.T) {
 			}
 		}
 	}
-	renamed := call("update_resource", map[string]any{"resource": r.Name, "base_version": 2, "filename": "renamed.conf", "content": "answer=42\ntail"})
+	renamed := call("update_resource", map[string]any{"resource": r.ID, "base_version": 2, "filename": "renamed.conf", "content": "answer=42\ntail"})
 	if renamed.structured["name"] != r.Name || renamed.structured["filename"] != "renamed.conf" || !strings.Contains(renamed.texts[0], "renamed.conf") {
 		t.Fatal("filename-only rename", renamed)
 	}

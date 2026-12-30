@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -100,32 +101,46 @@ SELECT MAX(depth) FROM chain
 	return depth, nil
 }
 
+// All tree writers, including web-only renames, serialize on the owner
+// before checking scope or looking up individual path components.
+func lockFolderTree(ctx context.Context, tx pgx.Tx, ownerID string) error {
+	var locked string
+	return translateNotFound(tx.QueryRow(ctx, "SELECT id FROM users WHERE id = $1 FOR UPDATE", ownerID).Scan(&locked))
+}
+
 // CreateFolder creates a folder under parentID (or at the root when parentID is
 // empty). Folder names are unique case-insensitively among siblings.
 func (d *Store) CreateFolder(ctx context.Context, ownerID, parentID, rawName string) (Folder, error) {
-	if !validUUIDs(ownerID) || ownerID == AnonymousUserID {
-		return Folder{}, ErrNotFound
+	folder, _, err := d.createFolders(ctx, ownerID, parentID, []string{rawName}, false)
+	return folder, err
+}
+
+// EnsureFolderPath serializes path lookup and creation with other changes to
+// this owner's tree. A failed suffix rolls back every new ancestor.
+func (d *Store) EnsureFolderPath(ctx context.Context, ownerID, parentID string, segments []string) (Folder, bool, error) {
+	return d.createFolders(ctx, ownerID, parentID, segments, true)
+}
+
+func (d *Store) createFolders(ctx context.Context, ownerID, parentID string, segments []string, reuse bool) (Folder, bool, error) {
+	if !validUUIDs(ownerID) || ownerID == AnonymousUserID || (parentID != "" && !validUUIDs(parentID)) {
+		return Folder{}, false, ErrNotFound
 	}
-	if parentID != "" && !validUUIDs(parentID) {
-		return Folder{}, ErrNotFound
+	if len(segments) == 0 || len(segments) > FolderMaxDepth {
+		return Folder{}, false, refusalf("目录层级最多嵌套 %d 层", FolderMaxDepth)
 	}
-	name, err := validateFolderName(rawName)
-	if err != nil {
-		return Folder{}, err
+	names := make([]string, len(segments))
+	for i, raw := range segments {
+		name, err := validateFolderName(raw)
+		if err != nil {
+			return Folder{}, false, err
+		}
+		names[i] = name
 	}
-	now := time.Now().UTC()
-	folder := Folder{
-		ID:        uuid.NewString(),
-		OwnerID:   ownerID,
-		ParentID:  parentID,
-		Name:      name,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	err = d.withTx(ctx, func(tx pgx.Tx) error {
-		var locked string
-		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
-			return translateNotFound(err)
+	var folder Folder
+	var created bool
+	err := d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := lockFolderTree(ctx, tx, ownerID); err != nil {
+			return err
 		}
 		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
 			return err
@@ -137,33 +152,53 @@ func (d *Store) CreateFolder(ctx context.Context, ownerID, parentID, rawName str
 		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM folders WHERE owner_id = $1`, ownerID).Scan(&count); err != nil {
 			return fmt.Errorf("count folders: %w: %w", ErrInternal, err)
 		}
-		if count >= FolderMaxPerAccount {
-			return refusalf("文件夹数量已达上限（最多 %d 个）", FolderMaxPerAccount)
-		}
 		if parentID != "" {
 			depth, err := folderDepthTx(ctx, tx, ownerID, parentID)
 			if err != nil {
 				return err
 			}
-			if depth >= FolderMaxDepth {
+			if depth+len(names) > FolderMaxDepth {
 				return refusalf("目录层级最多嵌套 %d 层", FolderMaxDepth)
 			}
 		}
-		if _, err := tx.Exec(ctx, `
+		now := time.Now().UTC()
+		for _, name := range names {
+			if reuse && !created {
+				err := tx.QueryRow(ctx, `
+SELECT id, owner_id, COALESCE(parent_id::text, ''), name, created_at, updated_at FROM folders
+WHERE owner_id = $1 AND parent_id IS NOT DISTINCT FROM NULLIF($2, '')::uuid AND lower(name) = lower($3)
+`, ownerID, parentID, name).Scan(&folder.ID, &folder.OwnerID, &folder.ParentID, &folder.Name, &folder.CreatedAt, &folder.UpdatedAt)
+				if err == nil {
+					parentID = folder.ID
+					continue
+				}
+				if !errors.Is(err, pgx.ErrNoRows) {
+					return fmt.Errorf("lookup folder: %w: %w", ErrInternal, err)
+				}
+			}
+			if count >= FolderMaxPerAccount {
+				return refusalf("文件夹数量已达上限（最多 %d 个）", FolderMaxPerAccount)
+			}
+			folder = Folder{ID: uuid.NewString(), OwnerID: ownerID, ParentID: parentID, Name: name, CreatedAt: now, UpdatedAt: now}
+			if _, err := tx.Exec(ctx, `
 INSERT INTO folders(id, owner_id, parent_id, name, created_at, updated_at)
 VALUES($1, $2, NULLIF($3, '')::uuid, $4, $5, $5)
 `, folder.ID, ownerID, parentID, name, now); err != nil {
-			if isUniqueViolation(err) {
-				return refusal("当前目录已存在同名文件夹")
+				if isUniqueViolation(err) {
+					return refusal("当前目录已存在同名文件夹")
+				}
+				return fmt.Errorf("create folder: %w: %w", ErrInternal, err)
 			}
-			return fmt.Errorf("create folder: %w: %w", ErrInternal, err)
+			count++
+			parentID = folder.ID
+			created = true
 		}
 		return nil
 	})
 	if err != nil {
-		return Folder{}, err
+		return Folder{}, false, err
 	}
-	return folder, nil
+	return folder, created, nil
 }
 
 // FolderForOwner reads one folder owned by ownerID.
@@ -340,6 +375,9 @@ func (d *Store) RenameFolder(ctx context.Context, ownerID, folderID, rawName str
 	now := time.Now().UTC()
 	var f Folder
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
+		if err := lockFolderTree(ctx, tx, ownerID); err != nil {
+			return err
+		}
 		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
 			return err
 		}
@@ -371,6 +409,19 @@ RETURNING id, owner_id, COALESCE(parent_id::text, ''), name, created_at, updated
 // MoveFolder moves folderID under targetParentID (empty = root), refusing
 // cycles and depth overflows.
 func (d *Store) MoveFolder(ctx context.Context, ownerID, folderID, targetParentID string) error {
+	return d.MoveAndRenameFolder(ctx, ownerID, folderID, targetParentID, nil)
+}
+
+// MoveAndRenameFolder checks sibling uniqueness only at the final path.
+func (d *Store) MoveAndRenameFolder(ctx context.Context, ownerID, folderID, targetParentID string, rawName *string) error {
+	var name *string
+	if rawName != nil {
+		normalized, err := validateFolderName(*rawName)
+		if err != nil {
+			return err
+		}
+		name = &normalized
+	}
 	if !validUUIDs(ownerID, folderID) {
 		return ErrNotFound
 	}
@@ -382,9 +433,8 @@ func (d *Store) MoveFolder(ctx context.Context, ownerID, folderID, targetParentI
 	}
 	now := time.Now().UTC()
 	return d.withTx(ctx, func(tx pgx.Tx) error {
-		var locked string
-		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
-			return translateNotFound(err)
+		if err := lockFolderTree(ctx, tx, ownerID); err != nil {
+			return err
 		}
 		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
 			return err
@@ -404,7 +454,7 @@ func (d *Store) MoveFolder(ctx context.Context, ownerID, folderID, targetParentI
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(parent_id::text, '') FROM folders WHERE id = $1 AND owner_id = $2`, folderID, ownerID).Scan(&currentParent); err != nil {
 			return translateNotFound(err)
 		}
-		if currentParent == targetParentID {
+		if currentParent == targetParentID && name == nil {
 			return nil
 		}
 		targetDepth := 0
@@ -446,13 +496,16 @@ SELECT MAX(h) FROM sub
 			return refusalf("目录层级最多嵌套 %d 层", FolderMaxDepth)
 		}
 		if _, err := tx.Exec(ctx, `
-UPDATE folders SET parent_id = NULLIF($3, '')::uuid, updated_at = $4
+UPDATE folders SET parent_id = NULLIF($3, '')::uuid, updated_at = $4, name = COALESCE($5, name)
 WHERE id = $1 AND owner_id = $2
-`, folderID, ownerID, targetParentID, now); err != nil {
+`, folderID, ownerID, targetParentID, now, name); err != nil {
 			if isUniqueViolation(err) {
 				return refusal("目标目录已存在同名文件夹")
 			}
 			return fmt.Errorf("move folder: %w: %w", ErrInternal, err)
+		}
+		if currentParent == targetParentID {
+			return nil
 		}
 		return revokeDepartedLinks(ctx, tx, ownerID)
 	})
@@ -555,9 +608,8 @@ func (d *Store) MoveResourceSnapshot(ctx context.Context, ownerID, resourceID, t
 	}
 	var moved Resource
 	err := d.withTx(ctx, func(tx pgx.Tx) error {
-		var locked string
-		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
-			return translateNotFound(err)
+		if err := lockFolderTree(ctx, tx, ownerID); err != nil {
+			return err
 		}
 		if err := checkProjectTx(ctx, tx, ownerID, resourceID); err != nil {
 			return err
@@ -627,9 +679,8 @@ func (d *Store) trashFolder(ctx context.Context, ownerID, folderID string, now t
 		return 0, 0, ErrNotFound
 	}
 	err = d.withTx(ctx, func(tx pgx.Tx) error {
-		var locked string
-		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, ownerID).Scan(&locked); err != nil {
-			return translateNotFound(err)
+		if err := lockFolderTree(ctx, tx, ownerID); err != nil {
+			return err
 		}
 		if err := checkProjectTx(ctx, tx, ownerID, ""); err != nil {
 			return err

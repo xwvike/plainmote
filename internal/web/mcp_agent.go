@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"plainmote/internal/store"
@@ -23,23 +22,6 @@ func agentTool(name, title, description string, required []string, fields, outpu
 	schema["additionalProperties"] = false
 	return &mcpTool{Name: name, Title: title, Description: description, InputSchema: schema, OutputSchema: output, Annotations: annotations,
 		run: func(a *App, x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-			if len(args) == 0 {
-				args = json.RawMessage("{}")
-			}
-			var values map[string]json.RawMessage
-			if !utf8.Valid(args) || json.Unmarshal(args, &values) != nil || values == nil {
-				return mcpProblem("invalid_arguments: Invalid arguments.")
-			}
-			for key, val := range values {
-				if fields[key] == nil || string(val) == "null" {
-					return mcpProblem("invalid_arguments: Unexpected or null argument.")
-				}
-			}
-			for _, key := range required {
-				if values[key] == nil {
-					return mcpProblem("invalid_arguments: Missing %s.", key)
-				}
-			}
 			var in agentArgs
 			if problem := mcpArguments(args, &in); problem != "" {
 				return mcpProblem("%s", problem)
@@ -62,7 +44,7 @@ func agentTool(name, title, description string, required []string, fields, outpu
 					if err != nil || problem != "" {
 						return mcpOutcome{problem: problem}, err
 					}
-					in.Resource, in.resolved = resource.ID, true
+					in.Resource = resource.ID
 				}
 			}
 			return run(a, x, agent, in)
@@ -70,7 +52,6 @@ func agentTool(name, title, description string, required []string, fields, outpu
 }
 
 type agentArgs struct {
-	resolved bool
 	Resource string `json:"resource"`
 	Instance string `json:"instance_id"`
 	Request  string `json:"request_id"`
@@ -103,7 +84,7 @@ func (a *App) agentAppend(x mcpExchange, agent store.Agent, in agentArgs) (mcpOu
 	if len(in.Text) > store.MaxAppendBytes {
 		return mcpProblem("content_too_large: Append text is %d UTF-8 bytes. Split into chunks of at most %d bytes, each with a fresh request_id.", len(in.Text), store.MaxAppendBytes)
 	}
-	result, err := a.db.AppendAsAgentWithOptions(x.r.Context(), x.user.ID, in.Resource, in.Request, []byte(in.Text), a.cfg.MaxContent, agent, store.AgentAppendOptions{Resolved: in.resolved, Message: in.Message})
+	result, err := a.db.AppendAsAgentWithOptions(x.r.Context(), x.user.ID, in.Resource, in.Request, []byte(in.Text), a.cfg.MaxContent, agent, store.AgentAppendOptions{Message: in.Message})
 	if err != nil {
 		return agentProblem(err)
 	}

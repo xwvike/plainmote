@@ -119,7 +119,8 @@ func TestMCPLegacyProjectTools(t *testing.T) {
 	if h, err := d.ResourceForOwner(ctx, u.ID, out.ID); err != nil || h.Version != 1 || len(h.Tags) != 1 {
 		t.Fatal("outside mutation", err)
 	}
-	created := ok("create_resource", map[string]any{"filename": "new.txt", "content": "hello", "folder_id": other.ID})
+	invoke(a, "create_resource", map[string]any{"filename": "bad.txt", "content": "hello", "folder_id": other.ID}, true)
+	created := ok("create_resource", map[string]any{"filename": "new.txt", "content": "hello"})
 	if h, err := d.ResourceForOwner(ctx, u.ID, created["id"].(string)); err != nil || h.FolderID != folder.ID {
 		t.Fatal("escaped create", err)
 	}
@@ -154,6 +155,17 @@ func TestMCPLegacyProjectTools(t *testing.T) {
 	shared := ok("share_resource", map[string]any{"resource": in.ID})
 	if got := ok("list_resources", map[string]any{"shares_for": in.ID})["shares"].([]any); len(got) != 1 || got[0].(map[string]any)["link_id"] != shared["link_id"] {
 		t.Fatal("project shares")
+	}
+	// A failed cross-boundary move must not revoke a project link or rename the folder.
+	if _, err := d.CreateFolder(ctx, u.ID, other.ID, "taken"); err != nil {
+		t.Fatal(err)
+	}
+	taken := "taken"
+	if err := d.MoveAndRenameFolder(ctx, u.ID, sub.ID, other.ID, &taken); !store.IsRefusal(err) {
+		t.Fatal(err)
+	}
+	if got := ok("list_resources", map[string]any{"shares_for": in.ID})["shares"].([]any); len(got) != 1 || got[0].(map[string]any)["link_id"] != shared["link_id"] {
+		t.Fatal("failed move changed project share")
 	}
 	if err := d.MoveFolder(ctx, u.ID, sub.ID, other.ID); err != nil {
 		t.Fatal(err)

@@ -21,9 +21,7 @@ func NormalizeVersionMessage(note string) (string, error) {
 }
 
 type AgentAppendOptions struct {
-	// Pin the target when a name, prefix or URL was resolved by the caller.
-	Resolved bool
-	Message  string
+	Message string
 }
 
 type agentWrite struct {

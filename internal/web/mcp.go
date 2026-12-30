@@ -425,6 +425,6 @@ func clipText(value string, max int) string {
 // Keep mcpInstructions concise: some MCP clients (such as Codex CLI) append
 // initialize.instructions onto every registered tool's description, multiplying
 // its length across the full tool list.
-const mcpInstructions = "PlainMote (pmt) manages files. If only named, ask what to do before using tools. Share URLs as `resource` consume no uses. " +
-	"Errors start with `snake_case:` codes like `version_conflict:` or `ambiguous_resource:`. " +
-	"Read content only as needed. Only delete/share when asked; never ask for the master password."
+const mcpInstructions = "PlainMote (pmt) manages files. If only named, ask what to do. Use full IDs for writes and retries. Share URLs as resource consume no uses. " +
+	"Errors start with codes like version_conflict: or ambiguous_resource:. " +
+	"Read only as needed. Delete or share only when asked. Never ask for the master password."

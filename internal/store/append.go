@@ -97,11 +97,6 @@ func (d *Store) tryAppend(ctx context.Context, owner, id string, request uuid.UU
 			if err != nil {
 				return err
 			}
-			if agent.options.Resolved {
-				if err := agent.pinTarget(ctx, tx, request); err != nil {
-					return err
-				}
-			}
 			digest += identity
 			// Preserve the exact legacy receipt for appends without a note.
 			// A changed note on retry must not silently rewrite history.
@@ -152,6 +147,13 @@ func (d *Store) tryAppend(ctx context.Context, owner, id string, request uuid.UU
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		// Existing authenticated receipts can still replay after upgrade,
+		// including legacy UUID calls. Bind every new append before writing.
+		if agent, ok := source.(*agentWrite); ok {
+			if err := agent.pinTarget(ctx, tx, request); err != nil {
+				return err
+			}
 		}
 		now := time.Now().UTC()
 		if !now.After(head.VersionAt) {

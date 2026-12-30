@@ -6,15 +6,20 @@ import (
 	"fmt"
 	"strings"
 
+	"plainmote/internal/linediff"
 	"plainmote/internal/store"
 )
 
 func (a *App) mcpDiffVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var ref string
-	var start, end *int
-	if !mcpExactArguments(args, map[string]any{"resource": &ref, "from": &start, "to": &end}) {
-		return mcpProblem("invalid_arguments: Expected resource and optional integer from and to. Omit unused fields.")
+	var in struct {
+		Resource string `json:"resource"`
+		From     *int   `json:"from"`
+		To       *int   `json:"to"`
 	}
+	if problem := mcpArguments(args, &in); problem != "" {
+		return mcpProblem("%s", problem)
+	}
+	ref, start, end := in.Resource, in.From, in.To
 	if !mcpValidVersion(start) || !mcpValidVersion(end) {
 		return mcpProblem("invalid_arguments: from and to must be versions from 1 to 2147483647.")
 	}
@@ -57,7 +62,7 @@ func (a *App) mcpDiffVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
-	diff := lineDiff(before, after, false)
+	diff := linediff.ComparePreview(before, after)
 	structured := map[string]any{
 		"id": resource.ID, "from": from, "to": to, "added": diff.Added, "removed": diff.Removed,
 		"url": a.baseURL(x.r) + "/resources/" + resource.ID,
@@ -65,11 +70,16 @@ func (a *App) mcpDiffVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	header := fmt.Sprintf("%s · version %d → %d", mcpLabel(resource), from, to)
 	if diff.TooLarge {
 		structured["too_large"] = true
-		return mcpOutcome{structured: structured, text: []string{header + " · the versions differ too much to compare line by line; read each with read_resource."}}, nil
+		structured["added"], structured["removed"] = -1, -1
+		return mcpOutcome{structured: structured, text: []string{header + " · comparison limit reached. Line counts are unknown (-1). Read each version with read_resource."}}, nil
 	}
 	unified, truncated := unifiedDiff(diff, from, to)
 	structured["diff"] = unified
 	header += fmt.Sprintf(" · %d lines added, %d removed", diff.Added, diff.Removed)
+	if before != after && diff.Added == 0 && diff.Removed == 0 {
+		structured["format_only"] = true
+		header += " · only line endings or the final newline changed"
+	}
 	if truncated {
 		structured["truncated"] = true
 		header += " · truncated preview only. Use read_resource with each version for full text."

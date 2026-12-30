@@ -571,6 +571,49 @@ func (d *Store) SaveResource(ctx context.Context, ownerID, id string, edit Resou
 
 var errMetadataChanged = errors.New("resource metadata changed before save")
 
+// TextSaveResult includes the effective metadata from the successful attempt.
+type TextSaveResult struct {
+	SaveResult
+	Name, Filename string
+}
+
+// SaveTextEdit preserves omitted fields, even if a rename wins the lock
+// without bumping the body version. Never reinterpret the client's bytes
+// after a change of encoding. Rebuild the edit outside the transaction,
+// bounding repeated preparation and object uploads under contention.
+func (d *Store) SaveTextEdit(ctx context.Context, ownerID string, source Resource, edit ResourceEdit, name, filename *string) (TextSaveResult, error) {
+	if source.OwnerID != ownerID || edit.Content == nil || edit.BaseVersion < 1 {
+		return TextSaveResult{}, ErrNotFound
+	}
+	current := source
+	for attempt := 0; ; attempt++ {
+		if attempt >= 3 || edit.BaseVersion > source.Version || !TextLike(current.ContentType) ||
+			current.ContentEncoding != source.ContentEncoding ||
+			(name != nil && current.Name != source.Name && current.Name != strings.TrimSpace(*name)) ||
+			(filename != nil && current.Filename != source.Filename && current.Filename != strings.TrimSpace(*filename)) {
+			return TextSaveResult{}, &VersionConflict{Current: current.Version, At: current.VersionAt}
+		}
+		edit.Name, edit.Filename = current.Name, current.Filename
+		if name != nil {
+			edit.Name = *name
+		}
+		if filename != nil {
+			edit.Filename = strings.TrimSpace(*filename)
+		}
+		result, err := d.saveResource(ctx, ownerID, source.ID, current, edit, true)
+		if !errors.Is(err, errMetadataChanged) {
+			if err != nil {
+				return TextSaveResult{}, err
+			}
+			return TextSaveResult{SaveResult: result, Name: resourceName(edit.Name, edit.Filename), Filename: edit.Filename}, nil
+		}
+		current, err = d.ResourceForOwner(ctx, ownerID, source.ID)
+		if err != nil {
+			return TextSaveResult{}, err
+		}
+	}
+}
+
 // PatchResourceMetadata preserves omitted fields. Filename changes can require a
 // blob read for type detection, so prepare outside the lock and retry if another
 // writer changed that snapshot before the transaction acquired the row.
@@ -618,7 +661,7 @@ func (h *currentContent) useSnapshotSHA(snapshot Resource, digest string) {
 // A stale save may only replay an identical edit. A matching body alone
 // must never authorize renaming a newer file or changing its link permissions.
 func (h currentContent) checkSave(base int, nextSHA string, input resourceInput) (bool, error) {
-	if h.SHA256 != "" && h.SHA256 == nextSHA && h.Encoding == input.Encoding &&
+	if base <= h.Version && h.SHA256 != "" && h.SHA256 == nextSHA && h.Encoding == input.Encoding &&
 		h.Name == input.Name && h.Filename == input.Filename && h.Type == input.ContentType {
 		return true, nil
 	}

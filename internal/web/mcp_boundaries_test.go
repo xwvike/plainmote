@@ -12,6 +12,8 @@ import (
 	"plainmote/internal/store"
 )
 
+const utf8BOM = "\xef\xbb\xbf"
+
 func TestMCPShareRejectsAmbiguousArguments(t *testing.T) {
 	db, user, file := testDatabase(t)
 	app := newTestApp(db)

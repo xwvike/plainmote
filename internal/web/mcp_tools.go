@@ -104,7 +104,7 @@ func mcpTextMetadata(result any) string {
 		for _, key := range []string{
 			"id", "resource_id", "folder_id", "link_id", "version", "current_version",
 			"encoding", "offset", "length", "next_offset", "binary", "message", "sha256", "restored_from", "tags",
-			"from", "to", "truncated", "too_large", "new_version", "replacements",
+			"from", "to", "truncated", "too_large", "format_only", "new_version", "replacements",
 			"history_trimmed", "revoked", "revoked_links", "trashed", "deleted", "trashed_resources",
 		} {
 			if value, ok := v[key]; ok {
@@ -123,7 +123,7 @@ var readOnlyTool = map[string]any{"readOnlyHint": true, "openWorldHint": false}
 
 var resourceRefSchema = map[string]any{
 	"type":        "string",
-	"description": "Resource UUID (or 6+ char prefix), exact name/filename, or resource/share URL.",
+	"description": "Full UUID, 6+ character ID prefix, exact name/filename or resource/share URL. Reuse the full UUID for writes and retries because names and prefixes can change targets.",
 }
 
 // The tools in the order they are listed: reading, then writing & folders, then sharing.
@@ -245,6 +245,14 @@ func (a *App) mcpCallTool(w http.ResponseWriter, x mcpExchange, req rpcRequest, 
 		a.mcpFail(w, req, http.StatusOK, rpcInvalidParams, "Unknown tool: "+clipText(params.Name, 100), nil)
 		return
 	}
+	if len(params.Arguments) == 0 || string(params.Arguments) == "null" {
+		params.Arguments = json.RawMessage("{}")
+	}
+	if !mcpValidFields(params.Arguments, tool.InputSchema) {
+		out, _ := mcpProblem("invalid_arguments: Check required fields, exact field names, duplicates and array limits. Omit unused fields instead of passing null.")
+		a.mcpAnswer(w, x, req, out.result())
+		return
+	}
 	x.r = x.r.WithContext(x.access.ProjectContext(x.r.Context()))
 	outcome, err := tool.run(a, x, params.Arguments)
 	if errors.Is(err, store.ErrNotFound) {
@@ -260,38 +268,75 @@ func (a *App) mcpCallTool(w http.ResponseWriter, x mcpExchange, req rpcRequest, 
 	a.mcpAnswer(w, x, req, outcome.result())
 }
 
-// Decode each supplied argument exactly once. Struct unmarshalling accepts
-// case variants and nulls, and a map would silently collapse duplicate keys.
-// Never echo unknown keys or values here: either may contain a credential.
-func mcpExactArguments(args json.RawMessage, fields map[string]any) bool {
-	if !utf8.Valid(args) || !json.Valid(args) {
+// Check the keys before decoding into structs. encoding/json accepts case
+// variants and duplicate keys, and silently ignores nulls for scalar fields.
+// rpcParams.Arguments is already one complete JSON value. Use the tool's
+// advertised properties, including nested edit objects, as the allowlist.
+// Never echo arbitrary keys or values: either can contain credentials.
+func mcpValidFields(raw json.RawMessage, schema map[string]any) bool {
+	if !utf8.Valid(raw) {
 		return false
 	}
-	dec := json.NewDecoder(bytes.NewReader(args))
-	if open, err := dec.Token(); err != nil || open != json.Delim('{') {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	return mcpFieldValue(dec, schema)
+}
+
+func mcpFieldValue(dec *json.Decoder, schema map[string]any) bool {
+	v, err := dec.Token()
+	if err != nil || v == nil {
 		return false
 	}
-	for dec.More() {
-		key, err := dec.Token()
-		name, ok := key.(string)
-		if err != nil || !ok || fields[name] == nil {
+	switch schema["type"] {
+	case "object":
+		if v != json.Delim('{') {
 			return false
 		}
-		var raw json.RawMessage
-		if dec.Decode(&raw) != nil || string(raw) == "null" || json.Unmarshal(raw, fields[name]) != nil {
+		props, _ := schema["properties"].(map[string]any)
+		seen := make(map[string]bool, len(props))
+		for dec.More() {
+			key, err := dec.Token()
+			name, ok := key.(string)
+			child, known := props[name].(map[string]any)
+			if err != nil || !ok || !known || seen[name] || !mcpFieldValue(dec, child) {
+				return false
+			}
+			seen[name] = true
+		}
+		required, _ := schema["required"].([]string)
+		for _, name := range required {
+			if !seen[name] {
+				return false
+			}
+		}
+		end, err := dec.Token()
+		return err == nil && end == json.Delim('}')
+	case "array":
+		if v != json.Delim('[') {
 			return false
 		}
-		delete(fields, name)
+		item, ok := schema["items"].(map[string]any)
+		if !ok {
+			return false
+		}
+		maxItems, _ := schema["maxItems"].(int)
+		for count := 0; dec.More(); count++ {
+			if (maxItems > 0 && count >= maxItems) || !mcpFieldValue(dec, item) {
+				return false
+			}
+		}
+		end, err := dec.Token()
+		return err == nil && end == json.Delim(']')
+	default:
+		// Typed decoding in the handler provides field-specific type errors.
+		_, nested := v.(json.Delim)
+		return !nested
 	}
-	return true
 }
 
 // mcpArguments reads a call's arguments into into, saying what is wrong in a
 // way a model can correct.
 func mcpArguments(args json.RawMessage, into any) string {
-	if len(args) == 0 || string(args) == "null" {
-		args = json.RawMessage("{}")
-	}
 	if err := json.Unmarshal(args, into); err != nil {
 		var typeErr *json.UnmarshalTypeError
 		if errors.As(err, &typeErr) && typeErr.Field != "" {
@@ -504,6 +549,11 @@ func (a *App) mcpListShares(x mcpExchange, ref, cursor string) (mcpOutcome, erro
 	return mcpOutcome{structured: out}, nil
 }
 
+func mcpHTTPReference(ref string) bool {
+	scheme, _, hasScheme := strings.Cut(ref, "://")
+	return hasScheme && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https"))
+}
+
 // mcpResolve finds the resource a tool was pointed at, among the account's
 // own. The problem it returns is the same whether nothing matches or what
 // matches belongs to someone else.
@@ -518,8 +568,7 @@ func (a *App) mcpResolve(x mcpExchange, ref string) (Resource, string, error) {
 		return Resource{}, notFound, nil
 	}
 	ctx := x.r.Context()
-	scheme, _, hasScheme := strings.Cut(ref, "://")
-	if hasScheme && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https")) {
+	if mcpHTTPReference(ref) {
 		parsed, err := url.Parse(ref)
 		base, _ := url.Parse(a.baseURL(x.r))
 		if err != nil || parsed.User != nil || parsed.Host == "" || base == nil || !strings.EqualFold(parsed.Host, base.Host) {
@@ -570,13 +619,17 @@ func mcpValidVersion(v *int) bool {
 }
 
 func (a *App) mcpReadResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var ref string
-	var requested *int
-	var offset int64
-	chunk := int64(mcpReadChunk)
-	if !mcpExactArguments(args, map[string]any{"resource": &ref, "version": &requested, "offset": &offset, "limit": &chunk}) {
-		return mcpProblem("invalid_arguments: Expected resource and optional integer version, offset and limit. Omit unused fields.")
+	var in struct {
+		Resource string `json:"resource"`
+		Version  *int   `json:"version"`
+		Offset   int64  `json:"offset"`
+		Limit    int64  `json:"limit"`
 	}
+	in.Limit = mcpReadChunk
+	if problem := mcpArguments(args, &in); problem != "" {
+		return mcpProblem("%s", problem)
+	}
+	ref, requested, offset, chunk := in.Resource, in.Version, in.Offset, in.Limit
 	if !mcpValidVersion(requested) || offset < 0 {
 		return mcpProblem("invalid_arguments: version must be from 1 to 2147483647 and offset cannot be negative.")
 	}
@@ -718,16 +771,8 @@ func textPart(text string, offset, chunk int64) mcpTextPart {
 	return mcpTextPart{text: text[start:end], start: start, end: end, length: length}
 }
 
-// utf8BOM is what a UTF-8 file may begin with. Decoding drops it, so the text
-// read_resource counts in is the stored bytes without it.
-const utf8BOM = "\xef\xbb\xbf"
-
-// mcpUTF8Part reads one part of a long UTF-8 text from storage alone, rather
-// than the whole of it for every part. The text of stored UTF-8 is its bytes
-// less a BOM, so a part is the same range of bytes, a few more fetched to
-// find the character boundaries. ok is false when there is no such shortcut
-// - a short text, another encoding, bytes that turn out not to be UTF-8 -
-// and the whole is then read and decoded instead.
+// For explicit utf-8, an initial U+FEFF belongs to the text. Only the
+// utf-8bom codec removes a signature, via the normal DecodeText path.
 func mcpUTF8Part(encoding string, size, offset, chunk int64, openRange func(start, end int64) (io.ReadCloser, int64, error)) (mcpTextPart, bool, error) {
 	if !strings.EqualFold(encoding, "utf-8") || size <= chunk {
 		return mcpTextPart{}, false, nil
@@ -740,15 +785,7 @@ func mcpUTF8Part(encoding string, size, offset, chunk int64, openRange func(star
 		defer body.Close()
 		return io.ReadAll(io.LimitReader(body, end-start+1))
 	}
-	head, err := read(0, int64(len(utf8BOM))-1)
-	if err != nil {
-		return mcpTextPart{}, false, err
-	}
-	skip := int64(0)
-	if string(head) == utf8BOM {
-		skip = int64(len(utf8BOM))
-	}
-	length := size - skip
+	length := size
 	if offset > length {
 		return mcpTextPart{length: length, past: true}, true, nil
 	}
@@ -758,7 +795,7 @@ func mcpUTF8Part(encoding string, size, offset, chunk int64, openRange func(star
 	// A part may begin up to three continuation bytes late and end on the
 	// byte after it, so that much more is read than the part itself.
 	last := min(offset+chunk+utf8.UTFMax, length) - 1
-	window, err := read(skip+offset, skip+last)
+	window, err := read(offset, last)
 	if err != nil {
 		return mcpTextPart{}, false, err
 	}
@@ -785,12 +822,16 @@ func mcpUTF8Part(encoding string, size, offset, chunk int64, openRange func(star
 }
 
 func (a *App) mcpListVersions(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var ref string
-	var requested *int
-	limit := 50
-	if !mcpExactArguments(args, map[string]any{"resource": &ref, "before": &requested, "limit": &limit}) {
-		return mcpProblem("invalid_arguments: Expected resource and optional integer before and limit. Omit unused fields.")
+	var in struct {
+		Resource string `json:"resource"`
+		Before   *int   `json:"before"`
+		Limit    int    `json:"limit"`
 	}
+	in.Limit = 50
+	if problem := mcpArguments(args, &in); problem != "" {
+		return mcpProblem("%s", problem)
+	}
+	ref, requested, limit := in.Resource, in.Before, in.Limit
 	if !mcpValidVersion(requested) || limit < 1 || limit > 100 {
 		return mcpProblem("invalid_arguments: expected a positive version and limit of 1 to 100.")
 	}

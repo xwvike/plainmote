@@ -90,13 +90,13 @@ func TestAgentCheckpointUpgrade(t *testing.T) {
 	t.Logf("ack lengths legacy=%d initial=%d continued=%d resync=%d", len(old), len(page.Ack), len(next.Ack), len(resync.Ack))
 }
 
-func TestAgentResolvedAppendTargetLifetime(t *testing.T) {
+func TestAgentAppendTargetLifetime(t *testing.T) {
 	d, u, r := testDatabase(t)
 	ctx := t.Context()
 	a := testAgent(t, d, u, "append")
 	request := uuid.NewString()
 	add := func(id string) (AppendResult, error) {
-		return d.AppendAsAgentWithOptions(ctx, u.ID, id, request, []byte("added"), 1024, a, AgentAppendOptions{Resolved: true})
+		return d.AppendAsAgent(ctx, u.ID, id, request, []byte("added"), 1024, a)
 	}
 	if _, err := add(uuid.NewString()); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)

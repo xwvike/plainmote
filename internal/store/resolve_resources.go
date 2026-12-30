@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // ResolveResources finds what a resource reference can mean:
@@ -18,6 +20,15 @@ func (d *Store) ResolveResources(ctx context.Context, ownerID, ref string) ([]Re
 	if ref == "" {
 		return nil, nil
 	}
+	// Reserve complete UUIDs even when the target is gone or out of scope.
+	if id, err := uuid.Parse(ref); err == nil {
+		if !strings.EqualFold(id.String(), ref) {
+			return nil, nil
+		}
+		params := []any{ownerID, id.String()}
+		clause := projectClause(ctx, &params)
+		return d.matchingResources(ctx, "WHERE r.owner_id = $1 AND r.id = $2 AND "+liveResource+clause, params...)
+	}
 	prefix := ""
 	if len(ref) >= 6 && isIDPrefix(ref) {
 		prefix = escapeLikePattern(strings.ToLower(ref)) + "%"
@@ -25,7 +36,7 @@ func (d *Store) ResolveResources(ctx context.Context, ownerID, ref string) ([]Re
 	params := []any{ownerID, ref, prefix}
 	clause := projectClause(ctx, &params)
 	return d.matchingResources(ctx, `
-WHERE r.owner_id = $1 AND (r.id::text = lower($2) OR ($3 <> '' AND r.id::text LIKE $3 ESCAPE '\') OR r.name = $2 OR r.filename = $2)
+WHERE r.owner_id = $1 AND (($3 <> '' AND r.id::text LIKE $3 ESCAPE '\') OR r.name = $2 OR r.filename = $2)
   AND `+liveResource+clause+`
 ORDER BY r.updated_at DESC, r.id
 LIMIT 20`, params...)

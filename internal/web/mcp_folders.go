@@ -136,16 +136,21 @@ func (t mcpFolderTree) resolve(baseURL, ref string, allowRoot bool) (folderID, f
 		}
 		return "", "/", ""
 	}
-	if parsed, err := url.Parse(ref); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+	if strings.Contains(ref, "://") || strings.HasPrefix(ref, "/resources?") || strings.HasPrefix(ref, "//") {
+		const badURL = "invalid_arguments: use / for root or a local /resources?folder=<uuid> folder URL."
+		parsed, err := url.Parse(ref)
 		base, _ := url.Parse(baseURL)
-		if base == nil || !strings.EqualFold(parsed.Host, base.Host) || !strings.HasPrefix(parsed.Path, "/resources") {
-			return "", "", fmt.Sprintf("not_found: no folder matches %q.", clipText(ref, 200))
+		if err != nil || base == nil || parsed.User != nil || parsed.EscapedPath() != "/resources" ||
+			strings.Contains(ref, "#") || (!strings.HasPrefix(ref, "/resources?") &&
+			(parsed.Scheme != base.Scheme || !strings.EqualFold(parsed.Host, base.Host))) {
+			return "", "", badURL
 		}
-		qFolder := strings.TrimSpace(parsed.Query().Get("folder"))
-		if qFolder == "" {
-			return t.resolve(baseURL, "/", allowRoot)
+		query, err := url.ParseQuery(parsed.RawQuery)
+		id := query.Get("folder")
+		if err != nil || len(query) != 1 || len(query["folder"]) != 1 || len(id) != 36 || uuid.Validate(id) != nil {
+			return "", "", badURL
 		}
-		ref = qFolder
+		ref = id
 	}
 	if uuid.Validate(ref) == nil {
 		id := strings.ToLower(ref)
@@ -337,7 +342,7 @@ func (a *App) mcpListFolders(x mcpExchange, args json.RawMessage) (mcpOutcome, e
 func (a *App) mcpCreateFolder(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
 	var in struct {
 		Path   *string `json:"path"`
-		Parent string  `json:"parent"`
+		Parent *string `json:"parent"`
 	}
 	if problem := mcpArguments(args, &in); problem != "" {
 		return mcpProblem("%s", problem)
@@ -355,9 +360,9 @@ func (a *App) mcpCreateFolder(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 		return mcpOutcome{}, err
 	}
 	parentID := x.access.FolderID
-	if strings.TrimSpace(in.Parent) != "" {
+	if in.Parent != nil {
 		var problem string
-		parentID, _, problem = tree.resolve(a.baseURL(x.r), in.Parent, true)
+		parentID, _, problem = tree.resolve(a.baseURL(x.r), *in.Parent, true)
 		if problem != "" {
 			return mcpProblem("%s", problem)
 		}
@@ -370,34 +375,12 @@ func (a *App) mcpCreateFolder(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 			return mcpOutcome{structured: item, text: []string{fmt.Sprintf("Folder %s (id %s) already exists.", item.Path, item.ID)}}, nil
 		}
 	}
-	cur := parentID
-	created := false
-	var last store.Folder
-	for _, seg := range segments {
-		existing := ""
-		for _, f := range tree.byID {
-			if f.ParentID == cur && strings.EqualFold(f.Name, seg) {
-				existing = f.ID
-				last = f
-				break
-			}
-		}
-		if existing != "" {
-			cur = existing
-			created = false
-			continue
-		}
-		f, err := a.db.CreateFolder(ctx, x.user.ID, cur, seg)
-		if errors.Is(err, store.ErrNotFound) {
-			return mcpProblem("not_found: parent folder no longer exists.")
-		}
-		if err != nil {
-			return mcpStoreProblem(err)
-		}
-		tree.byID[f.ID] = f
-		cur = f.ID
-		last = f
-		created = true
+	last, created, err := a.db.EnsureFolderPath(ctx, x.user.ID, parentID, segments)
+	if errors.Is(err, store.ErrNotFound) {
+		return mcpProblem("not_found: parent folder no longer exists.")
+	}
+	if err != nil {
+		return mcpStoreProblem(err)
 	}
 	updatedTree, err := a.mcpFolderTree(ctx, x.user.ID, x.access.FolderID)
 	if err != nil {
@@ -438,37 +421,15 @@ func (a *App) mcpUpdateFolder(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 		if problem != "" {
 			return mcpProblem("%s", problem)
 		}
-		if in.Name != nil && targetParent != tree.byID[folderID].ParentID {
-			// When both moving and renaming, rename after moving if the current parent already holds the new name.
-			if err := a.db.MoveFolder(ctx, x.user.ID, folderID, targetParent); err != nil {
-				if !store.IsRefusal(err) {
-					if errors.Is(err, store.ErrNotFound) {
-						return mcpProblem("not_found: folder no longer exists.")
-					}
-					return mcpOutcome{}, err
-				}
-				if _, rErr := a.db.RenameFolder(ctx, x.user.ID, folderID, *in.Name); rErr != nil {
-					return mcpStoreProblem(rErr)
-				}
-				in.Name = nil
-				if mErr := a.db.MoveFolder(ctx, x.user.ID, folderID, targetParent); mErr != nil {
-					return mcpStoreProblem(mErr)
-				}
-			}
-		} else if err := a.db.MoveFolder(ctx, x.user.ID, folderID, targetParent); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return mcpProblem("not_found: folder no longer exists.")
-			}
-			return mcpStoreProblem(err)
-		}
+		err = a.db.MoveAndRenameFolder(ctx, x.user.ID, folderID, targetParent, in.Name)
+	} else {
+		_, err = a.db.RenameFolder(ctx, x.user.ID, folderID, *in.Name)
 	}
-	if in.Name != nil {
-		if _, err := a.db.RenameFolder(ctx, x.user.ID, folderID, *in.Name); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return mcpProblem("not_found: folder no longer exists.")
-			}
-			return mcpStoreProblem(err)
-		}
+	if errors.Is(err, store.ErrNotFound) {
+		return mcpProblem("not_found: folder no longer exists.")
+	}
+	if err != nil {
+		return mcpStoreProblem(err)
 	}
 	updatedTree, err := a.mcpFolderTree(ctx, x.user.ID, x.access.FolderID)
 	if err != nil {

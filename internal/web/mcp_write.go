@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,6 +34,11 @@ const (
 	mcpShareNameRune = 100
 )
 
+var versionRefSchema = map[string]any{
+	"type":        "string",
+	"description": "Full resource UUID from read_resource or list_versions, or a resource/share URL. Names and prefixes cannot bind a version to a file.",
+}
+
 var mcpMessageSchema = map[string]any{"type": "string", "maxLength": 200, "description": "Optional single-line change summary for the new version. Never include secrets."}
 
 var mcpWriteAnnotations = map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
@@ -67,7 +71,7 @@ var mcpWriteTools = []*mcpTool{
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"resource":     resourceRefSchema,
+				"resource":     versionRefSchema,
 				"message":      mcpMessageSchema,
 				"base_version": map[string]any{"type": "integer", "minimum": 1, "description": "Current version read from read_resource."},
 				"content":      map[string]any{"type": "string", "minLength": 1, "description": "Complete nonempty new text."},
@@ -88,7 +92,7 @@ var mcpWriteTools = []*mcpTool{
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"resource":     resourceRefSchema,
+				"resource":     versionRefSchema,
 				"message":      mcpMessageSchema,
 				"base_version": map[string]any{"type": "integer", "minimum": 1, "description": "Current version read from read_resource."},
 				"edits": map[string]any{
@@ -119,7 +123,7 @@ var mcpWriteTools = []*mcpTool{
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"resource":     resourceRefSchema,
+				"resource":     versionRefSchema,
 				"version":      map[string]any{"type": "integer", "minimum": 1, "description": "Earlier version from list_versions."},
 				"base_version": map[string]any{"type": "integer", "minimum": 2, "description": "Expected current version."},
 			},
@@ -255,7 +259,7 @@ func (a *App) mcpCreateResource(x mcpExchange, args json.RawMessage) (mcpOutcome
 	ctx := x.r.Context()
 	targetFolderID := x.access.FolderID
 	folderPath := ""
-	if in.Folder != nil && strings.TrimSpace(*in.Folder) != "" {
+	if in.Folder != nil {
 		tree, err := a.mcpFolderTree(ctx, x.user.ID, x.access.FolderID)
 		if err != nil {
 			return mcpOutcome{}, err
@@ -299,6 +303,17 @@ func (a *App) mcpTextProblem(content, name string) string {
 	return ""
 }
 
+// A base version identifies content only within a single file. A recycled
+// filename or prefix could otherwise redirect an identical retry to V1 of
+// a different file. The URL branch of mcpResolve never falls back to names.
+func (a *App) mcpResolveVersioned(x mcpExchange, ref string) (Resource, string, error) {
+	ref = strings.TrimSpace(ref)
+	if !mcpHTTPReference(ref) && (len(ref) != 36 || uuid.Validate(ref) != nil) {
+		return Resource{}, "invalid_arguments: A versioned write requires the full id or resource/share URL from the original lookup. Names and prefixes can change targets.", nil
+	}
+	return a.mcpResolve(x, ref)
+}
+
 func (a *App) mcpUpdateResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
 	var in struct {
 		Resource    string  `json:"resource"`
@@ -317,16 +332,9 @@ func (a *App) mcpUpdateResource(x mcpExchange, args json.RawMessage) (mcpOutcome
 	if in.Content == nil {
 		return mcpProblem("invalid_arguments: content is required: the whole new text.")
 	}
-	resource, problem, err := a.mcpResolve(x, in.Resource)
+	resource, problem, err := a.mcpResolveVersioned(x, in.Resource)
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
-	}
-	name, filename := resource.Name, resource.Filename
-	if in.Name != nil {
-		name = *in.Name
-	}
-	if in.Filename != nil {
-		filename = *in.Filename
 	}
 	if problem := mcpUnwritable(resource); problem != "" {
 		return mcpProblem("%s", problem)
@@ -336,7 +344,7 @@ func (a *App) mcpUpdateResource(x mcpExchange, args json.RawMessage) (mcpOutcome
 		return mcpOutcome{problem: problem}, err
 	}
 	text := mcpWholeText(source.text, *in.Content)
-	return a.mcpSaveText(x, resource, name, filename, text, source, in.BaseVersion, in.Message)
+	return a.mcpSaveText(x, resource, in.Name, in.Filename, text, source, in.BaseVersion, in.Message)
 }
 
 type mcpTextSource struct {
@@ -362,16 +370,13 @@ func (a *App) mcpRestoreVersion(x mcpExchange, args json.RawMessage) (mcpOutcome
 		Version     int    `json:"version"`
 		BaseVersion int    `json:"base_version"`
 	}
-	// Never silently ignore a caller's extra conditions or a dry-run flag.
-	dec := json.NewDecoder(bytes.NewReader(args))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		return mcpProblem("invalid_arguments: Expected only resource, version and base_version.")
+	if problem := mcpArguments(args, &in); problem != "" {
+		return mcpProblem("%s", problem)
 	}
 	if in.Version < 1 || in.Version >= in.BaseVersion || in.BaseVersion > 2147483647 {
 		return mcpProblem("invalid_arguments: version must be a retained version earlier than base_version. Use list_versions for both numbers.")
 	}
-	r, problem, err := a.mcpResolve(x, in.Resource)
+	r, problem, err := a.mcpResolveVersioned(x, in.Resource)
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
@@ -421,7 +426,7 @@ func (a *App) mcpEditResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	if len(in.Edits) == 0 || len(in.Edits) > mcpEditMax {
 		return mcpProblem("invalid_arguments: edits must hold from 1 to %d replacements.", mcpEditMax)
 	}
-	resource, problem, err := a.mcpResolve(x, in.Resource)
+	resource, problem, err := a.mcpResolveVersioned(x, in.Resource)
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
@@ -482,7 +487,7 @@ func (a *App) mcpEditResource(x mcpExchange, args json.RawMessage) (mcpOutcome, 
 	if uniform != "" && uniform != "\n" {
 		text = strings.ReplaceAll(text, "\n", uniform)
 	}
-	outcome, err := a.mcpSaveText(x, resource, resource.Name, resource.Filename, text, source, in.BaseVersion, in.Message)
+	outcome, err := a.mcpSaveText(x, resource, nil, nil, text, source, in.BaseVersion, in.Message)
 	if structured, ok := outcome.structured.(map[string]any); ok {
 		structured["replacements"] = replaced
 	}
@@ -511,18 +516,25 @@ func mcpUnwritable(resource Resource) string {
 }
 
 func mcpConflict(resource Resource, base, current int) (mcpOutcome, error) {
-	return mcpProblem("version_conflict: Nothing was saved: %s has been saved since version %d and is now at version %d. "+
+	if base == current {
+		return mcpProblem("version_conflict: Metadata changed while saving. Read the resource again and review the name and filename.")
+	}
+	return mcpProblem("version_conflict: Nothing was saved: %s was submitted against version %d and is now at version %d. "+
 		"Read it again with read_resource, make the change to that text, and save with base_version %d.",
 		mcpLabel(resource), base, current, current)
 }
 
 // Keep original bytes for a metadata-only save, even with non-round-tripping encodings.
-func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text string, source mcpTextSource, base int, note string) (mcpOutcome, error) {
+func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename *string, text string, source mcpTextSource, base int, note string) (mcpOutcome, error) {
 	note, err := store.NormalizeVersionMessage(note)
 	if err != nil {
 		return mcpStoreProblem(err)
 	}
-	if problem := a.mcpTextProblem(text, name); problem != "" {
+	effectiveName := resource.Name
+	if name != nil {
+		effectiveName = *name
+	}
+	if problem := a.mcpTextProblem(text, effectiveName); problem != "" {
 		return mcpProblem("%s", problem)
 	}
 	encoded, encoding := source.stored, source.encoding
@@ -535,9 +547,9 @@ func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text
 	if int64(len(encoded)) > a.cfg.MaxContent {
 		return mcpProblem("content_too_large: The encoded content is %d bytes; a resource can hold at most %d.", len(encoded), a.cfg.MaxContent)
 	}
-	result, err := a.db.SaveResource(x.r.Context(), x.user.ID, resource.ID, store.ResourceEdit{
-		Name: name, Filename: filename, Content: encoded, ContentEncoding: encoding, BaseVersion: base, VersionMessage: note,
-	})
+	result, err := a.db.SaveTextEdit(x.r.Context(), x.user.ID, resource, store.ResourceEdit{
+		Content: encoded, ContentEncoding: encoding, BaseVersion: base, VersionMessage: note,
+	}, name, filename)
 	if conflict := (*store.VersionConflict)(nil); errors.As(err, &conflict) {
 		return mcpConflict(resource, base, conflict.Current)
 	}
@@ -549,10 +561,7 @@ func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text
 	}
 	// Match the store's normalization on both saves and idempotent retries.
 	previousFilename := resource.Filename
-	resource.Name, resource.Filename = strings.TrimSpace(name), strings.TrimSpace(filename)
-	if resource.Name == "" {
-		resource.Name = resource.Filename
-	}
+	resource.Name, resource.Filename = result.Name, result.Filename
 	structured := map[string]any{
 		"id": resource.ID, "name": resource.Name, "filename": resource.Filename, "version": result.Version, "new_version": result.NewVersion,
 		"url": a.baseURL(x.r) + "/resources/" + resource.ID,
@@ -576,14 +585,16 @@ func (a *App) mcpSaveText(x mcpExchange, resource Resource, name, filename, text
 }
 
 func (a *App) mcpShareResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var resourceRef, name string
-	var expiresIn *string
-	var maxUses int
-	if !mcpExactArguments(args, map[string]any{
-		"resource": &resourceRef, "name": &name, "expires_in": &expiresIn, "max_uses": &maxUses,
-	}) {
-		return mcpProblem("invalid_arguments: Expected resource and optional name, expires_in (duration string), max_uses (integer). Omit unused fields. No null or duplicate fields.")
+	var in struct {
+		Resource  string  `json:"resource"`
+		Name      string  `json:"name"`
+		ExpiresIn *string `json:"expires_in"`
+		MaxUses   int     `json:"max_uses"`
 	}
+	if problem := mcpArguments(args, &in); problem != "" {
+		return mcpProblem("%s", problem)
+	}
+	resourceRef, name, expiresIn, maxUses := in.Resource, in.Name, in.ExpiresIn, in.MaxUses
 	ttl := mcpShareDefault
 	if expiresIn != nil {
 		value := strings.ToLower(strings.TrimSpace(*expiresIn))
@@ -635,11 +646,14 @@ func (a *App) mcpShareResource(x mcpExchange, args json.RawMessage) (mcpOutcome,
 }
 
 func (a *App) mcpUnshareResource(x mcpExchange, args json.RawMessage) (mcpOutcome, error) {
-	var ref string
-	var target *string
-	if !mcpExactArguments(args, map[string]any{"resource": &ref, "link": &target}) {
-		return mcpProblem("invalid_arguments: Expected resource and optional link. Omit link only to revoke all. No null or duplicate fields.")
+	var in struct {
+		Resource string  `json:"resource"`
+		Link     *string `json:"link"`
 	}
+	if problem := mcpArguments(args, &in); problem != "" {
+		return mcpProblem("%s", problem)
+	}
+	ref, target := in.Resource, in.Link
 	if strings.TrimSpace(ref) == "" {
 		return mcpProblem("invalid_arguments: resource is required.")
 	}

@@ -700,6 +700,17 @@ CREATE TABLE IF NOT EXISTS agent_append_targets (
 );
 CREATE INDEX IF NOT EXISTS agent_append_targets_created_idx ON agent_append_targets(created_at);
 
+-- Older direct UUID calls only have a receipt. Bind live requests without
+-- extending their retry window. Original receipts can still replay even if
+-- a legacy client used one request on multiple resources.
+INSERT INTO agent_append_targets(grant_id, request_id, resource_id, created_at)
+SELECT DISTINCT ON (r.agent_id, r.request_id) r.agent_id, r.request_id, r.resource_id, r.created_at
+FROM append_receipts r JOIN oauth_grants g ON g.id = r.agent_id
+WHERE r.created_at >= now() - interval '24 hours'
+  AND NOT EXISTS (SELECT FROM agent_append_targets t WHERE t.grant_id = r.agent_id AND t.request_id = r.request_id)
+ORDER BY r.agent_id, r.request_id, r.created_at DESC, r.resource_id
+ON CONFLICT DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS agent_offsets (
  grant_id UUID NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
  resource_id UUID NOT NULL REFERENCES resources(id) ON DELETE CASCADE,

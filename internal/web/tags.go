@@ -147,7 +147,7 @@ func (a *App) mcpTagResource(x mcpExchange, args json.RawMessage) (mcpOutcome, e
 		return mcpProblem("%s", problem)
 	}
 	if len(in.Add) == 0 && len(in.Remove) == 0 {
-		return mcpProblem("Invalid arguments: give tags to add, to remove, or both.")
+		return mcpProblem("invalid_arguments: give tags to add, to remove, or both.")
 	}
 	resource, problem, err := a.mcpResolve(x, in.Resource)
 	if err != nil || problem != "" {
@@ -155,7 +155,7 @@ func (a *App) mcpTagResource(x mcpExchange, args json.RawMessage) (mcpOutcome, e
 	}
 	tags, err := a.db.ChangeResourceTags(x.r.Context(), x.user.ID, resource.ID, in.Add, in.Remove)
 	if errors.Is(err, store.ErrNotFound) {
-		return mcpProblem("%s no longer exists.", mcpLabel(resource))
+		return mcpProblem("not_found: %s no longer exists.", mcpLabel(resource))
 	}
 	if err != nil {
 		return mcpStoreProblem(err)

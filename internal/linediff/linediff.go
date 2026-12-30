@@ -2,7 +2,10 @@
 // for the command line's conflict report.
 package linediff
 
-import "strings"
+import (
+	"bytes"
+	"strings"
+)
 
 // Line is one row of a unified diff: a line both sides share ("="), one
 // only the old side has ("-"), one only the new side has ("+"), or a run of
@@ -51,11 +54,28 @@ func splitLines(text string) []string {
 // Compare compares two texts line by line. Shared runs longer than the
 // context around a change are folded unless full is set.
 func Compare(before, after string, full bool) Diff {
-	a, b := splitLines(before), splitLines(after)
-	if len(a)+len(b) > MaxLines {
+	return compare(before, after, full, false)
+}
+
+// ComparePreview permits long contiguous insertions/deletions for callers
+// that bound the rendered output. Keep the browser's row limit unchanged.
+func ComparePreview(before, after string) Diff {
+	return compare(before, after, false, true)
+}
+
+func lineCount(text string) int {
+	if text == "" {
+		return 0
+	}
+	return 1 + strings.Count(strings.TrimSuffix(text, "\n"), "\n")
+}
+
+func compare(before, after string, full, preview bool) Diff {
+	if lineCount(before)+lineCount(after) > MaxLines {
 		return Diff{TooLarge: true}
 	}
-	ops, ok := diffOps(a, b)
+	a, b := splitLines(before), splitLines(after)
+	ops, ok := diffOps(a, b, preview)
 	if !ok {
 		return Diff{TooLarge: true}
 	}
@@ -114,7 +134,7 @@ func Compare(before, after string, full bool) Diff {
 // diffOps is Myers' shortest edit script between a and b, as a sequence of
 // '=', '-' and '+'. The common head and tail are taken off first, which is
 // most of any real config change, and the search stops at MaxEdits.
-func diffOps(a, b []string) ([]byte, bool) {
+func diffOps(a, b []string, preview bool) ([]byte, bool) {
 	head := 0
 	for head < len(a) && head < len(b) && a[head] == b[head] {
 		head++
@@ -123,9 +143,19 @@ func diffOps(a, b []string) ([]byte, bool) {
 	for tail < len(a)-head && tail < len(b)-head && a[len(a)-1-tail] == b[len(b)-1-tail] {
 		tail++
 	}
-	middle, ok := myers(internLines(a[head:len(a)-tail], b[head:len(b)-tail]))
-	if !ok {
-		return nil, false
+	left, right := a[head:len(a)-tail], b[head:len(b)-tail]
+	var middle []byte
+	switch {
+	case preview && len(left) == 0:
+		middle = bytes.Repeat([]byte{'+'}, len(right))
+	case preview && len(right) == 0:
+		middle = bytes.Repeat([]byte{'-'}, len(left))
+	default:
+		var ok bool
+		middle, ok = myers(internLines(left, right))
+		if !ok {
+			return nil, false
+		}
 	}
 	ops := make([]byte, 0, head+len(middle)+tail)
 	for range head {
