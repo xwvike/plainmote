@@ -10,7 +10,7 @@ PlainMote is a self-hosted file manager for sharing files with people and machin
 
 [Try PlainMote](https://plainmote.link/) · [Self-hosting guide](docs/deployment.md) · [Connect an AI app](docs/mcp.md)
 
-[![Watch the 18-second demo](docs/media/plainmote-promo-en-poster.png)](docs/media/plainmote-promo-en.mp4)
+https://github.com/user-attachments/assets/c194f793-e171-4bc6-ae37-858510b06fc0
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/files-dark.png">
@@ -145,7 +145,7 @@ internal/store/      PostgreSQL schema and business rules
 internal/upstream/   fetching MCP client metadata documents from public addresses
 internal/web/        routes, pages, static assets and public delivery
 tools/               editor bundle and encryption tests
-docs/                deployment, administration, share links, MCP guides, screenshots and promo videos
+docs/                deployment, administration, share links, MCP guides and screenshots
 ```
 
 ## License
