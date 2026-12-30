@@ -353,3 +353,199 @@ func TestStagedHistoryConversion(t *testing.T) {
 		}
 	}
 }
+
+func TestStagedHistoryRateLimitsAndRetry(t *testing.T) {
+	db, u, r := testDatabase(t)
+	ctx := t.Context()
+	for i := 2; i <= 4; i++ {
+		if _, err := db.SaveResource(ctx, u.ID, r.ID, store.ResourceEdit{
+			Name: r.Name, Filename: r.Filename, Content: []byte("version " + itoa(i) + "\n"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := newVersionClient(t, db, u)
+	path := "/resources/" + r.ID + "/sealed"
+	batch := uuid.NewString()
+	stage := func(n int, b string) *httptest.ResponseRecorder {
+		return client.sealedPost(path, map[string]string{
+			"action": "stage_seal", "base_version": "4", "batch": b, "number": itoa(n),
+			"meta": b64(fakeSealed("PMm1", byte(n), 40)),
+		}, map[string][]byte{"content": fakeSealed("PMr1", byte(n), 48)})
+	}
+	// Repeated overwrites of the same version are throttled on the 4th attempt
+	// with HTTP 429 and Retry-After before any further S3 upload.
+	for attempt := 1; attempt <= 3; attempt++ {
+		if res := stage(1, batch); res.Code != http.StatusOK {
+			t.Fatalf("attempt %d: %d %s", attempt, res.Code, res.Body.String())
+		}
+	}
+	throttled := stage(1, batch)
+	if throttled.Code != http.StatusTooManyRequests || throttled.Header().Get("Retry-After") == "" || !strings.Contains(throttled.Body.String(), `"message":"`) || strings.Contains(throttled.Body.String(), `"message":""`) {
+		t.Fatalf("4th overwrite should return 429 with Retry-After and localized message, got %d hdr=%q body=%s",
+			throttled.Code, throttled.Header().Get("Retry-After"), throttled.Body.String())
+	}
+	// Distinct versions in the same batch still advance and publish cleanly.
+	for _, n := range []int{2, 3} {
+		if res := stage(n, batch); res.Code != http.StatusOK {
+			t.Fatalf("forward version %d blocked: %d %s", n, res.Code, res.Body.String())
+		}
+	}
+	fin := client.sealedPost(path, map[string]string{
+		"action": "seal", "base_version": "4", "batch": batch,
+		"meta": b64(fakeSealed("PMm1", 4, 40)), "sealed_key": b64(bytes.Repeat([]byte{2}, 60)),
+	}, map[string][]byte{"content": fakeSealed("PMr1", 4, 48)})
+	if fin.Code != http.StatusOK {
+		t.Fatalf("finalize seal: %d %s", fin.Code, fin.Body.String())
+	}
+}
+
+// Reusing the same App and login session across seal -> immediate unseal of a
+// 15-version history must never trip the overwrite limiter (P1-3).
+func TestStagedHistorySealThenUnsealSameSession(t *testing.T) {
+	db, u, r := testDatabaseWithOptions(t, store.Options{D2: true})
+	ctx := t.Context()
+	const last = 15
+	for i := 2; i <= last; i++ {
+		if _, err := db.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), []byte("!"), 1024); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := newVersionClient(t, db, u)
+	path := "/resources/" + r.ID + "/sealed"
+	plain := func(i int) []byte { return []byte("answer=42\n" + strings.Repeat("!", i-1)) }
+	for _, sealing := range []bool{true, false} {
+		batch := uuid.NewString()
+		for i := last - 1; i >= 1; i-- {
+			fields := map[string]string{"base_version": itoa(last), "batch": batch, "number": itoa(i)}
+			body := plain(i)
+			if sealing {
+				fields["action"] = "stage_seal"
+				fields["meta"] = b64(fakeSealed("PMm1", byte(i), 40))
+				body = fakeSealed("PMr1", byte(i), 28+len(body))
+			} else {
+				fields["action"] = "stage_unseal"
+				fields["filename"] = "example.conf"
+			}
+			if res := client.sealedPost(path, fields, map[string][]byte{"content": body}); res.Code != http.StatusOK {
+				t.Fatalf("sealing=%v v%d failed: %d %s", sealing, i, res.Code, res.Body.String())
+			}
+		}
+		fields := map[string]string{"base_version": itoa(last), "batch": batch}
+		head := plain(last)
+		if sealing {
+			fields["action"] = "seal"
+			fields["sealed_key"] = b64(bytes.Repeat([]byte{2}, 60))
+			fields["meta"] = b64(fakeSealed("PMm1", byte(last), 40))
+			head = fakeSealed("PMr1", byte(last), 28+len(head))
+		} else {
+			fields["action"] = "unseal"
+			fields["name"] = "Example"
+			fields["filename"] = "example.conf"
+		}
+		if res := client.sealedPost(path, fields, map[string][]byte{"content": head}); res.Code != http.StatusOK {
+			t.Fatalf("finalize sealing=%v failed: %d %s", sealing, res.Code, res.Body.String())
+		}
+	}
+	for i := 1; i < last; i++ {
+		v, err := db.VersionForOwner(ctx, u.ID, r.ID, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := db.ReadVersion(ctx, v)
+		if err != nil || !bytes.Equal(got, plain(i)) {
+			t.Fatalf("v%d mismatch after seal+unseal: got %q err=%v", i, got, err)
+		}
+	}
+}
+
+// Round 3 P1-2: In one session, stage V14..V2 (13 versions), abort_conversion,
+// immediately restart with a fresh batch for V14..V1, commit seal, then unseal
+// all versions cleanly; also verify rapid batch churn is still throttled.
+func TestStagedHistoryCancelAndRestartSameSession(t *testing.T) {
+	db, u, r := testDatabaseWithOptions(t, store.Options{D2: true})
+	ctx := t.Context()
+	const last = 15
+	for i := 2; i <= last; i++ {
+		if _, err := db.AppendResource(ctx, u.ID, r.ID, uuid.NewString(), []byte("!"), 1024); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := newVersionClient(t, db, u)
+	path := "/resources/" + r.ID + "/sealed"
+	plain := func(i int) []byte { return []byte("answer=42\n" + strings.Repeat("!", i-1)) }
+
+	// 1. Stage V14..V2 in batch1, then abort_conversion.
+	batch1 := uuid.NewString()
+	for i := last - 1; i >= 2; i-- {
+		res := client.sealedPost(path, map[string]string{
+			"action": "stage_seal", "base_version": itoa(last), "batch": batch1, "number": itoa(i),
+			"meta": b64(fakeSealed("PMm1", byte(i), 40)),
+		}, map[string][]byte{"content": fakeSealed("PMr1", byte(i), 28+len(plain(i)))})
+		if res.Code != http.StatusOK {
+			t.Fatalf("batch1 v%d: %d %s", i, res.Code, res.Body.String())
+		}
+	}
+	if abort := client.sealedPost(path, map[string]string{"action": "abort_conversion", "batch": batch1}, nil); abort.Code != http.StatusOK {
+		t.Fatalf("abort batch1: %d %s", abort.Code, abort.Body.String())
+	}
+
+	// 2. Immediately restart with batch2 across all V14..V1 and finalize seal.
+	batch2 := uuid.NewString()
+	for i := last - 1; i >= 1; i-- {
+		res := client.sealedPost(path, map[string]string{
+			"action": "stage_seal", "base_version": itoa(last), "batch": batch2, "number": itoa(i),
+			"meta": b64(fakeSealed("PMm1", byte(i), 40)),
+		}, map[string][]byte{"content": fakeSealed("PMr1", byte(i), 28+len(plain(i)))})
+		if res.Code != http.StatusOK {
+			t.Fatalf("batch2 (after abort) v%d: %d %s", i, res.Code, res.Body.String())
+		}
+	}
+	if fin := client.sealedPost(path, map[string]string{
+		"action": "seal", "base_version": itoa(last), "batch": batch2,
+		"sealed_key": b64(bytes.Repeat([]byte{2}, 60)), "meta": b64(fakeSealed("PMm1", byte(last), 40)),
+	}, map[string][]byte{"content": fakeSealed("PMr1", byte(last), 28+len(plain(last)))}); fin.Code != http.StatusOK {
+		t.Fatalf("finalize seal batch2: %d %s", fin.Code, fin.Body.String())
+	}
+
+	// 3. Immediately unseal all V14..V1 in the same session and verify content.
+	batch3 := uuid.NewString()
+	for i := last - 1; i >= 1; i-- {
+		res := client.sealedPost(path, map[string]string{
+			"action": "stage_unseal", "base_version": itoa(last), "batch": batch3, "number": itoa(i),
+			"filename": "example.conf",
+		}, map[string][]byte{"content": plain(i)})
+		if res.Code != http.StatusOK {
+			t.Fatalf("unseal v%d: %d %s", i, res.Code, res.Body.String())
+		}
+	}
+	if fin := client.sealedPost(path, map[string]string{
+		"action": "unseal", "base_version": itoa(last), "batch": batch3,
+		"name": "Example", "filename": "example.conf",
+	}, map[string][]byte{"content": plain(last)}); fin.Code != http.StatusOK {
+		t.Fatalf("finalize unseal: %d %s", fin.Code, fin.Body.String())
+	}
+	for i := 1; i < last; i++ {
+		v, err := db.VersionForOwner(ctx, u.ID, r.ID, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := db.ReadVersion(ctx, v); err != nil || !bytes.Equal(got, plain(i)) {
+			t.Fatalf("v%d mismatch: got %q err=%v", i, got, err)
+		}
+	}
+
+	// 4. Rapidly churning brand-new batches on the same direction still trips 429.
+	if res := client.sealedPost(path, map[string]string{
+		"action": "stage_seal", "base_version": itoa(last), "batch": uuid.NewString(), "number": "14",
+		"meta": b64(fakeSealed("PMm1", 14, 40)),
+	}, map[string][]byte{"content": fakeSealed("PMr1", 14, 48)}); res.Code != http.StatusOK {
+		t.Fatalf("3rd seal batch should succeed: %d %s", res.Code, res.Body.String())
+	}
+	if res := client.sealedPost(path, map[string]string{
+		"action": "stage_seal", "base_version": itoa(last), "batch": uuid.NewString(), "number": "14",
+		"meta": b64(fakeSealed("PMm1", 14, 40)),
+	}, map[string][]byte{"content": fakeSealed("PMr1", 14, 48)}); res.Code != http.StatusTooManyRequests {
+		t.Fatalf("4th seal batch churn should return 429, got %d %s", res.Code, res.Body.String())
+	}
+}

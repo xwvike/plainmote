@@ -186,7 +186,13 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		if usage.StorageBytes+resource.ContentSize > limit.StorageBytes {
 			return storageQuotaError(limit.StorageBytes, usage.StorageBytes, resource.ContentSize)
 		}
-		if err := publishBody(ctx, tx, resource.ID, resource.ContentKey, input.Content); err != nil {
+		if d2Key(resource.ContentKey) {
+			n := int64(len(input.Content))
+			if err := d2HotCheck(ctx, tx, ownerID, d2ChunkCount(n), n, false); err != nil {
+				return err
+			}
+		}
+		if err := publishBody(ctx, tx, ownerID, resource.ID, resource.ContentKey, input.Content); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `
@@ -860,9 +866,19 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 				if locked.Key != current.ContentKey || locked.Version != current.Version {
 					return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
 				}
-				err = change.publish(ctx, tx, id, nextKey)
+				n := int64(len(change.insert))
+				if err := d2HotCheck(ctx, tx, ownerID, d2ChunkCount(n), n, edit.share != nil); err != nil {
+					return err
+				}
+				err = change.publish(ctx, tx, ownerID, id, nextKey)
 			} else {
-				err = publishBody(ctx, tx, id, nextKey, input.Content)
+				if d2Key(nextKey) {
+					n := int64(len(input.Content))
+					if err := d2HotCheck(ctx, tx, ownerID, d2ChunkCount(n), n, edit.share != nil); err != nil {
+						return err
+					}
+				}
+				err = publishBody(ctx, tx, ownerID, id, nextKey, input.Content)
 			}
 			if err != nil {
 				return err

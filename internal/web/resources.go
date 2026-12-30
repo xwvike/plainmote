@@ -542,6 +542,9 @@ func (a *App) handleResource(w http.ResponseWriter, r *http.Request, user User, 
 // to stderr behind one sentence. Nothing is shown merely because nobody
 // marked it internal.
 func (a *App) writeErrorText(what string, err error) (string, int) {
+	if errors.Is(err, store.ErrStorageBusy) {
+		return serviceFailure, http.StatusServiceUnavailable
+	}
 	if store.IsRefusal(err) {
 		return err.Error(), http.StatusBadRequest
 	}

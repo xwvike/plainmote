@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/errgroup"
@@ -52,7 +53,8 @@ func (d *Store) StageConversion(ctx context.Context, owner, id, batch string, ba
 	if err != nil {
 		return err
 	}
-	return d.withTx(ctx, func(tx pgx.Tx) error {
+	var replaced bool
+	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		h, err := lockContentTx(ctx, tx, owner, id)
 		if err != nil {
 			return err
@@ -63,10 +65,12 @@ func (d *Store) StageConversion(ctx context.Context, owner, id, batch string, ba
 		if err := renewConversion(ctx, tx, id, batch, number); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE blob_garbage SET not_before=clock_timestamp() WHERE key IN
-    (SELECT key FROM conversion_parts WHERE resource_id=$1 AND version=$2)`, id, number); err != nil {
+		superseded, err := tx.Exec(ctx, `UPDATE blob_garbage SET not_before=NULL WHERE key IN
+    (SELECT key FROM conversion_parts WHERE resource_id=$1 AND version=$2)`, id, number)
+		if err != nil {
 			return err
 		}
+		replaced = superseded.RowsAffected() > 0
 		tag, err := tx.Exec(ctx, `INSERT INTO conversion_parts(resource_id,version,batch,head,base,source,sealing,key,n,digest,typ,encoding,filename,meta)
  SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14
  WHERE EXISTS(SELECT FROM resource_versions WHERE resource_id=$1 AND version=$2 AND content_key=$6)
@@ -82,6 +86,22 @@ func (d *Store) StageConversion(ctx context.Context, owner, id, batch string, ba
 		}
 		return nil
 	})
+	if err != nil {
+		// On a definite rollback, the uploaded object was never attached to
+		// conversion_parts; release its reservation for immediate sweeping.
+		if rolledBack {
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, relErr := d.db.Exec(releaseCtx, `UPDATE blob_garbage SET not_before=NULL WHERE key=$1`, key); relErr == nil {
+				d.scheduleGarbageSweep(0)
+			}
+		}
+		return err
+	}
+	if replaced {
+		d.scheduleGarbageSweep(0)
+	}
+	return nil
 }
 
 // The browser stages newest to oldest. Check the first reservation and the

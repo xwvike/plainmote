@@ -182,6 +182,9 @@ func (d *Store) tryAppend(ctx context.Context, owner, id string, request uuid.UU
 		// Publish both under one revision and one receipt.
 		rows := 0
 		if enabled || d.d2 || d2Key(head.Key) {
+			_, isShare := source.(*shareWrite)
+			addHot := int64(len(data))
+			addEntries := d2ChunkCount(int64(len(data)))
 			if !d2Key(head.Key) {
 				ref := bodyRef{ID: id, Owner: owner, Key: head.Key, Hash: head.SHA256, Size: head.Size, Tail: head.AppendBytes, Version: head.Version, Type: head.Type, Encoding: head.Encoding}
 				if verified == nil {
@@ -191,14 +194,21 @@ func (d *Store) tryAppend(ctx context.Context, owner, id string, request uuid.UU
 				if ref != *prepared {
 					return &VersionConflict{Current: head.Version, At: head.VersionAt}
 				}
-				if err := adoptD2(ctx, tx, id, &head, verified); err != nil {
+				addHot += int64(len(verified))
+				addEntries += d2ChunkCount(int64(len(verified)))
+			}
+			if err := d2HotCheck(ctx, tx, owner, addEntries, addHot, isShare); err != nil {
+				return err
+			}
+			if !d2Key(head.Key) {
+				if err := adoptD2(ctx, tx, owner, id, &head, verified); err != nil {
 					return err
 				}
 			}
 			if err := retireTx(ctx, tx, id, head, now); err != nil {
 				return err
 			}
-			if err := insertD2(ctx, tx, id, head.Key, head.Size, data); err != nil {
+			if err := insertD2(ctx, tx, owner, id, head.Key, head.Size, data); err != nil {
 				return err
 			}
 		} else {

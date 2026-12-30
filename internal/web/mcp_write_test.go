@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -229,6 +230,45 @@ func TestMCPShareTools(t *testing.T) {
 	}
 	if links, _ := db.ListShares(ctx, alice.ID, sealedID, time.Now().UTC()); len(links) != 0 {
 		t.Fatal("an encrypted resource has a link")
+	}
+	// Owner-created links on a sealed resource cannot be revoked or probed via MCP.
+	sealedLinkID := uuid.NewString()
+	sealedLink, err := db.CreateSealedShare(ctx, alice.ID, sealedID, sealedLinkID, "browser-link", time.Hour, 0, bytes.Repeat([]byte{3}, 60), bytes.Repeat([]byte{4}, 60))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedAddr := "https://cfg.test" + shareAddress(sealedLink.Token, "sealed.bin")
+	for _, args := range []map[string]any{
+		{"resource": sealedID},
+		{"resource": sealedID, "link": sealedLink.ID},
+		{"resource": sealedID, "link": sealedAddr},
+	} {
+		if refused := toolCall(t, app, token, "unshare_resource", args); !refused.isError || refused.structured != nil || !strings.HasPrefix(refused.texts[0], "encrypted_resource:") {
+			t.Fatalf("unshare_resource on sealed resource (%v): %+v", args, refused)
+		}
+	}
+	if links, err := db.ListShares(ctx, alice.ID, sealedID, time.Now().UTC()); err != nil || len(links) != 1 || links[0].ID != sealedLink.ID {
+		t.Fatalf("sealed resource link was altered by MCP: %+v err=%v", links, err)
+	}
+	// Store-layer defense: even if the resource is sealed between mcpResolve
+	// and RevokeMCPLinks (TOCTOU), the store transaction rejects MCP revocation
+	// while preserving web owner revocation.
+	_, access, err := db.OAuthAccessUser(ctx, token, "", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpCtx := access.ProjectContext(ctx)
+	if id, count, err := db.RevokeMCPLinks(mcpCtx, alice.ID, sealedID, nil); !errors.Is(err, store.ErrEncryptedResource) || id != "" || count != 0 {
+		t.Fatalf("RevokeMCPLinks on sealed resource: id=%q count=%d err=%v", id, count, err)
+	}
+	if id, count, err := db.RevokeMCPLinks(mcpCtx, alice.ID, sealedID, &sealedLink.ID); !errors.Is(err, store.ErrEncryptedResource) || id != "" || count != 0 {
+		t.Fatalf("RevokeMCPLinks single link on sealed resource: id=%q count=%d err=%v", id, count, err)
+	}
+	if err := db.RevokeLink(ctx, alice.ID, sealedID, sealedLink.ID); err != nil {
+		t.Fatalf("web owner revoke on sealed resource failed: %v", err)
+	}
+	if links, err := db.ListShares(ctx, alice.ID, sealedID, time.Now().UTC()); err != nil || len(links) != 0 {
+		t.Fatalf("web owner revoke did not remove link: %+v err=%v", links, err)
 	}
 
 	// One authorization makes a limited number of links an hour.

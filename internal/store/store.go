@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,17 @@ type Store struct {
 	pruneMu   sync.Mutex
 	pruneAt   time.Time
 	pruneLast PruneResult
+
+	// Coalesced background sweeper for newly eligible blob_garbage rows
+	// (e.g. retired plaintext history after sealing or superseded staging).
+	gcCtx     context.Context
+	gcCancel  context.CancelFunc
+	gcWG      sync.WaitGroup
+	gcMu      sync.Mutex
+	gcWake      chan struct{}
+	gcDelayed   *time.Timer
+	gcNextAt    time.Time
+	gcPendingAt time.Time
 }
 
 type Options struct {
@@ -70,10 +82,96 @@ func OpenWithOptions(ctx context.Context, databaseURL string, key []byte, blobs 
 		pool.Close()
 		return nil, err
 	}
+	store.startGarbageSweeper()
 	return store, nil
 }
 
-func (d *Store) Close() { d.db.Close() }
+func (d *Store) startGarbageSweeper() {
+	d.gcCtx, d.gcCancel = context.WithCancel(context.Background())
+	d.gcWake = make(chan struct{}, 1)
+	d.gcWG.Add(1)
+	go func() {
+		defer d.gcWG.Done()
+		for {
+			select {
+			case <-d.gcCtx.Done():
+				return
+			case <-d.gcWake:
+				sweepCtx, cancel := context.WithTimeout(d.gcCtx, 2*time.Minute)
+				_, err := d.SweepGarbage(sweepCtx, time.Now().UTC())
+				cancel()
+				if err != nil && d.gcCtx.Err() == nil {
+					fmt.Fprintf(os.Stderr, "sweep blob garbage: %v\n", err)
+				}
+			}
+		}
+	}()
+}
+
+// scheduleGarbageSweep wakes the coalesced background garbage sweeper either
+// immediately (delay <= 0) or after delay (e.g. once a D2 pack grace period
+// elapses). Safe to call concurrently and after Close.
+func (d *Store) scheduleGarbageSweep(delay time.Duration) {
+	if d.gcWake == nil || d.gcCtx == nil || d.gcCtx.Err() != nil {
+		return
+	}
+	if delay <= 0 {
+		select {
+		case d.gcWake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	target := time.Now().Add(delay)
+	d.gcMu.Lock()
+	defer d.gcMu.Unlock()
+	if d.gcCtx.Err() != nil {
+		return
+	}
+	if target.After(d.gcPendingAt) {
+		d.gcPendingAt = target
+	}
+	if d.gcDelayed != nil && !d.gcNextAt.IsZero() && !target.Before(d.gcNextAt) {
+		return
+	}
+	if d.gcDelayed != nil {
+		d.gcDelayed.Stop()
+	}
+	d.armGarbageTimerLocked(delay, target)
+}
+
+func (d *Store) armGarbageTimerLocked(delay time.Duration, target time.Time) {
+	d.gcNextAt = target
+	d.gcDelayed = time.AfterFunc(delay, func() {
+		d.gcMu.Lock()
+		d.gcDelayed = nil
+		d.gcNextAt = time.Time{}
+		now := time.Now()
+		if d.gcCtx.Err() == nil && d.gcPendingAt.After(now) {
+			next := d.gcPendingAt
+			d.armGarbageTimerLocked(next.Sub(now), next)
+		} else {
+			d.gcPendingAt = time.Time{}
+		}
+		d.gcMu.Unlock()
+		d.scheduleGarbageSweep(0)
+	})
+}
+
+func (d *Store) Close() {
+	if d.gcCancel != nil {
+		d.gcCancel()
+	}
+	d.gcMu.Lock()
+	if d.gcDelayed != nil {
+		d.gcDelayed.Stop()
+		d.gcDelayed = nil
+		d.gcNextAt = time.Time{}
+	}
+	d.gcMu.Unlock()
+	d.gcWG.Wait()
+	d.db.Close()
+}
 
 func (d *Store) withTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, d.db, fn)

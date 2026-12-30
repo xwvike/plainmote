@@ -209,3 +209,158 @@ END $$;
 DROP TRIGGER IF EXISTS guard_legacy_append ON content_appends;
 CREATE TRIGGER guard_legacy_append BEFORE INSERT ON content_appends
 FOR EACH ROW EXECUTE FUNCTION d2_guard_legacy_append();
+
+-- Track unarchived hot D2 segments (pack IS NULL) in O(1) per account and
+-- deployment-wide, matching append_usage's canonical lock order ('' first).
+ALTER TABLE d2_segments ADD COLUMN IF NOT EXISTS owner_id UUID;
+CREATE TABLE IF NOT EXISTS d2_hot_usage (
+  scope TEXT PRIMARY KEY,
+  entries BIGINT NOT NULL DEFAULT 0 CHECK (entries >= 0),
+  bytes BIGINT NOT NULL DEFAULT 0 CHECK (bytes >= 0)
+);
+DROP TRIGGER IF EXISTS d2_hot_usage_ins ON d2_segments;
+DROP TRIGGER IF EXISTS d2_hot_usage_del ON d2_segments;
+DROP TRIGGER IF EXISTS d2_hot_usage_upd ON d2_segments;
+DROP TRIGGER IF EXISTS d2_fill_owner_ins ON d2_segments;
+DROP TRIGGER IF EXISTS d2_fill_owner_res ON resources;
+
+-- Backfill any ownerless segments (e.g. from older binaries) and reconcile
+-- d2_hot_usage under the SHARE ROW EXCLUSIVE lock held by trigger DDL above.
+UPDATE d2_segments s SET owner_id = r.owner_id FROM resources r
+WHERE s.resource_id = r.id AND s.owner_id IS NULL;
+
+DO $$ BEGIN
+  IF EXISTS (
+    WITH actual AS (
+      SELECT ''::text AS scope, count(*)::bigint AS entries, coalesce(sum(hi-lo),0)::bigint AS bytes
+      FROM d2_segments WHERE pack IS NULL
+      UNION ALL
+      SELECT owner_id::text, count(*)::bigint, coalesce(sum(hi-lo),0)::bigint
+      FROM d2_segments WHERE pack IS NULL AND owner_id IS NOT NULL GROUP BY owner_id
+    )
+    SELECT 1 FROM actual a FULL OUTER JOIN d2_hot_usage u USING(scope)
+    WHERE coalesce(a.entries,0) <> coalesce(u.entries,0)
+       OR coalesce(a.bytes,0) <> coalesce(u.bytes,0)
+       OR (a.scope = '' AND u.scope IS NULL)
+  ) THEN
+    WITH actual AS (
+      SELECT ''::text AS scope, count(*)::bigint AS entries, coalesce(sum(hi-lo),0)::bigint AS bytes
+      FROM d2_segments WHERE pack IS NULL
+      UNION ALL
+      SELECT owner_id::text, count(*)::bigint, coalesce(sum(hi-lo),0)::bigint
+      FROM d2_segments WHERE pack IS NULL AND owner_id IS NOT NULL GROUP BY owner_id
+    ), cleared AS (
+      DELETE FROM d2_hot_usage u WHERE u.scope <> '' AND NOT EXISTS (SELECT 1 FROM actual a WHERE a.scope = u.scope)
+    )
+    INSERT INTO d2_hot_usage(scope, entries, bytes)
+    SELECT scope, entries, bytes FROM actual ORDER BY scope
+    ON CONFLICT(scope) DO UPDATE SET entries = EXCLUDED.entries, bytes = EXCLUDED.bytes;
+  END IF;
+END $$;
+
+-- Keep legacy writers (that omit owner_id on d2_segments) consistent in real
+-- time: resolve owner_id immediately when resources exists, or when the new
+-- resource row is inserted right after deferred d2_segments insertion.
+CREATE OR REPLACE FUNCTION d2_fill_owner_segment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.owner_id IS NULL THEN
+    SELECT owner_id INTO NEW.owner_id FROM resources WHERE id = NEW.resource_id;
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE FUNCTION d2_fill_owner_resource() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE d2_segments SET owner_id = NEW.owner_id
+  WHERE resource_id = NEW.id AND owner_id IS NULL;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION d2_track_hot_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM added WHERE pack IS NULL) THEN
+    WITH delta AS (
+      SELECT ''::text AS scope, count(*)::bigint AS n, coalesce(sum(hi-lo),0)::bigint AS b
+      FROM added WHERE pack IS NULL
+      UNION ALL
+      SELECT owner_id::text, count(*)::bigint, coalesce(sum(hi-lo),0)::bigint
+      FROM added WHERE pack IS NULL AND owner_id IS NOT NULL GROUP BY owner_id
+    )
+    INSERT INTO d2_hot_usage(scope, entries, bytes)
+    SELECT scope, n, b FROM delta ORDER BY scope
+    ON CONFLICT(scope) DO UPDATE SET entries=d2_hot_usage.entries+EXCLUDED.entries, bytes=d2_hot_usage.bytes+EXCLUDED.bytes;
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION d2_track_hot_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM removed WHERE pack IS NULL) THEN
+    WITH delta AS (
+      SELECT ''::text AS scope, count(*)::bigint AS n, coalesce(sum(hi-lo),0)::bigint AS b
+      FROM removed WHERE pack IS NULL
+      UNION ALL
+      SELECT owner_id::text, count(*)::bigint, coalesce(sum(hi-lo),0)::bigint
+      FROM removed WHERE pack IS NULL AND owner_id IS NOT NULL GROUP BY owner_id
+    ), locked AS (
+      SELECT u.scope, d.n, d.b FROM d2_hot_usage u JOIN delta d USING(scope) ORDER BY u.scope FOR UPDATE
+    )
+    UPDATE d2_hot_usage u SET entries=u.entries-l.n, bytes=u.bytes-l.b FROM locked l WHERE u.scope=l.scope;
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION d2_track_hot_update() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM removed WHERE pack IS NULL) OR EXISTS (SELECT 1 FROM added WHERE pack IS NULL) THEN
+    WITH raw AS (
+      SELECT ''::text AS scope, count(*)::bigint AS n, coalesce(sum(hi-lo),0)::bigint AS b
+      FROM added WHERE pack IS NULL
+      UNION ALL
+      SELECT owner_id::text, count(*)::bigint, coalesce(sum(hi-lo),0)::bigint
+      FROM added WHERE pack IS NULL AND owner_id IS NOT NULL GROUP BY owner_id
+      UNION ALL
+      SELECT ''::text, -count(*)::bigint, -coalesce(sum(hi-lo),0)::bigint
+      FROM removed WHERE pack IS NULL
+      UNION ALL
+      SELECT owner_id::text, -count(*)::bigint, -coalesce(sum(hi-lo),0)::bigint
+      FROM removed WHERE pack IS NULL AND owner_id IS NOT NULL GROUP BY owner_id
+    ), delta AS (
+      SELECT scope, sum(n)::bigint AS n, sum(b)::bigint AS b FROM raw GROUP BY scope HAVING sum(n)<>0 OR sum(b)<>0
+    )
+    INSERT INTO d2_hot_usage(scope, entries, bytes)
+    SELECT scope, greatest(n, 0), greatest(b, 0) FROM delta WHERE n>0 OR b>0 ORDER BY scope
+    ON CONFLICT(scope) DO UPDATE SET entries=d2_hot_usage.entries+EXCLUDED.entries, bytes=d2_hot_usage.bytes+EXCLUDED.bytes;
+
+    WITH raw AS (
+      SELECT ''::text AS scope, count(*)::bigint AS n, coalesce(sum(hi-lo),0)::bigint AS b
+      FROM added WHERE pack IS NULL
+      UNION ALL
+      SELECT owner_id::text, count(*)::bigint, coalesce(sum(hi-lo),0)::bigint
+      FROM added WHERE pack IS NULL AND owner_id IS NOT NULL GROUP BY owner_id
+      UNION ALL
+      SELECT ''::text, -count(*)::bigint, -coalesce(sum(hi-lo),0)::bigint
+      FROM removed WHERE pack IS NULL
+      UNION ALL
+      SELECT owner_id::text, -count(*)::bigint, -coalesce(sum(hi-lo),0)::bigint
+      FROM removed WHERE pack IS NULL AND owner_id IS NOT NULL GROUP BY owner_id
+    ), delta AS (
+      SELECT scope, greatest(-sum(n),0)::bigint AS n, greatest(-sum(b),0)::bigint AS b FROM raw GROUP BY scope HAVING sum(n)<0 OR sum(b)<0
+    ), locked AS (
+      SELECT u.scope, d.n, d.b FROM d2_hot_usage u JOIN delta d USING(scope) ORDER BY u.scope FOR UPDATE
+    )
+    UPDATE d2_hot_usage u SET entries=u.entries-l.n, bytes=u.bytes-l.b FROM locked l WHERE u.scope=l.scope;
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE TRIGGER d2_fill_owner_ins BEFORE INSERT ON d2_segments
+FOR EACH ROW WHEN (NEW.owner_id IS NULL) EXECUTE FUNCTION d2_fill_owner_segment();
+CREATE TRIGGER d2_fill_owner_res AFTER INSERT ON resources
+FOR EACH ROW WHEN (NEW.content_key LIKE 'd2:%') EXECUTE FUNCTION d2_fill_owner_resource();
+CREATE TRIGGER d2_hot_usage_ins AFTER INSERT ON d2_segments
+REFERENCING NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION d2_track_hot_insert();
+CREATE TRIGGER d2_hot_usage_del AFTER DELETE ON d2_segments
+REFERENCING OLD TABLE AS removed FOR EACH STATEMENT EXECUTE FUNCTION d2_track_hot_delete();
+CREATE TRIGGER d2_hot_usage_upd AFTER UPDATE ON d2_segments
+REFERENCING OLD TABLE AS removed NEW TABLE AS added FOR EACH STATEMENT EXECUTE FUNCTION d2_track_hot_update();

@@ -57,7 +57,7 @@ async function post(url, fields, files = {}, { onProgress = null } = {}) {
   } catch {
     answer = {};
   }
-  return { status: response.status, ok: response.ok, answer };
+  return { status: response.status, ok: response.ok, answer, retryAfter: response.retryAfter || "" };
 }
 
 // --- An encrypted resource -------------------------------------------------
@@ -420,12 +420,29 @@ async function* conversionHistory(id) {
   }
 }
 
-async function stageVersion(id, fields, version, content, metadata) {
-  const response = await post(`/resources/${id}/sealed`, {
-    action: "stage_" + fields.action, batch: fields.batch, base_version: fields.base_version,
-    number: version.n, ...metadata,
-  }, { content });
-  if (!response.ok) throw new Error(response.answer.message || toggle.dataset.msgFailed);
+async function stageVersion(dialog, id, fields, version, content, metadata) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const response = await post(`/resources/${id}/sealed`, {
+      action: "stage_" + fields.action, batch: fields.batch, base_version: fields.base_version,
+      number: version.n, ...metadata,
+    }, { content });
+    if (response.ok) return;
+    if (response.status === 429 && attempt < 4) {
+      const parsed = Number(response.retryAfter);
+      const waitSec = Number.isFinite(parsed) && parsed > 0 ? Math.ceil(parsed) : 2;
+      // Only wait in-place for short transient backoff (concurrency or 15s byte
+      // window); longer cooldowns fail cleanly instead of stalling the dialog.
+      if (waitSec <= 20) {
+        const progressEl = dialog?.querySelector("[data-seal-progress]");
+        const prev = progressEl?.textContent || "";
+        say(progressEl, prev ? `${prev} (${waitSec}s…)` : `${waitSec}s…`);
+        await new Promise((resolve) => setTimeout(resolve, waitSec * 1000));
+        say(progressEl, prev);
+        continue;
+      }
+    }
+    throw new Error(response.answer.message || toggle.dataset.msgFailed);
+  }
 }
 
 async function sealResource(dialog, batch) {
@@ -445,7 +462,7 @@ async function sealResource(dialog, batch) {
     progress(dialog, index + 2, total);
     const plain = utf8Bytes(await bytesOf(`/resources/${id}/versions/${version.n}/raw`), version.t || "", version.e || "");
     const meta = toBase64URL(await encryptMeta(contentKey, id, { name: "", filename: version.f || "", type: plain.type }));
-    await stageVersion(id, fields, version, await encryptContent(contentKey, id, plain.bytes), { meta });
+    await stageVersion(dialog, id, fields, version, await encryptContent(contentKey, id, plain.bytes), { meta });
   }
   return post(`/resources/${id}/sealed`, fields, files);
 }
@@ -465,7 +482,7 @@ async function unsealResource(dialog, batch) {
     progress(dialog, index + 2, total);
     const versionMeta = await decryptMeta(contentKey, id, fromBase64URL(version.m));
     const plain = await decryptContent(contentKey, id, await bytesOf(`/resources/${id}/versions/${version.n}/raw`));
-    await stageVersion(id, fields, version, plain, { filename: versionMeta.filename || "" });
+    await stageVersion(dialog, id, fields, version, plain, { filename: versionMeta.filename || "" });
   }
   return post(`/resources/${id}/sealed`, fields, files);
 }

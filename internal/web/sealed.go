@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"plainmote/internal/store"
 )
 
@@ -272,12 +274,34 @@ func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user Us
 	case "abort_conversion":
 		err = a.db.AbortConversion(r.Context(), user.ID, resourceID, r.FormValue("batch"))
 	case "stage_seal", "stage_unseal":
+		if !a.limits.stageConc.acquire(user.ID) {
+			w.Header().Set("Retry-After", "2")
+			msg := fmt.Sprintf(translate(requestLanguage(r).Locale, "seal_rate_limited"), 2)
+			a.keyringFail(w, http.StatusTooManyRequests, "rate_limited", msg)
+			return
+		}
+		defer a.limits.stageConc.release(user.ID)
 		content, partErr := a.part(r, "content")
 		if partErr != nil {
 			a.failSealedPart(w, r, partErr)
 			return
 		}
-		err = a.db.StageConversion(r.Context(), user.ID, resourceID, r.FormValue("batch"), base, versionNumber(r.FormValue("number")), r.FormValue("action") == "stage_seal", content, base64Field(r, "meta"), strings.TrimSpace(r.FormValue("filename")))
+		action := r.FormValue("action")
+		batch := r.FormValue("batch")
+		number := versionNumber(r.FormValue("number"))
+		if number > 0 && number < base && uuid.Validate(batch) == nil {
+			if ok, retry := a.limits.allowConversionStage(user.ID, resourceID, action, batch, number, len(content), time.Now().UTC()); !ok {
+				secs := max(int((retry+time.Second-1)/time.Second), 1)
+				if secs > 600 {
+					secs = 600
+				}
+				w.Header().Set("Retry-After", strconv.Itoa(secs))
+				msg := fmt.Sprintf(translate(requestLanguage(r).Locale, "seal_rate_limited"), secs)
+				a.keyringFail(w, http.StatusTooManyRequests, "rate_limited", msg)
+				return
+			}
+		}
+		err = a.db.StageConversion(r.Context(), user.ID, resourceID, batch, base, number, action == "stage_seal", content, base64Field(r, "meta"), strings.TrimSpace(r.FormValue("filename")))
 	case "seal":
 		versions := map[int]store.SealedPart{}
 		for _, number := range versionNumbers(r) {

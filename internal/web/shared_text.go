@@ -108,6 +108,9 @@ func (a *App) writeSharedText(w http.ResponseWriter, r *http.Request) {
 		a.shareError(w, 412, "precondition_failed", "resource changed")
 	case errors.Is(err, store.ErrVersionConflict), errors.Is(err, store.ErrAppendConflict):
 		a.shareError(w, 409, "conflict", "version or request key conflict")
+	case errors.Is(err, store.ErrStorageBusy):
+		w.Header().Set("Retry-After", "5")
+		a.shareError(w, http.StatusServiceUnavailable, "busy", "storage busy; try again shortly")
 	case errors.Is(err, store.ErrAppendLimit), errors.Is(err, store.ErrQuotaExceeded):
 		a.shareError(w, 413, "limit", "storage or size limit reached")
 	case errors.Is(err, store.ErrNotAppendable), store.IsRefusal(err):

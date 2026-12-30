@@ -222,7 +222,13 @@ func (d *Store) moveBodyTo(ctx context.Context, ref bodyRef, online, toD2 bool) 
 				return errD2Permanent
 			}
 		}
-		if err := publishBody(ctx, tx, ref.ID, key, body); err != nil {
+		if online && toD2 {
+			n := int64(len(body))
+			if err := d2HotCheck(ctx, tx, ref.Owner, d2ChunkCount(n), n, false); err != nil {
+				return err
+			}
+		}
+		if err := publishBody(ctx, tx, ref.Owner, ref.ID, key, body); err != nil {
 			return err
 		}
 		// Shadow read the private, uncommitted manifest before the CAS.

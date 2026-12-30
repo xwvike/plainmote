@@ -346,7 +346,7 @@ type linkView struct {
 
 func (a *App) routes() http.Handler {
 	if a.limits == nil {
-		a.limits = newRequestLimits()
+		a.limits = newRequestLimits(a.cfg.MaxContent)
 	}
 	if a.clientDocs == nil {
 		a.clientDocs = upstream.New(clientDocumentMaxBytes)

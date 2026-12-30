@@ -51,6 +51,8 @@ func validLinkKeys(sealedKey, ownerKey []byte) bool {
 }
 
 var (
+	ErrEncryptedResource = refusal("end-to-end encrypted resources can only be managed in the browser")
+
 	errSealedShape     = refusal("加密内容格式无法识别")
 	errSealedNeedsKey  = refusal("加密资源的分享链接需要在浏览器中创建")
 	errSealedInBrowser = refusal("加密资源需要在浏览器中解锁后修改")
@@ -345,6 +347,7 @@ func (d *Store) SealResourceBatch(ctx context.Context, ownerID, id string, baseV
 	}
 	now := time.Now().UTC()
 	var dropped []string
+	var packsReleased int64
 	rolledBack, err := d.withTxStatus(ctx, func(tx pgx.Tx) error {
 		limit, usage, err := quotaGate(ctx, tx, ownerID, id, now)
 		if err != nil {
@@ -409,7 +412,8 @@ WHERE id = $1 AND owner_id = $2
 		if err != nil {
 			return fmt.Errorf("revoke links: %w: %w", ErrInternal, err)
 		}
-		if err := clearD2(ctx, tx, id); err != nil {
+		packsReleased, err = clearD2(ctx, tx, id)
+		if err != nil {
 			return err
 		}
 		revoked = int(tag.RowsAffected())
@@ -426,6 +430,12 @@ WHERE id = $1 AND owner_id = $2
 		return 0, err
 	}
 	d.dropObjects(ctx, dropped)
+	if batch != "" {
+		d.scheduleGarbageSweep(0)
+	}
+	if packsReleased > 0 {
+		d.scheduleGarbageSweep(d2PackGrace + d2PackWakePad)
+	}
 	return revoked, nil
 }
 
@@ -557,6 +567,9 @@ WHERE id = $1 AND owner_id = $2
 		return err
 	}
 	d.dropObjects(ctx, dropped)
+	if batch != "" {
+		d.scheduleGarbageSweep(0)
+	}
 	return nil
 }
 

@@ -69,7 +69,7 @@ func Run() error {
 	// A previous startup or migration may have permanently enabled D2.
 	worker, cancelWorker := context.WithCancel(ctx)
 	stopped := make(chan struct{})
-	go func() { defer close(stopped); runMaintenance(worker, "D2 storage", db.MaintainD2) }()
+	go func() { defer close(stopped); maintainD2(worker, db.MaintainD2) }()
 	defer func() { cancelWorker(); <-stopped }()
 	if cfg.AppendCompaction {
 		workerCtx, cancel := context.WithCancel(ctx)
@@ -196,14 +196,32 @@ func serve(ctx context.Context, address string, handler http.Handler) error {
 	}
 }
 
-// Use a timer after each pass to avoid catch-up bursts on slow upstreams.
-func compact(ctx context.Context, pass func(context.Context) (int64, error)) {
-	runMaintenance(ctx, "append compaction", pass)
+type maintenanceSchedule struct {
+	idle   time.Duration
+	busy   time.Duration
+	errMin time.Duration
+	errMax time.Duration
 }
 
-func runMaintenance(ctx context.Context, name string, pass func(context.Context) (int64, error)) {
-	timer := time.NewTimer(time.Minute)
+// Legacy append compaction keeps its fixed 1m normal / 5m error cadence.
+func compact(ctx context.Context, pass func(context.Context) (int64, error)) {
+	runMaintenance(ctx, "append compaction", pass, maintenanceSchedule{
+		idle: time.Minute, busy: time.Minute, errMin: 5 * time.Minute, errMax: 5 * time.Minute,
+	})
+}
+
+// D2 storage maintenance drains eligible backlog rapidly (2s while making
+// progress), backs off 15s->5m on transient upstream errors, and idles at 1m.
+func maintainD2(ctx context.Context, pass func(context.Context) (int64, error)) {
+	runMaintenance(ctx, "D2 storage", pass, maintenanceSchedule{
+		idle: time.Minute, busy: 2 * time.Second, errMin: 15 * time.Second, errMax: 5 * time.Minute,
+	})
+}
+
+func runMaintenance(ctx context.Context, name string, pass func(context.Context) (int64, error), sched maintenanceSchedule) {
+	timer := time.NewTimer(sched.idle)
 	defer timer.Stop()
+	backoff := sched.errMin
 	for {
 		select {
 		case <-ctx.Done():
@@ -216,13 +234,17 @@ func runMaintenance(ctx context.Context, name string, pass func(context.Context)
 			}
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "%s failed: %v\n", name, err)
-				timer.Reset(5 * time.Minute)
+				timer.Reset(backoff)
+				backoff = min(backoff*2, sched.errMax)
 				continue
 			}
+			backoff = sched.errMin
 			if n > 0 {
 				fmt.Fprintf(os.Stderr, "%s: merged %d bytes in %s\n", name, n, time.Since(start).Round(time.Millisecond))
+				timer.Reset(sched.busy)
+				continue
 			}
-			timer.Reset(time.Minute)
+			timer.Reset(sched.idle)
 		}
 	}
 }

@@ -26,9 +26,18 @@ type requestLimits struct {
 	// deployment shares, which one address must not be able to drain.
 	pastes     *windowLimiter
 	pasteBytes *windowLimiter
+	// E2EE conversion staging guards: bound concurrency, repeated overwrites
+	// of the same version+direction, and short-term staging bandwidth without
+	// capping legitimate long-history forward progress or seal->unseal flows.
+	stageConc  *concurrencyLimiter
+	stageGuard *conversionStageLimiter
 }
 
-func newRequestLimits() *requestLimits {
+func newRequestLimits(maxContent int64) *requestLimits {
+	stageByteBudget := 32 << 20
+	if minSingle := int(maxContent + 64<<10); minSingle > stageByteBudget {
+		stageByteBudget = minSingle
+	}
 	return &requestLimits{
 		shareWrites:     newWindowLimiter(60, time.Minute),
 		authFailures:    newWindowLimiter(30, time.Minute),
@@ -40,6 +49,237 @@ func newRequestLimits() *requestLimits {
 		mcpDeletes:      newWindowLimiter(30, time.Hour),
 		pastes:          newWindowLimiter(120, time.Hour),
 		pasteBytes:      newWindowLimiter(256<<20, 24*time.Hour),
+		stageConc:  newConcurrencyLimiter(2),
+		stageGuard: newConversionStageLimiter(3, 2, 6, 12, 10*time.Minute, stageByteBudget, 15*time.Second),
+	}
+}
+
+// allowConversionStage atomically validates and charges batch restarts,
+// same-batch repeated/out-of-order staging and short-term staging bytes.
+// Refused calls mutate no counters.
+func (r *requestLimits) allowConversionStage(userID, resourceID, action, batch string, version, size int, now time.Time) (bool, time.Duration) {
+	return r.stageGuard.allow(userID, resourceID, action, batch, version, size, now)
+}
+
+type conversionProgress struct {
+	since   time.Time
+	batch   string
+	low     int
+	high    int
+	batches int
+	repeats int
+}
+
+// conversionStageLimiter bounds conversion staging in O(1) memory per active
+// (user, resource, action) tuple rather than per version number, so arbitrarily
+// long monotonic histories never fill the map or lose accounting. All checks
+// and deductions run under one mutex; when any map reaches maxKeys with no
+// expired entries to reclaim, new keys fail closed instead of evicting active
+// budgets or skipping accounting.
+type conversionStageLimiter struct {
+	mu           sync.Mutex
+	maxKeys      int
+	batchLimit   int // max distinct batches per (user, resource, action) per repeatWindow
+	repeatLimit  int // max non-monotonic/repeated stages per (user, resource, action) per repeatWindow
+	restartLimit int // max batch restarts (2nd+ batch) per user per repeatWindow
+	overwriteLim int // max same-batch repeats per user per repeatWindow
+	repeatWindow time.Duration
+	byteLimit    int
+	byteWindow   time.Duration
+
+	progress   map[string]*conversionProgress
+	restarts   map[string]*windowCount
+	overwrites map[string]*windowCount
+	bytes      map[string]*windowCount
+	swept      time.Time
+}
+
+func newConversionStageLimiter(batchLimit, repeatLimit, restartLimit, overwriteLimit int, repeatWindow time.Duration, byteLimit int, byteWindow time.Duration) *conversionStageLimiter {
+	return &conversionStageLimiter{
+		maxKeys:      10000,
+		batchLimit:   batchLimit,
+		repeatLimit:  repeatLimit,
+		restartLimit: restartLimit,
+		overwriteLim: overwriteLimit,
+		repeatWindow: repeatWindow,
+		byteLimit:    byteLimit,
+		byteWindow:   byteWindow,
+		progress:     map[string]*conversionProgress{},
+		restarts:     map[string]*windowCount{},
+		overwrites:   map[string]*windowCount{},
+		bytes:        map[string]*windowCount{},
+	}
+}
+
+func (c *conversionStageLimiter) allow(userID, resourceID, action, batch string, version, size int, now time.Time) (bool, time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now.Sub(c.swept) >= c.byteWindow {
+		c.sweepExpiredLocked(now)
+	}
+
+	pKey := userID + ":" + resourceID + ":" + action
+	p := c.progress[pKey]
+	if p != nil && now.Sub(p.since) >= c.repeatWindow {
+		delete(c.progress, pKey)
+		p = nil
+	}
+
+	var isRestart, isRepeat bool
+	if p != nil {
+		if p.batch != batch {
+			isRestart = true
+		} else if version >= p.low && version <= p.high {
+			isRepeat = true
+		}
+	}
+
+	// 1. Validate all budgets before mutating any state.
+	if isRestart {
+		if p.batches >= c.batchLimit {
+			return false, max(p.since.Add(c.repeatWindow).Sub(now), time.Second)
+		}
+		if r := activeCount(c.restarts, userID, c.repeatWindow, now); r != nil && r.count >= c.restartLimit {
+			return false, max(r.since.Add(c.repeatWindow).Sub(now), time.Second)
+		}
+	}
+	if isRepeat {
+		if p.repeats >= c.repeatLimit {
+			return false, max(p.since.Add(c.repeatWindow).Sub(now), time.Second)
+		}
+		if o := activeCount(c.overwrites, userID, c.repeatWindow, now); o != nil && o.count >= c.overwriteLim {
+			return false, max(o.since.Add(c.repeatWindow).Sub(now), time.Second)
+		}
+	}
+	b := activeCount(c.bytes, userID, c.byteWindow, now)
+	if (b != nil && b.count+size > c.byteLimit) || (b == nil && size > c.byteLimit) {
+		if b != nil {
+			return false, max(b.since.Add(c.byteWindow).Sub(now), time.Second)
+		}
+		return false, c.byteWindow
+	}
+
+	// 2. Enforce fail-closed map capacity before mutating any map: sweep
+	//    expired entries once, never evict active in-window entries.
+	needsCapacity := func(sizeNow int, exists bool) bool {
+		return !exists && sizeNow >= c.maxKeys
+	}
+	if needsCapacity(len(c.progress), p != nil) ||
+		needsCapacity(len(c.bytes), b != nil) ||
+		(isRestart && needsCapacity(len(c.restarts), activeCount(c.restarts, userID, c.repeatWindow, now) != nil)) ||
+		(isRepeat && needsCapacity(len(c.overwrites), activeCount(c.overwrites, userID, c.repeatWindow, now) != nil)) {
+		c.sweepExpiredLocked(now)
+		if needsCapacity(len(c.progress), p != nil) ||
+			needsCapacity(len(c.bytes), b != nil) ||
+			(isRestart && needsCapacity(len(c.restarts), activeCount(c.restarts, userID, c.repeatWindow, now) != nil)) ||
+			(isRepeat && needsCapacity(len(c.overwrites), activeCount(c.overwrites, userID, c.repeatWindow, now) != nil)) {
+			return false, 5 * time.Second
+		}
+	}
+
+	// 3. Commit all deductions atomically.
+	if b == nil {
+		b = &windowCount{since: now}
+		c.bytes[userID] = b
+	}
+	b.count += size
+
+	switch {
+	case p == nil:
+		c.progress[pKey] = &conversionProgress{
+			since: now, batch: batch, low: version, high: version, batches: 1,
+		}
+	case isRestart:
+		p.batch = batch
+		p.low, p.high = version, version
+		p.batches++
+		incCount(c.restarts, userID, c.repeatWindow, now)
+	case isRepeat:
+		p.repeats++
+		incCount(c.overwrites, userID, c.repeatWindow, now)
+	default:
+		if version < p.low {
+			p.low = version
+		}
+		if version > p.high {
+			p.high = version
+		}
+	}
+	return true, 0
+}
+
+func (c *conversionStageLimiter) sweepExpiredLocked(now time.Time) {
+	c.swept = now
+	for k, e := range c.progress {
+		if now.Sub(e.since) >= c.repeatWindow {
+			delete(c.progress, k)
+		}
+	}
+	for k, e := range c.restarts {
+		if now.Sub(e.since) >= c.repeatWindow {
+			delete(c.restarts, k)
+		}
+	}
+	for k, e := range c.overwrites {
+		if now.Sub(e.since) >= c.repeatWindow {
+			delete(c.overwrites, k)
+		}
+	}
+	for k, e := range c.bytes {
+		if now.Sub(e.since) >= c.byteWindow {
+			delete(c.bytes, k)
+		}
+	}
+}
+
+func activeCount(m map[string]*windowCount, key string, window time.Duration, now time.Time) *windowCount {
+	e := m[key]
+	if e == nil {
+		return nil
+	}
+	if now.Sub(e.since) >= window {
+		delete(m, key)
+		return nil
+	}
+	return e
+}
+
+func incCount(m map[string]*windowCount, key string, window time.Duration, now time.Time) {
+	e := activeCount(m, key, window, now)
+	if e == nil {
+		e = &windowCount{since: now}
+		m[key] = e
+	}
+	e.count++
+}
+
+type concurrencyLimiter struct {
+	limit  int
+	mu     sync.Mutex
+	active map[string]int
+}
+
+func newConcurrencyLimiter(limit int) *concurrencyLimiter {
+	return &concurrencyLimiter{limit: limit, active: map[string]int{}}
+}
+
+func (c *concurrencyLimiter) acquire(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.active[key] >= c.limit {
+		return false
+	}
+	c.active[key]++
+	return true
+}
+
+func (c *concurrencyLimiter) release(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n := c.active[key]; n <= 1 {
+		delete(c.active, key)
+	} else {
+		c.active[key] = n - 1
 	}
 }
 
@@ -157,6 +397,24 @@ func (l *windowLimiter) blocked(key string, now time.Time) bool {
 	defer l.mu.Unlock()
 	entry := l.hits[key]
 	return entry != nil && now.Sub(entry.since) < l.window && entry.count >= l.limit
+}
+
+// hitsUnlocked returns key's count in its active window; caller owns locking.
+func (l *windowLimiter) hitsUnlocked(key string, now time.Time) int {
+	entry := l.hits[key]
+	if entry == nil || now.Sub(entry.since) >= l.window {
+		return 0
+	}
+	return entry.count
+}
+
+// retryInUnlocked returns time until key's active window resets; caller owns locking.
+func (l *windowLimiter) retryInUnlocked(key string, now time.Time) time.Duration {
+	entry := l.hits[key]
+	if entry == nil {
+		return 0
+	}
+	return max(entry.since.Add(l.window).Sub(now), 0)
 }
 
 // sweep drops finished windows now and then, so keys nobody repeats do not

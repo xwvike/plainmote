@@ -4,9 +4,28 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+)
+
+// ErrStorageBusy signals temporary D2 hot-segment backlog pressure. Callers
+// should retry later rather than treating this as an account quota error.
+var ErrStorageBusy = errors.New("store: temporary D2 hot storage backlog")
+
+// Package-level D2 hot-segment ceilings and archival tuning knobs (defaulting
+// to the legacy append_usage 128 MiB / 32 MiB scale; tests may tighten them).
+var (
+	d2GlobalHotBytes        int64 = 128 << 20
+	d2GlobalHotEntries      int64 = 200000
+	d2AccountHotBytes       int64 = 32 << 20
+	d2AccountHotEntries     int64 = 50000
+	d2PackFastResourceBytes int64 = 2 << 20
+	d2PackNormalCooldown          = 5 * time.Minute
+	d2PackFastCooldown            = 15 * time.Second
+	d2PackBudget                  = 20 * time.Second
+	d2PackMaxBatches              = 16
 )
 
 func d2Key(k string) bool { return strings.HasPrefix(k, "d2:") }
@@ -89,7 +108,7 @@ func replacement(old Resource, before, after []byte) splice {
 	return s
 }
 
-func (s splice) publish(ctx context.Context, tx pgx.Tx, id, key string) error {
+func (s splice) publish(ctx context.Context, tx pgx.Tx, owner, id, key string) error {
 	tree := d2Tree{ctx, tx, id}
 	root, err := tree.splice(s, key)
 	if err != nil {
@@ -108,24 +127,84 @@ func (s splice) publish(ctx context.Context, tx pgx.Tx, id, key string) error {
 	if _, err = tx.Exec(ctx, "INSERT INTO d2_roots(resource_id,root,base,node) VALUES($1,$2,$3,$4)", id, key, root.n, root.id); err != nil {
 		return err
 	}
-	return insertD2(ctx, tx, id, key, 0, s.insert)
+	return insertD2(ctx, tx, owner, id, key, 0, s.insert)
 }
 
-func insertD2(ctx context.Context, tx pgx.Tx, id, key string, start int64, body []byte) error {
+func d2ChunkCount(n int64) int64 {
+	if n <= 0 {
+		return 0
+	}
+	return (n + 65535) / 65536
+}
+
+// d2HotCheck enforces atomic O(1) backpressure on unarchived hot D2 segments
+// before new user/agent/share writes land in PostgreSQL. Locking '' then owner
+// FOR UPDATE serializes concurrent cross-account writes against the global
+// ceiling in the same canonical order used by d2_hot_usage triggers.
+func d2HotCheck(ctx context.Context, tx pgx.Tx, owner string, addEntries, addBytes int64, externalShare bool) error {
+	if addBytes <= 0 && addEntries <= 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO d2_hot_usage(scope,entries,bytes) VALUES ('',0,0),($1,0,0) ON CONFLICT DO NOTHING`, owner); err != nil {
+		return err
+	}
+	var globalEntries, globalBytes, acctEntries, acctBytes int64
+	rows, err := tx.Query(ctx, `SELECT scope,entries,bytes FROM d2_hot_usage WHERE scope IN ('',$1) ORDER BY scope FOR UPDATE`, owner)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var scope string
+		var n, b int64
+		if err := rows.Scan(&scope, &n, &b); err != nil {
+			rows.Close()
+			return err
+		}
+		if scope == "" {
+			globalEntries, globalBytes = n, b
+		} else {
+			acctEntries, acctBytes = n, b
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if acctBytes+addBytes > d2AccountHotBytes || acctEntries+addEntries > d2AccountHotEntries {
+		return ErrStorageBusy
+	}
+	if globalBytes+addBytes > d2GlobalHotBytes || globalEntries+addEntries > d2GlobalHotEntries {
+		return ErrStorageBusy
+	}
+	// Under elevated global backlog (>=50%), shed load from external share
+	// writers and already-heavy accounts first before exhausting the pool.
+	elevated := globalBytes >= d2GlobalHotBytes/2 || globalEntries >= d2GlobalHotEntries/2
+	if elevated {
+		if externalShare && ((acctBytes > 0 && acctBytes >= max(d2AccountHotBytes/8, 1)) || globalBytes >= (d2GlobalHotBytes*3)/4) {
+			return ErrStorageBusy
+		}
+		if (acctBytes > 0 && acctBytes >= max(d2AccountHotBytes/4, 1)) || (acctEntries > 0 && acctEntries >= max(d2AccountHotEntries/4, 1)) {
+			return ErrStorageBusy
+		}
+	}
+	return nil
+}
+
+func insertD2(ctx context.Context, tx pgx.Tx, owner, id, key string, start int64, body []byte) error {
 	if len(body) == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO d2_segments(resource_id,stream,lo,hi,body,digest)
- SELECT $1,$2,$3::bigint+i,$3::bigint+least(i+65536,octet_length($4::bytea)),chunk,sha256(chunk)
- FROM generate_series(0,octet_length($4::bytea)-1,65536) i CROSS JOIN LATERAL (SELECT substring($4::bytea from i+1 for 65536) AS chunk) c`, id, key, start, body)
+	_, err := tx.Exec(ctx, `INSERT INTO d2_segments(resource_id,stream,lo,hi,body,digest,owner_id)
+ SELECT $1,$2,$3::bigint+i,$3::bigint+least(i+65536,octet_length($4::bytea)),chunk,sha256(chunk),NULLIF($5,'')::uuid
+ FROM generate_series(0,octet_length($4::bytea)-1,65536) i CROSS JOIN LATERAL (SELECT substring($4::bytea from i+1 for 65536) AS chunk) c`, id, key, start, body, owner)
 	return err
 }
 
 // Rechunk the verified snapshot once. The prior object remains recoverable
 // through the same grace period used by offline migration.
-func adoptD2(ctx context.Context, tx pgx.Tx, id string, h *currentContent, body []byte) error {
+func adoptD2(ctx context.Context, tx pgx.Tx, owner, id string, h *currentContent, body []byte) error {
 	k := newRoot()
-	if err := publishBody(ctx, tx, id, k, body); err != nil {
+	if err := publishBody(ctx, tx, owner, id, k, body); err != nil {
 		return err
 	}
 	if err := redirectSnapshot(ctx, tx, h.Key, k); err != nil {

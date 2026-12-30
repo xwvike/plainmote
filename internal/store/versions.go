@@ -164,6 +164,18 @@ ON CONFLICT (key) DO UPDATE SET wait_owner = EXCLUDED.wait_owner
 	}
 }
 
+// SweepGarbage verifies and deletes blob_garbage entries that are currently
+// eligible at now (not_before IS NULL or <= now). Safe to call concurrently
+// with writers and periodic Prune.
+func (d *Store) SweepGarbage(ctx context.Context, now time.Time) (int64, error) {
+	conn, err := d.db.Acquire(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Release()
+	return d.retryGarbage(ctx, conn, now)
+}
+
 // retryGarbage only processes the keys it inspected. Every published key is
 // unique. After its originating writer finishes, an unreferenced key cannot
 // be published again. Object storage I/O can then run outside the SQL locks.
@@ -453,9 +465,15 @@ func (d *Store) restoreVersion(ctx context.Context, ownerID, resourceID string, 
 		}
 		if d2Key(source.ContentKey) {
 			plan := splice{source: source.ContentKey, size: source.ContentSize, tail: source.AppendBytes, at: source.ContentSize}
-			err = plan.publish(ctx, tx, resourceID, key)
+			err = plan.publish(ctx, tx, ownerID, resourceID, key)
 		} else {
-			err = publishBody(ctx, tx, resourceID, key, body)
+			if d2Key(key) {
+				n := int64(len(body))
+				if err := d2HotCheck(ctx, tx, ownerID, d2ChunkCount(n), n, false); err != nil {
+					return err
+				}
+			}
+			err = publishBody(ctx, tx, ownerID, resourceID, key, body)
 		}
 		if err != nil {
 			return err

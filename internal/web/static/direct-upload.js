@@ -61,6 +61,7 @@ export function xhrSend(method, url, body, { headers = {}, withCredentials = fal
         ok: xhr.status >= 200 && xhr.status < 300,
         responseText: xhr.responseText || "",
         responseURL: xhr.responseURL || "",
+        retryAfter: xhr.getResponseHeader("Retry-After") || "",
       });
     });
     xhr.addEventListener("error", () => reject(new TypeError("network error")));

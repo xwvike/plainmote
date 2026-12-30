@@ -41,9 +41,9 @@ func d2Eligible(typ, encoding string, body []byte) bool {
 	return len(body) > 0 && len(body) <= maxAppendDocument && TextLike(typ) && encoding == defaultTextEncoding && utf8.Valid(body)
 }
 
-func publishBody(ctx context.Context, tx pgx.Tx, id, key string, body []byte) error {
+func publishBody(ctx context.Context, tx pgx.Tx, owner, id, key string, body []byte) error {
 	if d2Key(key) {
-		return (splice{insert: body}).publish(ctx, tx, id, key)
+		return (splice{insert: body}).publish(ctx, tx, owner, id, key)
 	}
 	if !inlineKey(key) {
 		return nil

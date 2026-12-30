@@ -353,6 +353,14 @@ func (d *Store) RevokeMCPLinks(ctx context.Context, owner, resource string, targ
 		if err := checkProjectTx(ctx, tx, owner, resource); err != nil {
 			return err
 		}
+		var encrypted bool
+		if err := tx.QueryRow(ctx, `SELECT sealed_key IS NOT NULL OR content_type IN ($2,$3) FROM resources WHERE id=$1`,
+			resource, SealedContentType, EncryptedContentType).Scan(&encrypted); err != nil {
+			return translateNotFound(err)
+		}
+		if encrypted {
+			return ErrEncryptedResource
+		}
 		if target != nil {
 			query := `SELECT id FROM links WHERE resource_id=$1 AND id=$2`
 			arg := *target

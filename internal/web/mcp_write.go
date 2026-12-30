@@ -214,6 +214,9 @@ var mcpShareTools = []*mcpTool{
 // mcpStoreProblem turns what the store refused into words a model can act
 // on. Anything else is the service failing, and is returned as an error.
 func mcpStoreProblem(err error) (mcpOutcome, error) {
+	if errors.Is(err, store.ErrStorageBusy) {
+		return mcpProblem("rate_limited: Temporary storage write backlog; retry shortly.")
+	}
 	if errors.Is(err, store.ErrQuotaExceeded) {
 		return mcpProblem("content_too_large: %s", localizePageError("en", err.Error()))
 	}
@@ -682,9 +685,15 @@ func (a *App) mcpUnshareResource(x mcpExchange, args json.RawMessage) (mcpOutcom
 	if err != nil || problem != "" {
 		return mcpOutcome{problem: problem}, err
 	}
+	if mcpEncrypted(resource) {
+		return mcpProblem("encrypted_resource: This resource is end-to-end encrypted. Its share links can only be managed in the browser.")
+	}
 	id, count, err := a.db.RevokeMCPLinks(x.r.Context(), x.user.ID, resource.ID, target)
 	if errors.Is(err, store.ErrNotFound) {
 		return mcpProblem("not_found: No matching share link.")
+	}
+	if errors.Is(err, store.ErrEncryptedResource) {
+		return mcpProblem("encrypted_resource: This resource is end-to-end encrypted. Its share links can only be managed in the browser.")
 	}
 	if err != nil {
 		return mcpOutcome{}, err
