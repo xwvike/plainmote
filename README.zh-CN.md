@@ -10,7 +10,7 @@ PlainMote 是一个可自托管的文件管理与分享服务。在浏览器里�
 
 [在线体验](https://plainmote.link/zh-cn/) · [自部署](docs/deployment.zh-CN.md) · [连接 AI 应用](docs/mcp.zh-CN.md)
 
-[![观看 18 秒演示](docs/media/plainmote-promo-zh-cn-poster.png)](docs/media/plainmote-promo-zh-cn.mp4)
+https://github.com/user-attachments/assets/a57f9e54-5d94-4fdf-bfb7-1091034310eb
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/files-zh-cn-dark.png">
@@ -145,7 +145,7 @@ internal/store/      PostgreSQL schema 与业务约束
 internal/upstream/   从公网地址读取 MCP 客户端元数据文档
 internal/web/        路由、页面、静态资源与公开分发
 tools/               编辑器 bundle 与加密测试
-docs/                部署、管理、分享链接和 MCP 文档，以及截图和演示视频
+docs/                部署、管理、分享链接和 MCP 文档，以及截图
 ```
 
 ## 许可证
