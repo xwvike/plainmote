@@ -49,8 +49,8 @@ func newRequestLimits(maxContent int64) *requestLimits {
 		mcpDeletes:      newWindowLimiter(30, time.Hour),
 		pastes:          newWindowLimiter(120, time.Hour),
 		pasteBytes:      newWindowLimiter(256<<20, 24*time.Hour),
-		stageConc:  newConcurrencyLimiter(2),
-		stageGuard: newConversionStageLimiter(3, 2, 6, 12, 10*time.Minute, stageByteBudget, 15*time.Second),
+		stageConc:       newConcurrencyLimiter(2),
+		stageGuard:      newConversionStageLimiter(3, 2, 6, 12, 10*time.Minute, stageByteBudget, 15*time.Second),
 	}
 }
 
@@ -59,6 +59,10 @@ func newRequestLimits(maxContent int64) *requestLimits {
 // Refused calls mutate no counters.
 func (r *requestLimits) allowConversionStage(userID, resourceID, action, batch string, version, size int, now time.Time) (bool, time.Duration) {
 	return r.stageGuard.allow(userID, resourceID, action, batch, version, size, now)
+}
+
+type conversionKey struct {
+	user, resource, action string
 }
 
 type conversionProgress struct {
@@ -79,6 +83,7 @@ type conversionProgress struct {
 type conversionStageLimiter struct {
 	mu           sync.Mutex
 	maxKeys      int
+	maxPerUser   int
 	batchLimit   int // max distinct batches per (user, resource, action) per repeatWindow
 	repeatLimit  int // max non-monotonic/repeated stages per (user, resource, action) per repeatWindow
 	restartLimit int // max batch restarts (2nd+ batch) per user per repeatWindow
@@ -87,7 +92,8 @@ type conversionStageLimiter struct {
 	byteLimit    int
 	byteWindow   time.Duration
 
-	progress   map[string]*conversionProgress
+	progress   map[conversionKey]*conversionProgress
+	perUser    map[string]int
 	restarts   map[string]*windowCount
 	overwrites map[string]*windowCount
 	bytes      map[string]*windowCount
@@ -97,6 +103,7 @@ type conversionStageLimiter struct {
 func newConversionStageLimiter(batchLimit, repeatLimit, restartLimit, overwriteLimit int, repeatWindow time.Duration, byteLimit int, byteWindow time.Duration) *conversionStageLimiter {
 	return &conversionStageLimiter{
 		maxKeys:      10000,
+		maxPerUser:   1000, // At most 10% of progress slots, independent of history length.
 		batchLimit:   batchLimit,
 		repeatLimit:  repeatLimit,
 		restartLimit: restartLimit,
@@ -104,11 +111,31 @@ func newConversionStageLimiter(batchLimit, repeatLimit, restartLimit, overwriteL
 		repeatWindow: repeatWindow,
 		byteLimit:    byteLimit,
 		byteWindow:   byteWindow,
-		progress:     map[string]*conversionProgress{},
+		progress:     map[conversionKey]*conversionProgress{},
+		perUser:      map[string]int{},
 		restarts:     map[string]*windowCount{},
 		overwrites:   map[string]*windowCount{},
 		bytes:        map[string]*windowCount{},
 	}
+}
+
+// Check the short byte window before database reads without reserving a slot.
+// Concurrent uploads must still pass the same check at admission.
+func (c *conversionStageLimiter) byteRetry(userID string, size int, now time.Time) time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.byteRetryLocked(userID, size, now)
+}
+
+func (c *conversionStageLimiter) byteRetryLocked(userID string, size int, now time.Time) time.Duration {
+	b := activeCount(c.bytes, userID, c.byteWindow, now)
+	if b != nil && b.count+size > c.byteLimit {
+		return max(b.since.Add(c.byteWindow).Sub(now), time.Second)
+	}
+	if size > c.byteLimit {
+		return c.byteWindow
+	}
+	return 0
 }
 
 func (c *conversionStageLimiter) allow(userID, resourceID, action, batch string, version, size int, now time.Time) (bool, time.Duration) {
@@ -118,10 +145,10 @@ func (c *conversionStageLimiter) allow(userID, resourceID, action, batch string,
 		c.sweepExpiredLocked(now)
 	}
 
-	pKey := userID + ":" + resourceID + ":" + action
+	pKey := conversionKey{userID, resourceID, action}
 	p := c.progress[pKey]
 	if p != nil && now.Sub(p.since) >= c.repeatWindow {
-		delete(c.progress, pKey)
+		c.dropProgressLocked(pKey)
 		p = nil
 	}
 
@@ -151,28 +178,37 @@ func (c *conversionStageLimiter) allow(userID, resourceID, action, batch string,
 			return false, max(o.since.Add(c.repeatWindow).Sub(now), time.Second)
 		}
 	}
-	b := activeCount(c.bytes, userID, c.byteWindow, now)
-	if (b != nil && b.count+size > c.byteLimit) || (b == nil && size > c.byteLimit) {
-		if b != nil {
-			return false, max(b.since.Add(c.byteWindow).Sub(now), time.Second)
-		}
-		return false, c.byteWindow
+	if retry := c.byteRetryLocked(userID, size, now); retry > 0 {
+		return false, retry
 	}
+	b := c.bytes[userID]
 
 	// 2. Enforce fail-closed map capacity before mutating any map: sweep
 	//    expired entries once, never evict active in-window entries.
 	needsCapacity := func(sizeNow int, exists bool) bool {
 		return !exists && sizeNow >= c.maxKeys
 	}
-	if needsCapacity(len(c.progress), p != nil) ||
-		needsCapacity(len(c.bytes), b != nil) ||
-		(isRestart && needsCapacity(len(c.restarts), activeCount(c.restarts, userID, c.repeatWindow, now) != nil)) ||
-		(isRepeat && needsCapacity(len(c.overwrites), activeCount(c.overwrites, userID, c.repeatWindow, now) != nil)) {
-		c.sweepExpiredLocked(now)
-		if needsCapacity(len(c.progress), p != nil) ||
+	full := func() bool {
+		return (p == nil && c.perUser[userID] >= c.maxPerUser) ||
+			needsCapacity(len(c.progress), p != nil) ||
 			needsCapacity(len(c.bytes), b != nil) ||
-			(isRestart && needsCapacity(len(c.restarts), activeCount(c.restarts, userID, c.repeatWindow, now) != nil)) ||
-			(isRepeat && needsCapacity(len(c.overwrites), activeCount(c.overwrites, userID, c.repeatWindow, now) != nil)) {
+			(isRestart && needsCapacity(len(c.restarts), c.restarts[userID] != nil)) ||
+			(isRepeat && needsCapacity(len(c.overwrites), c.overwrites[userID] != nil))
+	}
+	if full() {
+		c.sweepExpiredLocked(now)
+		if p == nil && (c.perUser[userID] >= c.maxPerUser || len(c.progress) >= c.maxKeys) {
+			// A slot only opens when a record expires. At the account limit,
+			// another user's earlier expiry cannot help this request.
+			wait := c.repeatWindow
+			for key, entry := range c.progress {
+				if key.user == userID || c.perUser[userID] < c.maxPerUser {
+					wait = min(wait, entry.since.Add(c.repeatWindow).Sub(now))
+				}
+			}
+			return false, max(wait, time.Second)
+		}
+		if full() {
 			return false, 5 * time.Second
 		}
 	}
@@ -186,6 +222,7 @@ func (c *conversionStageLimiter) allow(userID, resourceID, action, batch string,
 
 	switch {
 	case p == nil:
+		c.perUser[userID]++
 		c.progress[pKey] = &conversionProgress{
 			since: now, batch: batch, low: version, high: version, batches: 1,
 		}
@@ -208,11 +245,19 @@ func (c *conversionStageLimiter) allow(userID, resourceID, action, batch string,
 	return true, 0
 }
 
+func (c *conversionStageLimiter) dropProgressLocked(key conversionKey) {
+	delete(c.progress, key)
+	c.perUser[key.user]--
+	if c.perUser[key.user] == 0 {
+		delete(c.perUser, key.user)
+	}
+}
+
 func (c *conversionStageLimiter) sweepExpiredLocked(now time.Time) {
 	c.swept = now
 	for k, e := range c.progress {
 		if now.Sub(e.since) >= c.repeatWindow {
-			delete(c.progress, k)
+			c.dropProgressLocked(k)
 		}
 	}
 	for k, e := range c.restarts {

@@ -220,6 +220,15 @@ func (a *App) handleSealedCreate(w http.ResponseWriter, r *http.Request, user Us
 	a.writeJSON(w, http.StatusCreated, map[string]string{"location": appendModalParam("/resources/"+resource.ID+"?created=1", modalModeFromRequest(r))})
 }
 
+var errStageLimited = errors.New("conversion stage rate limited")
+
+func (a *App) stageLimited(w http.ResponseWriter, r *http.Request, retry time.Duration) {
+	secs := min(max(int((retry+time.Second-1)/time.Second), 1), 600)
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	msg := fmt.Sprintf(translate(requestLanguage(r).Locale, "seal_rate_limited"), secs)
+	a.keyringFail(w, http.StatusTooManyRequests, "rate_limited", msg)
+}
+
 func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user User, sessionID, resourceID string) {
 	if !a.readSealedForm(w, r, sessionID) {
 		return
@@ -275,9 +284,7 @@ func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user Us
 		err = a.db.AbortConversion(r.Context(), user.ID, resourceID, r.FormValue("batch"))
 	case "stage_seal", "stage_unseal":
 		if !a.limits.stageConc.acquire(user.ID) {
-			w.Header().Set("Retry-After", "2")
-			msg := fmt.Sprintf(translate(requestLanguage(r).Locale, "seal_rate_limited"), 2)
-			a.keyringFail(w, http.StatusTooManyRequests, "rate_limited", msg)
+			a.stageLimited(w, r, 2*time.Second)
 			return
 		}
 		defer a.limits.stageConc.release(user.ID)
@@ -289,19 +296,30 @@ func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user Us
 		action := r.FormValue("action")
 		batch := r.FormValue("batch")
 		number := versionNumber(r.FormValue("number"))
-		if number > 0 && number < base && uuid.Validate(batch) == nil {
-			if ok, retry := a.limits.allowConversionStage(user.ID, resourceID, action, batch, number, len(content), time.Now().UTC()); !ok {
-				secs := max(int((retry+time.Second-1)/time.Second), 1)
-				if secs > 600 {
-					secs = 600
-				}
-				w.Header().Set("Retry-After", strconv.Itoa(secs))
-				msg := fmt.Sprintf(translate(requestLanguage(r).Locale, "seal_rate_limited"), secs)
-				a.keyringFail(w, http.StatusTooManyRequests, "rate_limited", msg)
-				return
-			}
+		retry := a.limits.stageGuard.byteRetry(user.ID, len(content), time.Now().UTC())
+		if retry > 0 {
+			a.stageLimited(w, r, retry)
+			return
 		}
-		err = a.db.StageConversion(r.Context(), user.ID, resourceID, batch, base, number, action == "stage_seal", content, base64Field(r, "meta"), strings.TrimSpace(r.FormValue("filename")))
+		gate := func(id string) error {
+			// Use the same UUID identity as the validated database rows.
+			batchID, err := uuid.Parse(batch)
+			if err != nil {
+				return err
+			}
+			var ok bool
+			ok, retry = a.limits.allowConversionStage(user.ID, id, action, batchID.String(), number, len(content), time.Now().UTC())
+			if !ok {
+				return errStageLimited
+			}
+			return nil
+		}
+		err = a.db.StageConversionWithGate(r.Context(), user.ID, resourceID, batch, base, number, action == "stage_seal",
+			content, base64Field(r, "meta"), strings.TrimSpace(r.FormValue("filename")), gate)
+		if errors.Is(err, errStageLimited) {
+			a.stageLimited(w, r, retry)
+			return
+		}
 	case "seal":
 		versions := map[int]store.SealedPart{}
 		for _, number := range versionNumbers(r) {

@@ -17,6 +17,13 @@ import (
 // published bytes. Only one candidate per version can be pending. A newer
 // attempt invalidates the older batch and queues its object for cleanup.
 func (d *Store) StageConversion(ctx context.Context, owner, id, batch string, base, number int, sealing bool, body, meta []byte, filename string) error {
+	return d.StageConversionWithGate(ctx, owner, id, batch, base, number, sealing, body, meta, filename, nil)
+}
+
+// StageConversionWithGate checks admission after validating the owner, source
+// version and payload, before reserving or uploading an object. The gate gets
+// the canonical resource ID. Publication still rechecks the source under lock.
+func (d *Store) StageConversionWithGate(ctx context.Context, owner, id, batch string, base, number int, sealing bool, body, meta []byte, filename string, gate func(resourceID string) error) error {
 	if !validUUIDs(batch) || number <= 0 || number >= base || base > 1<<31-1 {
 		return errSealedShape
 	}
@@ -48,6 +55,11 @@ func (d *Store) StageConversion(ctx context.Context, owner, id, batch string, ba
 	// one-byte historical version into an arbitrary large staging slot.
 	if int64(len(body)) > 4*v.ContentSize+sealedHeaderBytes {
 		return errSealedShape
+	}
+	if gate != nil {
+		if err := gate(r.ID); err != nil {
+			return err
+		}
 	}
 	key, digest, err := d.uploadConversion(ctx, id, body)
 	if err != nil {

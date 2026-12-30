@@ -354,6 +354,58 @@ func TestStagedHistoryConversion(t *testing.T) {
 	}
 }
 
+func TestInvalidStagesDoNotReserveProgress(t *testing.T) {
+	db, alice, stale := testDatabaseWithOptions(t, store.Options{D2: true})
+	ctx := t.Context()
+	bob, err := db.UpsertUser(ctx, "224", "bob", "Bob", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := db.CreateResource(ctx, bob.ID, "valid", "valid.txt", []byte("hello world"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.AppendResource(ctx, bob.ID, doc.ID, uuid.NewString(), []byte("!"), 1024); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DeleteResource(ctx, alice.ID, stale.ID); err != nil {
+		t.Fatal(err)
+	}
+	a, b := newVersionClient(t, db, alice), newVersionClient(t, db, bob)
+	b.app = a.app // Two independent sessions on the same server.
+	g := a.app.limits.stageGuard
+	g.maxKeys = 1
+	stage := func(c *versionClient, id, base string, body []byte) int {
+		res := c.sealedPost("/resources/"+id+"/sealed", map[string]string{
+			"action": "stage_seal", "base_version": base, "number": "1",
+			"batch": uuid.NewString(), "meta": b64(fakeSealed("PMm1", 1, 40)),
+		}, map[string][]byte{"content": body})
+		return res.Code
+	}
+	valid := fakeSealed("PMr1", 1, 38)
+	if got := stage(a, stale.ID, "2", valid); got != http.StatusNotFound {
+		t.Fatalf("deleted resource: %d", got)
+	}
+	if got := stage(a, doc.ID, "2", valid); got != http.StatusNotFound {
+		t.Fatalf("another owner's resource: %d", got)
+	}
+	if got := stage(b, doc.ID, "3", valid); got != http.StatusBadRequest {
+		t.Fatalf("stale base: %d", got)
+	}
+	if got := stage(b, doc.ID, "2", []byte("invalid")); got != http.StatusBadRequest {
+		t.Fatalf("invalid body: %d", got)
+	}
+	if len(g.progress)+len(g.bytes)+len(g.overwrites)+len(g.restarts) != 0 {
+		t.Fatal("invalid submissions consumed conversion budgets")
+	}
+	if got := stage(b, doc.ID, "2", valid); got != http.StatusOK {
+		t.Fatalf("valid conversion after stale submissions: %d", got)
+	}
+	if len(g.progress) != 1 || g.bytes[bob.ID].count != len(valid) {
+		t.Fatal("valid conversion was not charged exactly once")
+	}
+}
+
 func TestStagedHistoryRateLimitsAndRetry(t *testing.T) {
 	db, u, r := testDatabase(t)
 	ctx := t.Context()

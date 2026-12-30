@@ -237,6 +237,41 @@ func TestConversionStageLimiter(t *testing.T) {
 	limits.stageConc.release("u2")
 }
 
+func TestConversionAccountCapacity(t *testing.T) {
+	g := newRequestLimits(10 << 20).stageGuard
+	g.maxKeys, g.maxPerUser = 3, 2
+	now := time.Now()
+	stage := func(user, resource string, version int, want bool) {
+		t.Helper()
+		ok, retry := g.allow(user, resource, "stage_seal", "batch", version, 10, now)
+		if ok != want || (!ok && retry <= 0) {
+			t.Fatalf("%s/%s v%d: allowed=%v retry=%s", user, resource, version, ok, retry)
+		}
+	}
+	stage("a", "first", 2, true)
+	now = now.Add(time.Second)
+	stage("a", "second", 2, true)
+	stage("a", "third", 2, false)
+	stage("b", "other", 2, true)
+	stage("a", "second", 1, true)
+	if ok, retry := g.allow("a", "third", "stage_seal", "batch", 2, 10, now); ok || retry != g.repeatWindow-time.Second {
+		t.Fatalf("account should wait for its first slot to expire: allowed=%v retry=%s", ok, retry)
+	}
+	if g.bytes["a"].count != 30 || g.perUser["a"] != 2 || g.perUser["b"] != 1 {
+		t.Fatal("rejection charged bytes or an existing batch consumed another slot")
+	}
+	// Expire only the first slot. Its replacement must not evict either owner.
+	now = now.Add(g.repeatWindow - time.Second)
+	stage("a", "third", 2, true)
+	stage("a", "fourth", 2, false)
+	stage("b", "other", 1, true)
+	now = now.Add(g.repeatWindow)
+	stage("c", "new", 2, true)
+	if len(g.perUser) != 1 || g.perUser["c"] != 1 || len(g.progress) != 1 {
+		t.Fatal("expired progress left stale account counts")
+	}
+}
+
 func TestAddressKey(t *testing.T) {
 	for ip, want := range map[string]string{
 		"203.0.113.7":               "203.0.113.7",

@@ -25,6 +25,32 @@ func fakeBlob(magic string, n int) []byte {
 	return append([]byte(magic), bytes.Repeat([]byte{1}, n)...)
 }
 
+func TestConversionGateBeforeUpload(t *testing.T) {
+	d, u, r := testDatabase(t)
+	ctx := t.Context()
+	if _, err := d.SaveResource(ctx, u.ID, r.ID, ResourceEdit{Name: r.Name, Filename: r.Filename, Content: []byte("second version")}); err != nil {
+		t.Fatal(err)
+	}
+	blobs := &toggleFailBlobs{memoryBlobs: d.blobs.(*memoryBlobs)}
+	d.blobs = blobs
+	refused := errors.New("stage refused")
+	gate := func(id string) error {
+		if id != r.ID {
+			t.Fatalf("unexpected resource ID %q", id)
+		}
+		return refused
+	}
+	part := sealedPart(1)
+	err := d.StageConversionWithGate(ctx, u.ID, r.ID, uuid.NewString(), 2, 1, true, part.Content, part.Meta, "", gate)
+	if !errors.Is(err, refused) || blobs.puts.Load() != 0 {
+		t.Fatalf("rejected stage: err=%v uploads=%d", err, blobs.puts.Load())
+	}
+	var parts int
+	if err := d.db.QueryRow(ctx, "SELECT count(*) FROM conversion_parts WHERE resource_id=$1", r.ID).Scan(&parts); err != nil || parts != 0 {
+		t.Fatalf("rejected stage left %d parts: %v", parts, err)
+	}
+}
+
 func TestSealedResourceLifecycle(t *testing.T) {
 	db, user, _ := testDatabase(t)
 	ctx := context.Background()
