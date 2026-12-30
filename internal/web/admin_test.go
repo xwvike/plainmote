@@ -502,3 +502,33 @@ func checkStorageEndpoints(t *testing.T, opts store.Options, wantObjects float64
 		t.Fatalf("scan: %d %s", status, body)
 	}
 }
+
+func TestAdminStorageDiagnostics(t *testing.T) {
+	db, user, r := testDatabaseWithOptions(t, store.Options{D2: true})
+	client := newAdminClient(t, db)
+	guard := client.app.limits.stageGuard
+	now := time.Now()
+	guard.maxPerUser = 1
+	for i := 0; i < guard.repeatLimit+2; i++ {
+		guard.allow(user.ID, r.ID, "seal", "private-batch", 1, 1, now)
+	}
+	guard.allow(user.ID, "another", "seal", "private-batch", 1, 1, now)
+	guard.byteRetry(user.ID, guard.byteLimit+1, now)
+	_, err := db.Prune(t.Context(), time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, overview, body := client.call(http.MethodGet, "/_admin/v1/overview", nil)
+	if status != 200 || strings.Contains(body, user.ID) || strings.Contains(body, r.ID) || strings.Contains(body, "private-batch") || strings.Contains(body, r.ContentKey) {
+		t.Fatalf("unexpected overview %d %s", status, body)
+	}
+	denied := overview["stage_denials"].(map[string]any)
+	if denied["slots"] != float64(1) || denied["bytes"] != float64(1) || denied["repeat"] != float64(1) || denied["concurrency"] != float64(0) || overview["cleanup"] == nil || overview["prune"].(map[string]any)["trashed"] != float64(0) {
+		t.Fatal(body)
+	}
+	status, detail, _ := client.call(http.MethodGet, "/_admin/v1/users/"+user.ID, nil)
+	s := detail["storage"].(map[string]any)
+	if status != 200 || s["quota_bytes"] != float64(10) || s["reserved_bytes"] != float64(0) {
+		t.Fatal(detail)
+	}
+}

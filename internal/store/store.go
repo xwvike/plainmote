@@ -29,13 +29,14 @@ type Store struct {
 	pruneMu   sync.Mutex
 	pruneAt   time.Time
 	pruneLast PruneResult
+	metrics   storageMetrics
 
 	// Coalesced background sweeper for newly eligible blob_garbage rows
 	// (e.g. retired plaintext history after sealing or superseded staging).
-	gcCtx     context.Context
-	gcCancel  context.CancelFunc
-	gcWG      sync.WaitGroup
-	gcMu      sync.Mutex
+	gcCtx       context.Context
+	gcCancel    context.CancelFunc
+	gcWG        sync.WaitGroup
+	gcMu        sync.Mutex
 	gcWake      chan struct{}
 	gcDelayed   *time.Timer
 	gcNextAt    time.Time

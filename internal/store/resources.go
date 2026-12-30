@@ -188,7 +188,7 @@ func (d *Store) createResourceInternal(ctx context.Context, ownerID, folderID, f
 		}
 		if d2Key(resource.ContentKey) {
 			n := int64(len(input.Content))
-			if err := d2HotCheck(ctx, tx, ownerID, d2ChunkCount(n), n, false); err != nil {
+			if err := d.checkWritePressure(ctx, tx, ownerID, d2ChunkCount(n), n, false); err != nil {
 				return err
 			}
 		}
@@ -867,14 +867,14 @@ func (d *Store) saveResource(ctx context.Context, ownerID, id string, current Re
 					return &VersionConflict{Current: locked.Version, At: locked.VersionAt}
 				}
 				n := int64(len(change.insert))
-				if err := d2HotCheck(ctx, tx, ownerID, d2ChunkCount(n), n, edit.share != nil); err != nil {
+				if err := d.checkWritePressure(ctx, tx, ownerID, d2ChunkCount(n), n, edit.share != nil); err != nil {
 					return err
 				}
 				err = change.publish(ctx, tx, ownerID, id, nextKey)
 			} else {
 				if d2Key(nextKey) {
 					n := int64(len(input.Content))
-					if err := d2HotCheck(ctx, tx, ownerID, d2ChunkCount(n), n, edit.share != nil); err != nil {
+					if err := d.checkWritePressure(ctx, tx, ownerID, d2ChunkCount(n), n, edit.share != nil); err != nil {
 						return err
 					}
 				}

@@ -26,7 +26,7 @@ func (d *Store) packD2Excluding(ctx context.Context, exclude []string) (string, 
 	normalCutoff := now.Add(-d2PackNormalCooldown)
 	fastCutoff := now.Add(-d2PackFastCooldown)
 	ageCutoff := now.Add(-24 * time.Hour)
-	globalPressured := globalBytes >= d2GlobalHotBytes/2 || globalEntries >= d2GlobalHotEntries/2
+	globalPressured := d2Pressured(globalEntries, globalBytes)
 	globalElevated := globalPressured || globalBytes >= d2GlobalHotBytes/4 || globalEntries >= d2GlobalHotEntries/4
 	// Under elevated deployment backlog, shorten the coalescing wait so
 	// archival catches up before backpressure triggers.
@@ -359,7 +359,11 @@ func clearD2(ctx context.Context, tx pgx.Tx, id string) (int64, error) {
 	return packs, nil
 }
 
-func (d *Store) MaintainD2(ctx context.Context) (int64, error) {
+func (d *Store) MaintainD2(ctx context.Context) (packed int64, passErr error) {
+	started := time.Now()
+	// Only keep IDs for this bounded pass. The overview receives counts.
+	var files map[string]struct{}
+	defer func() { d.metrics.finishPass(started, len(files), packed, passErr) }()
 	parent := ctx
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
@@ -397,6 +401,12 @@ func (d *Store) MaintainD2(ctx context.Context) (int64, error) {
 		}
 		seen = append(seen, id)
 		roundBytes += n
+		if n > 0 {
+			if files == nil {
+				files = make(map[string]struct{})
+			}
+			files[id] = struct{}{}
+		}
 		total += n
 	}
 	return total, errors.Join(gcErr, packErr)

@@ -137,8 +137,21 @@ func d2ChunkCount(n int64) int64 {
 	return (n + 65535) / 65536
 }
 
+func d2Pressured(entries, bytes int64) bool {
+	return bytes >= d2GlobalHotBytes/2 || entries >= d2GlobalHotEntries/2
+}
+
+// Count write admission failures, excluding background migration attempts.
+func (d *Store) checkWritePressure(ctx context.Context, tx pgx.Tx, owner string, entries, size int64, share bool) error {
+	err := d2HotCheck(ctx, tx, owner, entries, size, share)
+	if errors.Is(err, ErrStorageBusy) {
+		d.metrics.rejected.Add(1)
+	}
+	return err
+}
+
 // d2HotCheck enforces atomic O(1) backpressure on unarchived hot D2 segments
-// before new user/agent/share writes land in PostgreSQL. Locking '' then owner
+// before new user/agent/share writes land in PostgreSQL. Locking global then owner
 // FOR UPDATE serializes concurrent cross-account writes against the global
 // ceiling in the same canonical order used by d2_hot_usage triggers.
 func d2HotCheck(ctx context.Context, tx pgx.Tx, owner string, addEntries, addBytes int64, externalShare bool) error {
@@ -178,7 +191,7 @@ func d2HotCheck(ctx context.Context, tx pgx.Tx, owner string, addEntries, addByt
 	}
 	// Under elevated global backlog (>=50%), shed load from external share
 	// writers and already-heavy accounts first before exhausting the pool.
-	elevated := globalBytes >= d2GlobalHotBytes/2 || globalEntries >= d2GlobalHotEntries/2
+	elevated := d2Pressured(globalEntries, globalBytes)
 	if elevated {
 		if externalShare && ((acctBytes > 0 && acctBytes >= max(d2AccountHotBytes/8, 1)) || globalBytes >= (d2GlobalHotBytes*3)/4) {
 			return ErrStorageBusy

@@ -2,6 +2,7 @@ package web
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"plainmote/internal/store"
@@ -81,6 +82,9 @@ type conversionProgress struct {
 // expired entries to reclaim, new keys fail closed instead of evicting active
 // budgets or skipping accounting.
 type conversionStageLimiter struct {
+	// Count denials only. Retain no extra per-user state for reporting.
+	concurrencyDenied, repeatDenied, bytesDenied, slotsDenied atomic.Int64
+
 	mu           sync.Mutex
 	maxKeys      int
 	maxPerUser   int
@@ -124,7 +128,11 @@ func newConversionStageLimiter(batchLimit, repeatLimit, restartLimit, overwriteL
 func (c *conversionStageLimiter) byteRetry(userID string, size int, now time.Time) time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.byteRetryLocked(userID, size, now)
+	retry := c.byteRetryLocked(userID, size, now)
+	if retry > 0 {
+		c.bytesDenied.Add(1)
+	}
+	return retry
 }
 
 func (c *conversionStageLimiter) byteRetryLocked(userID string, size int, now time.Time) time.Duration {
@@ -164,21 +172,26 @@ func (c *conversionStageLimiter) allow(userID, resourceID, action, batch string,
 	// 1. Validate all budgets before mutating any state.
 	if isRestart {
 		if p.batches >= c.batchLimit {
+			c.repeatDenied.Add(1)
 			return false, max(p.since.Add(c.repeatWindow).Sub(now), time.Second)
 		}
 		if r := activeCount(c.restarts, userID, c.repeatWindow, now); r != nil && r.count >= c.restartLimit {
+			c.repeatDenied.Add(1)
 			return false, max(r.since.Add(c.repeatWindow).Sub(now), time.Second)
 		}
 	}
 	if isRepeat {
 		if p.repeats >= c.repeatLimit {
+			c.repeatDenied.Add(1)
 			return false, max(p.since.Add(c.repeatWindow).Sub(now), time.Second)
 		}
 		if o := activeCount(c.overwrites, userID, c.repeatWindow, now); o != nil && o.count >= c.overwriteLim {
+			c.repeatDenied.Add(1)
 			return false, max(o.since.Add(c.repeatWindow).Sub(now), time.Second)
 		}
 	}
 	if retry := c.byteRetryLocked(userID, size, now); retry > 0 {
+		c.bytesDenied.Add(1)
 		return false, retry
 	}
 	b := c.bytes[userID]
@@ -206,9 +219,11 @@ func (c *conversionStageLimiter) allow(userID, resourceID, action, batch string,
 					wait = min(wait, entry.since.Add(c.repeatWindow).Sub(now))
 				}
 			}
+			c.slotsDenied.Add(1)
 			return false, max(wait, time.Second)
 		}
 		if full() {
+			c.slotsDenied.Add(1)
 			return false, 5 * time.Second
 		}
 	}

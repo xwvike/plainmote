@@ -469,7 +469,7 @@ func (d *Store) restoreVersion(ctx context.Context, ownerID, resourceID string, 
 		} else {
 			if d2Key(key) {
 				n := int64(len(body))
-				if err := d2HotCheck(ctx, tx, ownerID, d2ChunkCount(n), n, false); err != nil {
+				if err := d.checkWritePressure(ctx, tx, ownerID, d2ChunkCount(n), n, false); err != nil {
 					return err
 				}
 			}

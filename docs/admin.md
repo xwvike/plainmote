@@ -181,7 +181,9 @@ An authenticated request that fails receives `{"error": "<code>", "message": "<d
 | `resources` | integer | Number of resources |
 | `resources_limit` | integer | Resource limit |
 | `live_links` | integer | Number of live share links |
-| `storage.current_bytes` | integer | Storage used by current content |
+| `storage.current_bytes` | integer | Registered current content, including expired resources awaiting cleanup |
+| `storage.quota_bytes` | integer | Current content charged to quota, including trash and excluding expired resources |
+| `storage.reserved_bytes` | integer | Active, uncommitted direct upload reservations |
 | `storage.history_bytes` | integer | Logical bytes across earlier versions, excluded from quota |
 | `storage.limit_bytes` | integer | Storage limit |
 | `plans` | array | Account details only: active plans, described below |
@@ -290,15 +292,30 @@ No endpoint returns a share link's token or address.
   "storage_capabilities": { "r2_analytics": true, "reconcile": true },
   "health": { "database": "ok", "object_storage": "ok" },
   "users": { "total": 12, "suspended": 0, "signed_in_last_30d": 7, "master_password": 3 },
-  "d2": { "enabled": true, "heads": 10, "hot_bytes": 1024, "pack_count": 2, "pack_bytes": 65536, "gc_pending": 0, "database_bytes": 1048576 },
+  "d2": {
+    "enabled": true, "heads": 10, "hot_bytes": 1024, "pack_count": 2, "pack_bytes": 65536,
+    "gc_pending": 0, "database_bytes": 1048576,
+    "pressure": {
+      "hot_entries": 4, "oldest_hot_at": "2026-10-03T04:01:00Z",
+      "global_bytes": 134217728, "global_entries": 200000, "account_bytes": 33554432,
+      "account_entries": 50000, "elevated": false, "high_accounts": 0, "backoff": 0, "rejected": 0
+    },
+    "maintenance": {
+      "last_run_at": "2026-10-03T04:03:00Z", "duration_ms": 9, "failed": false, "failures": 0,
+      "last_success_at": "2026-10-03T04:03:00Z", "last_pack_at": "2026-10-03T04:00:00Z",
+      "packed_files": 1, "packed_bytes": 32768
+    }
+  },
+  "cleanup": { "candidates": 4, "due": 1, "expired_uploads": 2, "stage_failures": 0, "stage_released": 0 },
+  "stage_denials": { "concurrency": 0, "repeat": 0, "bytes": 0, "slots": 0 },
   "resources": { "total": 84, "taken_down": 0, "current_bytes": 5996544, "history_bytes": 8540160, "history_versions": 41, "quick_shares": 5, "encrypted": 9 },
   "links": { "live": 51, "ended_last_7d": 9 },
   "access": {
     "last_24h": { "success": 120, "expired": 3, "exhausted": 1, "revoked": 0, "taken_down": 0, "suspended": 0 },
     "last_7d": { "success": 902, "expired": 17, "exhausted": 4, "revoked": 2, "taken_down": 0, "suspended": 0 }
   },
-  "anonymous": { "live_pastes": 6, "bytes": 81920, "limit_bytes": 21474836480 },
-  "prune": { "last_run_at": "2026-10-03T04:00:00Z", "access_logs": 0, "sessions": 2, "pastes": 1, "versions": 0 }
+  "anonymous": { "live_pastes": 6, "bytes": 81920, "quota_bytes": 81920, "reserved_bytes": 0, "limit_bytes": 21474836480 },
+  "prune": { "last_run_at": "2026-10-03T04:00:00Z", "access_logs": 0, "sessions": 2, "pastes": 1, "versions": 0, "trashed": 2 }
 }
 ```
 
@@ -307,8 +324,19 @@ Zero history count and retention settings mean no automatic trimming. Logical `h
 - `health`: the status of the database and object storage, `ok` or `error`; `unknown` when the object storage cannot be checked. Object storage is checked with a single metadata request on the bucket, without reading any object.
 - `access`: accesses through share links in the last 24 hours and 7 days, by result. Repeated refusals that were merged into one record are counted individually.
 - `users.master_password`: accounts that have set a master password. `resources.quick_shares`: signed-in quick shares not yet kept, which `resources.total` includes; `resources.encrypted`: end-to-end encrypted resources, quick shares among them.
-- `anonymous`: the number of live quick shares made without signing in, the storage they use and the anonymous allowance. Signed-in users' quick shares count toward their own accounts.
+- `anonymous`: registered anonymous shares, current bytes, quota bytes, upload reservations and the anonymous allowance. Signed-in users' quick shares count toward their own accounts.
 - `prune`: the result of the most recent scheduled cleanup since the process started; `null` before the first one.
+
+### Quota and maintenance metrics
+
+User lists and details share the same `storage` fields. Add `quota_bytes + reserved_bytes` for quota use and report history separately. The same calculation applies to the anonymous allowance. Legacy `anonymous.live_pastes` and `anonymous.bytes` include registered shares awaiting cleanup. When an older service omits the quota fields, show the registered size with a label indicating that exact usage is unavailable.
+
+- `d2.heads` counts current resources backed by D2. Add `hot_bytes + pack_bytes` for hot and packed payload. The footprint of D2 tables, version records and indexes in `database_bytes` already includes hot data.
+- `d2.pressure.elevated` signals that either global hot byte or segment usage has reached half its limit. `high_accounts` counts accounts at or above half of either account limit, which expedites archival. `oldest_hot_at` is the earliest hot segment creation time or `null`. Small files can wait for coalescing. `backoff` counts resources waiting to retry packing. `rejected` counts foreground write refusals due to backlog.
+- `d2.maintenance` reports duration and failure status for the last completed pass and separately tracks the last success. Pack time, distinct file count and bytes describe the latest pass that produced packs, even after an idle pass. Times are `null` until the event occurs.
+- `d2.gc_pending` counts internal D2 collection tasks. `cleanup.due` counts objects eligible for reference checks before deletion. `candidates - due` counts protected reservations. `expired_uploads` counts expired uploads still awaiting staging cleanup. `prune.trashed` reports resources permanently removed from trash in the last scheduled cleanup.
+- `stage_denials` counts conversion limits by concurrency, repeat or restart, bandwidth and tracking capacity. `cleanup.stage_failures` counts staging failures after validation and admission. `stage_released` counts reservations released after confirmed rollback. Object deletion happens separately.
+- Maintenance records and rejection, failure and rollback counters belong to this process and reset on restart. Sizes and queues come from the database. These optional metrics omit keys, account identifiers, content and raw errors.
 
 ### Bucket metrics and reconciliation
 
@@ -316,7 +344,7 @@ The separate admin dashboard shows three views of storage on the Overview page. 
 
 | Where to look | What it measures | Source |
 | --- | --- | --- |
-| Tracked resource storage | Current files including trash, active anonymous quick shares and historical versions, including inline bodies and appended text | `resources.current_bytes + anonymous.bytes + resources.history_bytes` from `GET /_admin/v1/overview` |
+| Logical resource size | Current files including trash, registered anonymous quick shares and historical versions, including inline bodies and appended text | `resources.current_bytes + anonymous.bytes + resources.history_bytes` from `GET /_admin/v1/overview` |
 | R2 bucket usage | Sampled object count, payload and metadata bytes, and requests in the selected interval | `GET /_admin/v1/storage/r2` |
 | Reconcile bucket | A read-only check for missing, unreferenced or incorrectly sized objects | `GET /_admin/v1/storage/reconcile` |
 

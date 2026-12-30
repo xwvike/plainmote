@@ -62,15 +62,18 @@ VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 
 type AdminOverview struct {
 	D2 struct {
-		Enabled       bool  `json:"enabled"`
-		Heads         int64 `json:"heads"`
-		HotBytes      int64 `json:"hot_bytes"`
-		PackBytes     int64 `json:"pack_bytes"`
-		PackCount     int64 `json:"pack_count"`
-		GCPending     int64 `json:"gc_pending"`
-		DatabaseBytes int64 `json:"database_bytes"`
+		Enabled       bool             `json:"enabled"`
+		Heads         int64            `json:"heads"`
+		HotBytes      int64            `json:"hot_bytes"`
+		PackBytes     int64            `json:"pack_bytes"`
+		PackCount     int64            `json:"pack_count"`
+		GCPending     int64            `json:"gc_pending"`
+		DatabaseBytes int64            `json:"database_bytes"`
+		Pressure      AdminPressure    `json:"pressure"`
+		Maintenance   AdminMaintenance `json:"maintenance"`
 	} `json:"d2"`
-	Users struct {
+	Cleanup AdminCleanup `json:"cleanup"`
+	Users   struct {
 		Total          int64 `json:"total"`
 		Suspended      int64 `json:"suspended"`
 		SignedInLast30 int64 `json:"signed_in_last_30d"`
@@ -97,24 +100,18 @@ type AdminOverview struct {
 		Last7d  map[string]int64 `json:"last_7d"`
 	} `json:"access"`
 	Anonymous struct {
-		LivePastes int64 `json:"live_pastes"`
-		Bytes      int64 `json:"bytes"`
-		LimitBytes int64 `json:"limit_bytes"`
+		QuotaBytes    int64 `json:"quota_bytes"`
+		ReservedBytes int64 `json:"reserved_bytes"`
+		LivePastes    int64 `json:"live_pastes"`
+		Bytes         int64 `json:"bytes"`
+		LimitBytes    int64 `json:"limit_bytes"`
 	} `json:"anonymous"`
 }
 
 func (d *Store) AdminOverview(ctx context.Context, now time.Time) (AdminOverview, error) {
 	var o AdminOverview
-	o.D2.Enabled = d.d2
-	// Logical history size may count the same bytes many times. Also expose
-	// actual live payload and relation sizes, never keys or contents.
-	if err := d.db.QueryRow(ctx, `SELECT
- (SELECT count(*) FROM resources WHERE content_key LIKE 'd2:%'),
- (SELECT coalesce(sum(hi-lo),0) FROM d2_segments WHERE pack IS NULL),
- coalesce(sum(n),0),count(*),(SELECT count(*) FROM d2_gc),
- (SELECT sum(pg_total_relation_size(rel::regclass)) FROM unnest(ARRAY['d2_roots','d2_nodes','d2_pack_backoff','d2_activation','d2_packs','d2_segments','d2_hot_usage','d2_readers','d2_gc','resource_versions']) rel)
- FROM d2_packs`).Scan(&o.D2.Heads, &o.D2.HotBytes, &o.D2.PackBytes, &o.D2.PackCount, &o.D2.GCPending, &o.D2.DatabaseBytes); err != nil {
-		return o, fmt.Errorf("D2 usage: %w: %w", ErrInternal, err)
+	if err := d.adminStorage(ctx, now, &o); err != nil {
+		return o, fmt.Errorf("storage usage: %w: %w", ErrInternal, err)
 	}
 	wrap := func(err error) error { return fmt.Errorf("admin overview: %w: %w", ErrInternal, err) }
 	if err := d.db.QueryRow(ctx, `
@@ -156,10 +153,9 @@ WHERE r.owner_id <> $1
 		return o, wrap(err)
 	}
 	if err := d.db.QueryRow(ctx, `
-SELECT COUNT(*), COALESCE(SUM(content_size), 0),
-       (SELECT COALESCE(SUM(p.max_storage), 0) FROM user_plans up JOIN plans p ON p.id = up.plan_id WHERE up.user_id = $1)
-FROM resources WHERE owner_id = $1
-`, AnonymousUserID).Scan(&o.Anonymous.LivePastes, &o.Anonymous.Bytes, &o.Anonymous.LimitBytes); err != nil {
+SELECT usage.resources, usage.current_bytes, usage.quota_bytes, usage.reserved_bytes, limits.storage
+FROM users u`+adminUserLimits+` WHERE u.id=$2
+`, now, AnonymousUserID).Scan(&o.Anonymous.LivePastes, &o.Anonymous.Bytes, &o.Anonymous.QuotaBytes, &o.Anonymous.ReservedBytes, &o.Anonymous.LimitBytes); err != nil {
 		return o, wrap(err)
 	}
 	return o, nil
@@ -225,9 +221,11 @@ type AdminUser struct {
 	ResourcesLimit  int64      `json:"resources_limit"`
 	LiveLinks       int64      `json:"live_links"`
 	Storage         struct {
-		CurrentBytes int64 `json:"current_bytes"`
-		HistoryBytes int64 `json:"history_bytes"`
-		LimitBytes   int64 `json:"limit_bytes"`
+		CurrentBytes  int64 `json:"current_bytes"`
+		QuotaBytes    int64 `json:"quota_bytes"`
+		ReservedBytes int64 `json:"reserved_bytes"`
+		HistoryBytes  int64 `json:"history_bytes"`
+		LimitBytes    int64 `json:"limit_bytes"`
 	} `json:"storage"`
 	Plans []AdminGrant `json:"plans,omitempty"`
 	// MasterPasswordAt is when the account set its master password, or nil
@@ -256,11 +254,11 @@ type AdminGrant struct {
 
 const adminUserColumns = `
   u.id, COALESCE(u.github_id, ''), u.login, u.name, u.created_at, u.last_signed_in_at, u.suspended_at IS NOT NULL, u.suspended_reason,
-  (SELECT COUNT(*) FROM resources r WHERE r.owner_id = u.id),
+  usage.resources,
   (SELECT COUNT(*) FROM links l JOIN resources r ON r.id = l.resource_id
      WHERE r.owner_id = u.id AND l.revoked_at IS NULL AND (l.expires_at IS NULL OR l.expires_at > $1)
        AND (l.max_uses = 0 OR l.used_count < l.max_uses)),
-  (SELECT COALESCE(SUM(r.content_size), 0) FROM resources r WHERE r.owner_id = u.id),
+  usage.current_bytes, usage.quota_bytes, usage.reserved_bytes,
   (SELECT COALESCE(SUM(v.content_size), 0) FROM resource_versions v JOIN resources r ON r.id = v.resource_id WHERE r.owner_id = u.id),
   limits.storage, limits.resources,
   (SELECT k.created_at FROM keyrings k WHERE k.user_id = u.id),
@@ -268,7 +266,7 @@ const adminUserColumns = `
      ORDER BY i.provider = 'github' DESC, i.created_at), '[]') FROM user_identities i WHERE i.user_id = u.id)`
 
 // adminUserLimits sums the plans in force at $1, the same way the quota does.
-const adminUserLimits = `
+const adminUserLimits = adminStorageUsage + `
 CROSS JOIN LATERAL (
   SELECT COALESCE(SUM(p.max_storage), 0) AS storage, COALESCE(SUM(p.max_resources), 0) AS resources
   FROM user_plans up JOIN plans p ON p.id = up.plan_id
@@ -281,7 +279,7 @@ func scanAdminUser(row rowScanner) (AdminUser, error) {
 	var lastSignedIn, keyring pgtype.Timestamptz
 	var suspended bool
 	err := row.Scan(&u.ID, &u.GitHubID, &u.Login, &u.Name, &u.CreatedAt, &lastSignedIn, &suspended, &u.SuspendedReason,
-		&u.Resources, &u.LiveLinks, &u.Storage.CurrentBytes, &u.Storage.HistoryBytes, &u.Storage.LimitBytes, &u.ResourcesLimit, &keyring, &u.Identities)
+		&u.Resources, &u.LiveLinks, &u.Storage.CurrentBytes, &u.Storage.QuotaBytes, &u.Storage.ReservedBytes, &u.Storage.HistoryBytes, &u.Storage.LimitBytes, &u.ResourcesLimit, &keyring, &u.Identities)
 	u.LastSignedInAt = timePointer(lastSignedIn)
 	u.MasterPasswordAt = timePointer(keyring)
 	u.MasterPassword = u.MasterPasswordAt != nil
@@ -305,8 +303,11 @@ func (d *Store) AdminListUsers(ctx context.Context, query, status string, limit,
 		now, AnonymousUserID, query, pattern, status).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("admin users: %w: %w", ErrInternal, err)
 	}
-	rows, err := d.db.Query(ctx, `SELECT `+adminUserColumns+` FROM users u`+adminUserLimits+` WHERE `+where+`
-ORDER BY u.created_at DESC, u.id LIMIT $6 OFFSET $7`, now, AnonymousUserID, query, pattern, status, limit, offset)
+	// Select the page before calculating each account's plans and storage.
+	rows, err := d.db.Query(ctx, `SELECT `+adminUserColumns+` FROM (
+ SELECT * FROM users u WHERE `+where+`
+ ORDER BY u.created_at DESC, u.id LIMIT $6 OFFSET $7
+) u`+adminUserLimits+` ORDER BY u.created_at DESC, u.id`, now, AnonymousUserID, query, pattern, status, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("admin users: %w: %w", ErrInternal, err)
 	}

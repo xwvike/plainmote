@@ -425,6 +425,18 @@ func TestStagedHistoryRateLimitsAndRetry(t *testing.T) {
 			"meta": b64(fakeSealed("PMm1", byte(n), 40)),
 		}, map[string][]byte{"content": fakeSealed("PMr1", byte(n), 48)})
 	}
+	limits := client.app.limits
+	for range limits.stageConc.limit {
+		if !limits.stageConc.acquire(u.ID) {
+			t.Fatal("cannot reserve conversion slot")
+		}
+	}
+	if res := stage(1, batch); res.Code != http.StatusTooManyRequests || limits.stageGuard.concurrencyDenied.Load() != 1 {
+		t.Fatalf("concurrency denial: %d", res.Code)
+	}
+	for range limits.stageConc.limit {
+		limits.stageConc.release(u.ID)
+	}
 	// Repeated overwrites of the same version are throttled on the 4th attempt
 	// with HTTP 429 and Retry-After before any further S3 upload.
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -436,6 +448,9 @@ func TestStagedHistoryRateLimitsAndRetry(t *testing.T) {
 	if throttled.Code != http.StatusTooManyRequests || throttled.Header().Get("Retry-After") == "" || !strings.Contains(throttled.Body.String(), `"message":"`) || strings.Contains(throttled.Body.String(), `"message":""`) {
 		t.Fatalf("4th overwrite should return 429 with Retry-After and localized message, got %d hdr=%q body=%s",
 			throttled.Code, throttled.Header().Get("Retry-After"), throttled.Body.String())
+	}
+	if limits.stageGuard.repeatDenied.Load() != 1 || limits.stageGuard.bytesDenied.Load() != 0 {
+		t.Fatal("wrong conversion denial counters")
 	}
 	// Distinct versions in the same batch still advance and publish cleanly.
 	for _, n := range []int{2, 3} {

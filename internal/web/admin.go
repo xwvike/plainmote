@@ -317,9 +317,10 @@ func (q adminRequest) overview() {
 	if !pruneAt.IsZero() {
 		lastPrune = map[string]any{
 			"last_run_at": pruneAt, "access_logs": prune.AccessLogs, "sessions": prune.Sessions,
-			"pastes": prune.Pastes, "versions": prune.Versions,
+			"pastes": prune.Pastes, "versions": prune.Versions, "trashed": prune.Trashed,
 		}
 	}
+	guard := a.limits.stageGuard
 	q.json(http.StatusOK, map[string]any{
 		"version":    a.cfg.Version,
 		"revision":   a.cfg.Revision,
@@ -336,12 +337,19 @@ func (q adminRequest) overview() {
 		"storage_capabilities": map[string]bool{"r2_analytics": a.cfg.R2Analytics != nil, "reconcile": true},
 		"health":               map[string]string{"database": database, "object_storage": objects},
 		"d2":                   overview.D2,
-		"users":                overview.Users,
-		"resources":            overview.Resources,
-		"links":                overview.Links,
-		"access":               overview.Access,
-		"anonymous":            overview.Anonymous,
-		"prune":                lastPrune,
+		"cleanup":              overview.Cleanup,
+		"stage_denials": map[string]int64{
+			"concurrency": guard.concurrencyDenied.Load(),
+			"repeat":      guard.repeatDenied.Load(),
+			"bytes":       guard.bytesDenied.Load(),
+			"slots":       guard.slotsDenied.Load(),
+		},
+		"users":     overview.Users,
+		"resources": overview.Resources,
+		"links":     overview.Links,
+		"access":    overview.Access,
+		"anonymous": overview.Anonymous,
+		"prune":     lastPrune,
 	})
 }
 

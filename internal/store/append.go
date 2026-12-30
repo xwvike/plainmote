@@ -197,7 +197,7 @@ func (d *Store) tryAppend(ctx context.Context, owner, id string, request uuid.UU
 				addHot += int64(len(verified))
 				addEntries += d2ChunkCount(int64(len(verified)))
 			}
-			if err := d2HotCheck(ctx, tx, owner, addEntries, addHot, isShare); err != nil {
+			if err := d.checkWritePressure(ctx, tx, owner, addEntries, addHot, isShare); err != nil {
 				return err
 			}
 			if !d2Key(head.Key) {

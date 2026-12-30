@@ -63,6 +63,7 @@ func (d *Store) StageConversionWithGate(ctx context.Context, owner, id, batch st
 	}
 	key, digest, err := d.uploadConversion(ctx, id, body)
 	if err != nil {
+		d.metrics.stageFailures.Add(1)
 		return err
 	}
 	var replaced bool
@@ -99,12 +100,16 @@ func (d *Store) StageConversionWithGate(ctx context.Context, owner, id, batch st
 		return nil
 	})
 	if err != nil {
+		d.metrics.stageFailures.Add(1)
 		// On a definite rollback, the uploaded object was never attached to
 		// conversion_parts; release its reservation for immediate sweeping.
 		if rolledBack {
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			if _, relErr := d.db.Exec(releaseCtx, `UPDATE blob_garbage SET not_before=NULL WHERE key=$1`, key); relErr == nil {
+			if tag, relErr := d.db.Exec(releaseCtx, `UPDATE blob_garbage SET not_before=NULL WHERE key=$1`, key); relErr == nil {
+				if tag.RowsAffected() == 1 {
+					d.metrics.stageReleased.Add(1)
+				}
 				d.scheduleGarbageSweep(0)
 			}
 		}

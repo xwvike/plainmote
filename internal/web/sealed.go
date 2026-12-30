@@ -284,6 +284,7 @@ func (a *App) handleSealedAction(w http.ResponseWriter, r *http.Request, user Us
 		err = a.db.AbortConversion(r.Context(), user.ID, resourceID, r.FormValue("batch"))
 	case "stage_seal", "stage_unseal":
 		if !a.limits.stageConc.acquire(user.ID) {
+			a.limits.stageGuard.concurrencyDenied.Add(1)
 			a.stageLimited(w, r, 2*time.Second)
 			return
 		}
