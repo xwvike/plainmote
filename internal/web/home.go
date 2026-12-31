@@ -77,8 +77,8 @@ func (a *App) handleHome(w http.ResponseWriter, r *http.Request) {
 
 // serveHome is the home page at / and at each language's own address.
 func (a *App) serveHome(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
 		writePlainError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}

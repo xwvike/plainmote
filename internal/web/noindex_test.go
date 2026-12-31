@@ -61,7 +61,6 @@ func TestNothingHereIsIndexable(t *testing.T) {
 		path     string
 		signedIn bool
 	}{
-		{"/robots.txt", false},
 		{"/login", false},
 		{"/resources/", true},
 		{"/logs", true},
@@ -159,6 +158,18 @@ func TestPublicPagesAreIndexable(t *testing.T) {
 	}
 	if tag := get("/login").Header().Get("X-Robots-Tag"); !strings.Contains(tag, "noindex") {
 		t.Errorf("/login must stay out of the index, got %q", tag)
+	}
+	for _, file := range []string{"/robots.txt", "/sitemap.xml", "/llms.txt"} {
+		if tag := get(file).Header().Get("X-Robots-Tag"); tag != "" {
+			t.Errorf("%s carries X-Robots-Tag %q", file, tag)
+		}
+	}
+	for _, path := range []string{"/", "/zh-cn/"} {
+		head := httptest.NewRecorder()
+		app.handler.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "https://plainmote.link"+path, nil))
+		if head.Code != http.StatusOK || head.Header().Get("X-Robots-Tag") != "" {
+			t.Errorf("HEAD %s: %d %q", path, head.Code, head.Header().Get("X-Robots-Tag"))
+		}
 	}
 
 	home := get("/").Body.String()
