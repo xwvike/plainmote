@@ -35,7 +35,7 @@ func (a *App) llmsText() string {
 	base := strings.TrimRight(a.cfg.PublicURL, "/")
 	var text strings.Builder
 	text.WriteString("# PlainMote\n\n")
-	text.WriteString("> PlainMote hosts configs, logs, notes and other files. Share a file with people and programs through separate links. Each link has its own permissions, expiry and use limit. You can revoke links individually.\n\n")
+	text.WriteString("> PlainMote hosts configs, logs, notes and other files at a stable URL. After an update, the same share link returns the latest content. Each link has its own permissions, expiry and use limit, and can be revoked without changing the others. Signed-in files keep version history; a file can be encrypted on its own. curl and MCP clients can read and write the same files.\n\n")
 	if a.cfg.SourceURL != "" {
 		fmt.Fprintf(&text, "Source code (AGPL-3.0): %s\n\n", a.cfg.SourceURL)
 	}

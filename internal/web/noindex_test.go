@@ -61,7 +61,6 @@ func TestNothingHereIsIndexable(t *testing.T) {
 		path     string
 		signedIn bool
 	}{
-		{"/robots.txt", false},
 		{"/login", false},
 		{"/resources/", true},
 		{"/logs", true},
@@ -102,7 +101,7 @@ func TestPublicPagesAreIndexable(t *testing.T) {
 	}
 
 	robots := get("/robots.txt").Body.String()
-	for _, line := range []string{"Allow: /$", "Allow: /about$", "Allow: /privacy$", "Allow: /terms$", "Allow: /contact$", "Allow: /sitemap.xml$", "Allow: /llms.txt$", "Allow: /static/", "Disallow: /", "Sitemap: https://plainmote.link/sitemap.xml"} {
+	for _, line := range []string{"Allow: /$", "Allow: /about$", "Allow: /privacy$", "Allow: /terms$", "Allow: /contact$", "Allow: /developers/mcp$", "Allow: /developers/curl$", "Allow: /zh-cn/$", "Allow: /sitemap.xml$", "Allow: /llms.txt$", "Allow: /static/", "Disallow: /", "Sitemap: https://plainmote.link/sitemap.xml"} {
 		if !strings.Contains(robots, line+"\n") {
 			t.Errorf("robots.txt is missing %q:\n%s", line, robots)
 		}
@@ -139,7 +138,7 @@ func TestPublicPagesAreIndexable(t *testing.T) {
 		t.Fatalf("sitemap lists %v, want %v", locs, want)
 	}
 
-	for _, page := range []string{"/about", "/privacy", "/terms", "/contact"} {
+	for _, page := range []string{"/", "/zh-cn/", "/about", "/privacy", "/terms", "/contact", "/developers/mcp", "/developers/curl", "/zh-cn/developers/mcp"} {
 		response := get(page)
 		if tag := response.Header().Get("X-Robots-Tag"); tag != "" {
 			t.Errorf("%s carries X-Robots-Tag %q", page, tag)
@@ -150,6 +149,11 @@ func TestPublicPagesAreIndexable(t *testing.T) {
 		}
 		if !strings.Contains(body, `<link rel="canonical" href="https://plainmote.link`+page+`">`) || !strings.Contains(body, `<meta name="description" content="`) {
 			t.Errorf("%s lacks its canonical address or description", page)
+		}
+	}
+	for _, file := range []string{"/robots.txt", "/sitemap.xml", "/llms.txt"} {
+		if tag := get(file).Header().Get("X-Robots-Tag"); tag != "" {
+			t.Errorf("%s carries X-Robots-Tag %q", file, tag)
 		}
 	}
 	for _, asset := range []string{assetPath("style.css"), assetPath("logo.png")} {
@@ -169,13 +173,27 @@ func TestPublicPagesAreIndexable(t *testing.T) {
 	var data struct {
 		Graph []map[string]any `json:"@graph"`
 	}
-	if err := json.Unmarshal([]byte(ld[1]), &data); err != nil || len(data.Graph) != 2 {
+	if err := json.Unmarshal([]byte(ld[1]), &data); err != nil || len(data.Graph) != 3 {
 		t.Fatalf("structured data: %s %v", ld[1], err)
 	}
 	for i, kind := range []string{"WebSite", "Organization"} {
 		if node := data.Graph[i]; node["@type"] != kind || node["name"] != "PlainMote" || node["url"] != "https://plainmote.link/" {
 			t.Fatalf("structured data %s: %v", kind, node)
 		}
+	}
+	if node := data.Graph[2]; node["@type"] != "SoftwareApplication" || node["name"] != "PlainMote" || node["url"] != "https://plainmote.link/" {
+		t.Fatalf("structured data SoftwareApplication: %v", node)
+	}
+
+	head := httptest.NewRecorder()
+	app.handler.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "https://plainmote.link/", nil))
+	if head.Code != http.StatusOK || head.Header().Get("X-Robots-Tag") != "" {
+		t.Fatalf("HEAD /: %d %q", head.Code, head.Header().Get("X-Robots-Tag"))
+	}
+	zhHead := httptest.NewRecorder()
+	app.handler.ServeHTTP(zhHead, httptest.NewRequest(http.MethodHead, "https://plainmote.link/zh-cn/", nil))
+	if zhHead.Code != http.StatusOK || zhHead.Header().Get("X-Robots-Tag") != "" {
+		t.Fatalf("HEAD /zh-cn/: %d %q", zhHead.Code, zhHead.Header().Get("X-Robots-Tag"))
 	}
 }
 

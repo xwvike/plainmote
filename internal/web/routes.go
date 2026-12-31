@@ -457,6 +457,22 @@ func (a *App) indexable(path string) bool {
 	return slices.Contains(a.indexablePages(), path)
 }
 
+// crawlerFile is a discovery document a crawler is invited to fetch. These
+// addresses are not pages to rank, but marking them noindex is unnecessary
+// and, for llms.txt, hides a file that exists to be read.
+func (a *App) crawlerFile(path string) bool {
+	if path == "/robots.txt" {
+		return true
+	}
+	if len(a.indexablePages()) == 0 {
+		return false
+	}
+	if path == "/sitemap.xml" || path == "/llms.txt" {
+		return true
+	}
+	return a.cfg.IndexNowKey != "" && path == a.indexNowPath()
+}
+
 // crawlerFileCache keeps robots.txt and the sitemap cacheable, briefly: a CDN
 // honours it too, and a day of the previous rules outlasts any change to them.
 const crawlerFileCache = "public, max-age=3600"
@@ -551,7 +567,7 @@ func (a *App) noIndex(next http.Handler) http.Handler {
 		// Indexable pages go without it, and so do static assets: a stylesheet
 		// or a logo is not a page to keep out of an index, and the logo is what
 		// a search result shows as the site's icon.
-		if !a.indexable(r.URL.Path) && !strings.HasPrefix(r.URL.Path, staticPrefix) && r.URL.Path != faviconPath {
+		if !a.indexable(r.URL.Path) && !a.crawlerFile(r.URL.Path) && !strings.HasPrefix(r.URL.Path, staticPrefix) && r.URL.Path != faviconPath {
 			w.Header().Set("X-Robots-Tag", "noindex, nofollow, noarchive")
 		}
 		next.ServeHTTP(w, r)

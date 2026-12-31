@@ -16,9 +16,11 @@
   {{template "social" .}}
   <meta property="og:title" content="{{tr .Locale "home_search_title"}} · PlainMote">
   <meta property="og:description" content="{{tr .Locale "home_description"}}">
-  {{/* Data, not a script: it names the site and its logo so a search result
-       can show "PlainMote" and its icon rather than the bare domain. */}}
-  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "name": "PlainMote", "url": {{printf "%s/" .BaseURL}}}, {"@type": "Organization", "name": "PlainMote", "url": {{printf "%s/" .BaseURL}}, "logo": {{printf "%s/static/logo.png" .BaseURL}}{{if .SourceURL}}, "sameAs": [{{.SourceURL}}]{{end}}}]}</script>{{end}}
+  <meta name="twitter:title" content="{{tr .Locale "home_search_title"}} · PlainMote">
+  <meta name="twitter:description" content="{{tr .Locale "home_description"}}">
+  {{/* Data, not a script: it names the site, the application, and the logo so
+       a search result can show "PlainMote" rather than the bare domain. */}}
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","name":"PlainMote","url":{{json (printf "%s/" .BaseURL)}},"inLanguage":{{json .Locale}}},{"@type":"Organization","name":"PlainMote","url":{{json (printf "%s/" .BaseURL)}},"logo":{{json (printf "%s/static/logo.png" .BaseURL)}}{{if .SourceURL}},"sameAs":[{{json .SourceURL}}]{{end}}},{"@type":"SoftwareApplication","name":"PlainMote","applicationCategory":"DeveloperApplication","operatingSystem":"Web","url":{{json (printf "%s%s" .BaseURL .Canonical)}},"description":{{json (tr .Locale "home_description")}},"featureList":{{json (tr .Locale "home_feature_list")}}}]}</script>{{end}}
 </head>
 <body{{if .DirectUpload}} data-direct-upload="1"{{end}}
       data-msg-editor-file-failed="{{tr .Locale "editor_file_failed"}}"
@@ -34,6 +36,7 @@
     <div class="lede">
       <h1>{{tr .Locale "home_title"}}</h1>
       <p>{{tr .Locale "home_subheading"}}</p>
+      {{if not .PasteURL}}<p class="hint">{{tr .Locale "home_paste_note"}}</p>{{end}}
     </div>
 
     {{if .PasteURL}}
@@ -177,21 +180,60 @@
     </form>
     {{end}}
 
-    {{/* Three uses, not a feature list: what someone would actually do here. */}}
+    {{if not .PasteURL}}
+    {{/* Three workflows, shown one at a time. Radios keep the tabs usable
+         with scripts off; the first panel is the one a crawler reads. */}}
+    <section class="flow" aria-label="{{tr .Locale "flow_label"}}">
+      <input class="sr" type="radio" name="home-flow" id="flow-url" checked>
+      <input class="sr" type="radio" name="home-flow" id="flow-curl">
+      <input class="sr" type="radio" name="home-flow" id="flow-mcp">
+      <div class="flow-tabs">
+        <label for="flow-url">{{tr .Locale "flow_url_tab"}}</label>
+        <label for="flow-curl">{{tr .Locale "flow_curl_tab"}}</label>
+        <label for="flow-mcp">{{tr .Locale "flow_mcp_tab"}}</label>
+      </div>
+      <div class="flow-panel flow-url">
+        <h2>{{tr .Locale "flow_url_title"}}</h2>
+        <p>{{tr .Locale "flow_url_body"}}</p>
+        {{ $fetch := `curl -fsS -o staging.yaml "$URL"` }}
+        {{ $head := `curl -fsSI "$URL"` }}
+        <div class="snip"><code class="term-block"><b>$</b> {{ $fetch }}
+<b>$</b> {{ $head }}</code><button type="button" class="sm" data-copy="{{ $fetch }}
+{{ $head }}">{{template "copy-label" .}}</button></div>
+        <p class="hint">{{tr .Locale "flow_url_note"}}</p>
+      </div>
+      <div class="flow-panel flow-curl">
+        <h2>{{tr .Locale "flow_curl_title"}}</h2>
+        <p>{{tr .Locale "flow_curl_body"}}</p>
+        {{ $paste := printf "tail -n 200 app.log | curl -fsS -F 'content=<-' %s/paste" .BaseURL }}
+        <div class="snip"><code class="term-block"><b>$</b> {{ $paste }}</code><button type="button" class="sm" data-copy="{{ $paste }}">{{template "copy-label" .}}</button></div>
+        <p class="hint"><a href="{{.LocalePrefix}}/developers/curl">{{tr .Locale "flow_curl_more"}} →</a></p>
+      </div>
+      <div class="flow-panel flow-mcp">
+        <h2>{{tr .Locale "flow_mcp_title"}}</h2>
+        <p>{{tr .Locale "flow_mcp_body"}}</p>
+        {{ $mcp := printf "codex mcp add plainmote --url %s/mcp" .BaseURL }}
+        <div class="snip"><code class="term-block"><b>$</b> {{ $mcp }}</code><button type="button" class="sm" data-copy="{{ $mcp }}">{{template "copy-label" .}}</button></div>
+        <p class="hint">{{tr .Locale "flow_mcp_note"}}</p>
+        <p class="hint"><a href="{{.LocalePrefix}}/developers/mcp">{{tr .Locale "example_mcp_more"}} →</a></p>
+      </div>
+    </section>
+    {{end}}
+
+    {{/* Mechanisms, not a feature pitch: what the stored file actually does. */}}
     <div class="tell">
       <section>
         <h2>{{tr .Locale "example_logs_title"}}</h2>
         <p>{{tr .Locale "example_logs_body"}}</p>
       </section>
       <section>
-        <h2>{{tr .Locale "example_config_title"}}</h2>
-        <p>{{tr .Locale "example_config_body"}}</p>
+        <h2>{{tr .Locale "example_people_title"}}</h2>
+        <p>{{tr .Locale "example_people_body"}}</p>
         <p class="hint"><a href="{{.LocalePrefix}}/developers/curl#link-writes">{{tr .Locale "dev_guide_writable"}} →</a></p>
       </section>
       <section>
-        <h2>{{tr .Locale "example_mcp_title"}}</h2>
-        <p>{{tr .Locale "example_mcp_body"}}</p>
-        <p class="hint"><a href="{{.LocalePrefix}}/developers/mcp">{{tr .Locale "example_mcp_more"}} →</a></p>
+        <h2>{{tr .Locale "example_encrypt_title"}}</h2>
+        <p>{{tr .Locale "example_encrypt_body"}}</p>
       </section>
     </div>
 
