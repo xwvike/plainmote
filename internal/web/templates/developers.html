@@ -4,14 +4,11 @@
   {{template "htmlhead" .}}
   <title>{{template "dev-search-title" .}} · PlainMote</title>
   <meta name="description" content="{{template "dev-lede" .}}">
-  {{if .Indexable}}<meta name="robots" content="index, follow, max-image-preview:large">
-  <link rel="canonical" href="{{.BaseURL}}{{.Canonical}}">
+  {{if .Indexable}}<link rel="canonical" href="{{.BaseURL}}{{.Canonical}}">
   {{template "alternates" .}}
   {{template "social" .}}
   <meta property="og:title" content="{{template "dev-search-title" .}} · PlainMote">
-  <meta property="og:description" content="{{template "dev-lede" .}}">
-  <meta name="twitter:title" content="{{template "dev-search-title" .}} · PlainMote">
-  <meta name="twitter:description" content="{{template "dev-lede" .}}">{{end}}
+  <meta property="og:description" content="{{template "dev-lede" .}}">{{end}}
 </head>
 <body>
   {{template "topbar" .}}
@@ -25,22 +22,22 @@
 </html>{{end}}
 
 {{define "dev-title"}}{{if eq .Section "dev-curl"}}{{tr .Locale "dev_curl_title"}}{{else}}{{tr .Locale "dev_mcp_title"}}{{end}}{{end}}
-{{/* Developer pages are found by what people search for; the heading and
-     the navigation keep the short name. */}}
-{{define "dev-search-title"}}{{if eq .Section "dev-curl"}}{{if .Anonymous}}{{tr .Locale "dev_curl_search_title"}}{{else}}{{tr .Locale "dev_curl_title"}} · {{tr .Locale "dev_title"}}{{end}}{{else}}{{tr .Locale "dev_mcp_search_title"}}{{end}}{{end}}
+{{/* The curl page is found by what people search for; its heading and the
+     navigation keep the short name. */}}
+{{define "dev-search-title"}}{{if and .Anonymous (eq .Section "dev-curl")}}{{tr .Locale "dev_curl_search_title"}}{{else}}{{template "dev-title" .}} · {{tr .Locale "dev_title"}}{{end}}{{end}}
 {{define "dev-lede"}}{{if eq .Section "dev-curl"}}{{if .Anonymous}}{{tr .Locale "dev_curl_lede"}}{{else}}{{tr .Locale "dev_guide_writable"}}{{end}}{{else}}{{tr .Locale "dev_mcp_lede"}}{{end}}{{end}}
 
 {{define "developers-section"}}
     <div class="settings-body">
     <div class="lede"><h1>{{template "dev-title" .}}</h1><p>{{template "dev-lede" .}}</p></div>
-    {{if eq .Section "dev-curl"}}
+    {{if and (eq .Section "dev-curl") .Anonymous}}
     <nav class="dev-jumps" aria-label="{{tr .Locale "dev_title"}}">
-      {{if .Anonymous}}<a href="#quick-share">{{tr .Locale "dev_curl_examples"}}</a>{{end}}
-      <a href="#stable-url">{{tr .Locale "dev_curl_stable"}}</a>
       <a href="#link-writes">{{tr .Locale "dev_guide_writable"}}</a>
     </nav>
+    {{end}}
+    {{if eq .Section "dev-curl"}}
       {{if .Anonymous}}
-      <section class="panel ruled" id="quick-share">
+      <section class="panel ruled">
         <div class="pt"><span class="sec">{{tr .Locale "dev_curl_examples"}}</span></div>
         <div class="pb">
           <div class="ex"><p>{{tr .Locale "dev_curl_ex_pipe"}}</p><div class="snip"><code class="term-block"><b>$</b> tail -n 200 app.log | curl -F 'content=&lt;-' {{.BaseURL}}/paste</code><button type="button" class="sm" data-copy="tail -n 200 app.log | curl -F 'content=<-' {{.BaseURL}}/paste">{{template "copy-label" .}}</button></div></div>
@@ -73,20 +70,6 @@
         </div>
       </section>
       {{end}}
-      <section class="panel ruled" id="stable-url">
-        <div class="pt"><h2 class="sec">{{tr .Locale "dev_curl_stable"}}</h2></div>
-        <div class="pb">
-          <p>{{tr .Locale "dev_curl_stable_body"}}</p>
-          {{ $command := `curl -fsS -o staging.yaml "$URL"` }}
-          <div class="ex">
-            <p>{{tr .Locale "dev_curl_stable_fetch"}}</p>
-            <div class="snip">
-              <code class="term-block"><b>$</b> {{ $command }}</code>
-              <button type="button" class="sm" data-copy="{{ $command }}">{{template "copy-label" .}}</button>
-            </div>
-          </div>
-        </div>
-      </section>
       <section class="panel ruled" id="link-writes">
         <div class="pt"><h2 class="sec">{{tr .Locale "dev_guide_writable"}}</h2></div>
         <div class="pb">
@@ -135,18 +118,6 @@
       </section>
 
     {{else}}
-      <section class="panel ruled" id="mcp-use">
-        <div class="pt"><h2 class="sec">{{tr .Locale "dev_mcp_use"}}</h2></div>
-        <div class="pb">
-          <p>{{tr .Locale "dev_mcp_use_body"}}</p>
-          <ul class="points">
-            <li>{{tr .Locale "dev_mcp_use_search"}}</li>
-            <li>{{tr .Locale "dev_mcp_use_diff"}}</li>
-            <li>{{tr .Locale "dev_mcp_use_edit"}}</li>
-            <li>{{tr .Locale "dev_mcp_use_share"}}</li>
-          </ul>
-        </div>
-      </section>
       {{/* One app at a time, folded: each takes the address its own way, and
            every one of them then opens this site to be authorized. */}}
       <section class="panel ruled">

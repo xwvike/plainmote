@@ -458,8 +458,8 @@ func (a *App) indexable(path string) bool {
 }
 
 // crawlerFile is a discovery document a crawler is invited to fetch. These
-// addresses are not pages to rank, but marking them noindex is unnecessary
-// and, for llms.txt, hides a file that exists to be read.
+// addresses are not pages to rank, but marking them noindex hides files that
+// exist to be read.
 func (a *App) crawlerFile(path string) bool {
 	if path == "/robots.txt" {
 		return true
@@ -467,10 +467,7 @@ func (a *App) crawlerFile(path string) bool {
 	if len(a.indexablePages()) == 0 {
 		return false
 	}
-	if path == "/sitemap.xml" || path == "/llms.txt" {
-		return true
-	}
-	return a.cfg.IndexNowKey != "" && path == a.indexNowPath()
+	return path == "/sitemap.xml" || path == "/llms.txt"
 }
 
 // crawlerFileCache keeps robots.txt and the sitemap cacheable, briefly: a CDN

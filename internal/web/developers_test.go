@@ -25,7 +25,7 @@ func TestDeveloperGuides(t *testing.T) {
 		if !strings.Contains(curl, translate(locale, "dev_curl_limited")) || !strings.Contains(curl, "Retry-After") {
 			t.Errorf("%s missing rate limit guidance", base+"curl")
 		}
-		for _, want := range []string{`id="link-writes"`, `id="stable-url"`, translate(locale, "dev_curl_stable"), translate(locale, "dev_guide_setup"), translate(locale, "share_append"), translate(locale, "share_edit"), "Idempotency-Key:", "If-Match:"} {
+		for _, want := range []string{`id="link-writes"`, translate(locale, "dev_guide_setup"), translate(locale, "share_append"), translate(locale, "share_edit"), "Idempotency-Key:", "If-Match:"} {
 			if !strings.Contains(curl, want) {
 				t.Errorf("%s missing %q", base+"curl", want)
 			}
@@ -42,9 +42,6 @@ func TestDeveloperGuides(t *testing.T) {
 				if strings.Contains(mcp, unwanted) {
 					t.Errorf("%s unexpected %q", base+"mcp", unwanted)
 				}
-			}
-			if !strings.Contains(mcp, translate(locale, "dev_mcp_use")) || !strings.Contains(mcp, translate(locale, "dev_mcp_search_title")) {
-				t.Errorf("%s missing MCP use-case copy", base+"mcp")
 			}
 			for _, marker := range []string{
 				translate(locale, "dev_ack_increments"), "agent_identity", "append_resource", "read_increments", "ack_increments",

@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"html/template"
 	"io"
@@ -71,13 +70,6 @@ func (a *App) templateSet() *template.Template {
 	return template.Must(template.New("pages").Funcs(template.FuncMap{
 		"tr":              translate,
 		"openGraphLocale": openGraphLocale,
-		"json": func(value any) template.JS {
-			encoded, err := json.Marshal(value)
-			if err != nil {
-				return "null"
-			}
-			return template.JS(encoded)
-		},
 		"formatTime": func(value time.Time) template.HTML {
 			return localTimeMarkup(value, false)
 		},
