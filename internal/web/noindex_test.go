@@ -48,6 +48,9 @@ func TestNothingHereIsIndexable(t *testing.T) {
 		t.Fatalf("robots.txt must keep crawlers out entirely, got %q", body)
 	}
 
+	if tag := robots.Header().Get("X-Robots-Tag"); tag != "" {
+		t.Fatalf("robots.txt must not carry X-Robots-Tag, got %q", tag)
+	}
 	// The home page is the one thing meant to be found, and robots.txt says so
 	// too. Everything else stays out.
 	if !strings.Contains(robots.Body.String(), "Allow: /$") {
@@ -62,9 +65,11 @@ func TestNothingHereIsIndexable(t *testing.T) {
 		signedIn bool
 	}{
 		{"/login", false},
+		{"/account", true},
 		{"/resources/", true},
 		{"/logs", true},
 		{"/resources/" + resource.ID, true},
+		{"/mcp", false},
 		// The one that matters most: the address is the secret, and it is the
 		// only path a crawler can reach without a session.
 		{shareAddress(share.Token, resource.Filename), false},
@@ -91,7 +96,7 @@ func TestNothingHereIsIndexable(t *testing.T) {
 // a crawler needs to render them. robots.txt, the sitemap and the response
 // headers must all agree on which those are.
 func TestPublicPagesAreIndexable(t *testing.T) {
-	app := &App{cfg: Config{PublicURL: "https://plainmote.link", AnonymousEnabled: true, ContactEmail: "ops@example.com", SessionTTL: time.Hour, MaxContent: 1 << 20}}
+	app := &App{cfg: Config{PublicURL: "https://plainmote.link", AnonymousEnabled: true, ContactEmail: "ops@example.com", IndexNowKey: "testindexnowkey", SessionTTL: time.Hour, MaxContent: 1 << 20}}
 	app.templates = app.templateSet()
 	app.handler = app.routes()
 	get := func(path string) *httptest.ResponseRecorder {
@@ -101,7 +106,7 @@ func TestPublicPagesAreIndexable(t *testing.T) {
 	}
 
 	robots := get("/robots.txt").Body.String()
-	for _, line := range []string{"Allow: /$", "Allow: /about$", "Allow: /privacy$", "Allow: /terms$", "Allow: /contact$", "Allow: /sitemap.xml$", "Allow: /llms.txt$", "Allow: /static/", "Disallow: /", "Sitemap: https://plainmote.link/sitemap.xml"} {
+	for _, line := range []string{"Allow: /$", "Allow: /about$", "Allow: /privacy$", "Allow: /terms$", "Allow: /contact$", "Allow: /sitemap.xml$", "Allow: /llms.txt$", "Allow: /testindexnowkey.txt$", "Allow: /static/", "Disallow: /", "Sitemap: https://plainmote.link/sitemap.xml"} {
 		if !strings.Contains(robots, line+"\n") {
 			t.Errorf("robots.txt is missing %q:\n%s", line, robots)
 		}
@@ -138,17 +143,41 @@ func TestPublicPagesAreIndexable(t *testing.T) {
 		t.Fatalf("sitemap lists %v, want %v", locs, want)
 	}
 
-	for _, page := range []string{"/about", "/privacy", "/terms", "/contact"} {
-		response := get(page)
+	for _, loc := range locs {
+		path := strings.TrimPrefix(loc, "https://plainmote.link")
+		if !strings.Contains(robots, "Allow: "+path+"$\n") {
+			t.Errorf("robots.txt does not allow sitemap URL %s", path)
+		}
+		response := get(path)
+		if response.Code != http.StatusOK {
+			t.Errorf("sitemap URL %s returned %d", path, response.Code)
+			continue
+		}
 		if tag := response.Header().Get("X-Robots-Tag"); tag != "" {
-			t.Errorf("%s carries X-Robots-Tag %q", page, tag)
+			t.Errorf("%s carries X-Robots-Tag %q", path, tag)
 		}
 		body := response.Body.String()
 		if strings.Contains(body, "noindex") {
-			t.Errorf("%s carries a noindex meta tag", page)
+			t.Errorf("%s carries a noindex meta tag", path)
 		}
-		if !strings.Contains(body, `<link rel="canonical" href="https://plainmote.link`+page+`">`) || !strings.Contains(body, `<meta name="description" content="`) {
-			t.Errorf("%s lacks its canonical address or description", page)
+		if !strings.Contains(body, `<link rel="canonical" href="`+loc+`">`) || !strings.Contains(body, `<meta name="description" content="`) {
+			t.Errorf("%s lacks its canonical address or description", path)
+		}
+	}
+	for _, file := range []string{"/robots.txt", "/sitemap.xml", "/llms.txt", "/testindexnowkey.txt"} {
+		response := get(file)
+		if response.Code != http.StatusOK {
+			t.Errorf("%s returned %d", file, response.Code)
+		}
+		if tag := response.Header().Get("X-Robots-Tag"); tag != "" {
+			t.Errorf("%s carries X-Robots-Tag %q", file, tag)
+		}
+	}
+	for _, path := range []string{"/", "/zh-cn/", "/developers/mcp", "/developers/curl"} {
+		head := httptest.NewRecorder()
+		app.handler.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "https://plainmote.link"+path, nil))
+		if head.Code != http.StatusOK || head.Header().Get("X-Robots-Tag") != "" || head.Body.Len() != 0 {
+			t.Errorf("HEAD %s: code=%d tag=%q body=%d", path, head.Code, head.Header().Get("X-Robots-Tag"), head.Body.Len())
 		}
 	}
 	for _, asset := range []string{assetPath("style.css"), assetPath("logo.png")} {
@@ -156,19 +185,9 @@ func TestPublicPagesAreIndexable(t *testing.T) {
 			t.Errorf("%s carries X-Robots-Tag %q", asset, tag)
 		}
 	}
-	if tag := get("/login").Header().Get("X-Robots-Tag"); !strings.Contains(tag, "noindex") {
-		t.Errorf("/login must stay out of the index, got %q", tag)
-	}
-	for _, file := range []string{"/robots.txt", "/sitemap.xml", "/llms.txt"} {
-		if tag := get(file).Header().Get("X-Robots-Tag"); tag != "" {
-			t.Errorf("%s carries X-Robots-Tag %q", file, tag)
-		}
-	}
-	for _, path := range []string{"/", "/zh-cn/"} {
-		head := httptest.NewRecorder()
-		app.handler.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "https://plainmote.link"+path, nil))
-		if head.Code != http.StatusOK || head.Header().Get("X-Robots-Tag") != "" {
-			t.Errorf("HEAD %s: %d %q", path, head.Code, head.Header().Get("X-Robots-Tag"))
+	for _, blocked := range []string{"/login", "/account", "/resources/", "/d/secret-token/file.txt", "/mcp"} {
+		if tag := get(blocked).Header().Get("X-Robots-Tag"); !strings.Contains(tag, "noindex") || !strings.Contains(tag, "noarchive") {
+			t.Errorf("%s must stay out of the index, got %q", blocked, tag)
 		}
 	}
 
@@ -197,13 +216,16 @@ func TestNoSitemapWithoutPublicPages(t *testing.T) {
 	app.handler = app.routes()
 	response := httptest.NewRecorder()
 	app.handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "https://plainmote.link/sitemap.xml", nil))
-	if response.Code != http.StatusNotFound {
-		t.Fatalf("sitemap without public pages: %d", response.Code)
+	if response.Code != http.StatusNotFound || !strings.Contains(response.Header().Get("X-Robots-Tag"), "noindex") {
+		t.Fatalf("sitemap without public pages: %d %q", response.Code, response.Header().Get("X-Robots-Tag"))
 	}
 	robots := httptest.NewRecorder()
 	app.handler.ServeHTTP(robots, httptest.NewRequest(http.MethodGet, "https://plainmote.link/robots.txt", nil))
 	if body := robots.Body.String(); body != "User-agent: *\nDisallow: /\n" {
 		t.Fatalf("robots.txt without public pages: %q", body)
+	}
+	if tag := robots.Header().Get("X-Robots-Tag"); tag != "" {
+		t.Fatalf("robots.txt without public pages must not carry X-Robots-Tag, got %q", tag)
 	}
 }
 

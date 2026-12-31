@@ -467,6 +467,9 @@ func (a *App) crawlerFile(path string) bool {
 	if len(a.indexablePages()) == 0 {
 		return false
 	}
+	if a.cfg.IndexNowKey != "" && path == a.indexNowPath() {
+		return true
+	}
 	return path == "/sitemap.xml" || path == "/llms.txt"
 }
 
@@ -561,9 +564,9 @@ func (a *App) handleSitemap(w http.ResponseWriter, r *http.Request) {
 // matters as much as noindex here: a cached copy would outlive a revoked link.
 func (a *App) noIndex(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Indexable pages go without it, and so do static assets: a stylesheet
-		// or a logo is not a page to keep out of an index, and the logo is what
-		// a search result shows as the site's icon.
+		// Indexable pages go without it, and so do static assets and crawler
+		// discovery files: a stylesheet, logo, robots.txt or sitemap is not a
+		// private page to keep out of a crawler's reach.
 		if !a.indexable(r.URL.Path) && !a.crawlerFile(r.URL.Path) && !strings.HasPrefix(r.URL.Path, staticPrefix) && r.URL.Path != faviconPath {
 			w.Header().Set("X-Robots-Tag", "noindex, nofollow, noarchive")
 		}

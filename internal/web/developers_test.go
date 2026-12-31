@@ -22,6 +22,12 @@ func TestDeveloperGuides(t *testing.T) {
 			t.Fatalf("legacy docs did not redirect for %s", base)
 		}
 		curl := html.UnescapeString(crawl(app, base+"curl").Body.String())
+		if !strings.Contains(curl, "<title>"+translate(locale, "dev_curl_search_title")+" · PlainMote</title>") {
+			t.Errorf("%s missing localized search title", base+"curl")
+		}
+		if !strings.Contains(curl, `<meta name="robots" content="index, follow, max-image-preview:large">`) {
+			t.Errorf("%s missing indexable robots meta tag", base+"curl")
+		}
 		if !strings.Contains(curl, translate(locale, "dev_curl_limited")) || !strings.Contains(curl, "Retry-After") {
 			t.Errorf("%s missing rate limit guidance", base+"curl")
 		}
@@ -33,6 +39,15 @@ func TestDeveloperGuides(t *testing.T) {
 		for _, enabled := range []bool{false, true} {
 			app.cfg.MCPCollaboration = enabled
 			mcp := html.UnescapeString(crawl(app, base+"mcp").Body.String())
+			if !strings.Contains(mcp, "<title>"+translate(locale, "dev_mcp_search_title")+" · PlainMote</title>") {
+				t.Errorf("%s missing localized search title", base+"mcp")
+			}
+			if !strings.Contains(mcp, `<meta name="robots" content="index, follow, max-image-preview:large">`) {
+				t.Errorf("%s missing indexable robots meta tag", base+"mcp")
+			}
+			if !strings.Contains(mcp, `<meta name="description" content="`+translate(locale, "dev_mcp_lede")+`">`) {
+				t.Errorf("%s missing localized description", base+"mcp")
+			}
 			for _, old := range []string{"/developers/api", "/api/v1", "HTTP API", "pmt_"} {
 				if strings.Contains(curl, old) || strings.Contains(mcp, old) {
 					t.Errorf("%s still advertises %s", base, old)
