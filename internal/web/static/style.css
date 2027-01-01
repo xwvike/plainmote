@@ -378,6 +378,8 @@ a:hover { color: var(--accent-d); text-decoration: underline; text-underline-off
 .lede { display: grid; gap: 6px; padding: 4px 0 2px; }
 .lede h1 { font-size: 27px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.25; }
 .lede p { font-size: 14.5px; color: var(--ink2); max-width: 66ch; }
+.lede p a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.lede p a:hover { color: var(--ink); }
 .paste-panel { --edh: clamp(220px, calc(100vh - 460px), 460px); }
 .ruled > .pt .upload-status { min-width: 0; }
 .ttl-picker { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }

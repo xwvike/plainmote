@@ -6,7 +6,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/xwvike/plainmote)
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/xwvike/plainmote) [![PlainMote MCP connector](https://glama.ai/mcp/connectors/io.github.xwvike/plainmote/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.xwvike/plainmote)
 
 PlainMote is a self-hosted file manager for sharing files with people and machines. Organize files, edit configs and compare versions in your browser. Give each recipient a separate link or connect an AI app over MCP to manage your files.
 
