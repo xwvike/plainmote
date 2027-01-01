@@ -12,7 +12,7 @@ PlainMote is a self-hosted file manager for sharing files with people and machin
 
 [Try PlainMote](https://plainmote.link/) · [Self-hosting guide](docs/deployment.md) · [Connect an AI app](docs/mcp.md)
 
-https://github.com/user-attachments/assets/c194f793-e171-4bc6-ae37-858510b06fc0
+https://github.com/user-attachments/assets/963ea55f-2100-4154-888d-4066f0ff5e57
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/files-dark.png">

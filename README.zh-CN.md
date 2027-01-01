@@ -10,7 +10,7 @@ PlainMote 是一个可自托管的文件管理与分享服务。在浏览器里�
 
 [在线体验](https://plainmote.link/zh-cn/) · [自部署](docs/deployment.zh-CN.md) · [连接 AI 应用](docs/mcp.zh-CN.md)
 
-https://github.com/user-attachments/assets/a57f9e54-5d94-4fdf-bfb7-1091034310eb
+https://github.com/user-attachments/assets/dba01deb-8b67-44fa-a212-0c234bcef7b9
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/files-zh-cn-dark.png">
