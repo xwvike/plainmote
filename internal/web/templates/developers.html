@@ -30,7 +30,7 @@
 
 {{define "developers-section"}}
     <div class="settings-body">
-    <div class="lede"><h1>{{template "dev-title" .}}</h1><p>{{template "dev-lede" .}}</p></div>
+    <div class="lede"><h1>{{template "dev-title" .}}</h1><p>{{template "dev-lede" .}}{{if eq .Section "dev-mcp"}} <a href="https://glama.ai/mcp/connectors/io.github.xwvike/plainmote" rel="noopener">Glama</a>{{end}}</p></div>
     {{if and (eq .Section "dev-curl") .Anonymous}}
     <nav class="dev-jumps" aria-label="{{tr .Locale "dev_title"}}">
       <a href="#link-writes">{{tr .Locale "dev_guide_writable"}}</a>
@@ -174,7 +174,6 @@
           </table></div>
         </div>
       </section>
-      <p class="hint"><a href="https://glama.ai/mcp/connectors/io.github.xwvike/plainmote" rel="noopener">Glama</a></p>
 
     {{end}}
     {{template "copy-status" .}}

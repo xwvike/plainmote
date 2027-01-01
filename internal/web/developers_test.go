@@ -48,6 +48,13 @@ func TestDeveloperGuides(t *testing.T) {
 			if !strings.Contains(mcp, `<meta name="description" content="`+translate(locale, "dev_mcp_lede")+`">`) {
 				t.Errorf("%s missing localized description", base+"mcp")
 			}
+			glama := `<a href="https://glama.ai/mcp/connectors/io.github.xwvike/plainmote" rel="noopener">Glama</a>`
+			if !strings.Contains(mcp, translate(locale, "dev_mcp_lede")+" "+glama) {
+				t.Errorf("%s missing Glama in the subtitle", base+"mcp")
+			}
+			if strings.Contains(curl, "glama.ai") || strings.Contains(curl, ">Glama<") {
+				t.Errorf("%s unexpectedly lists Glama", base+"curl")
+			}
 			for _, old := range []string{"/developers/api", "/api/v1", "HTTP API", "pmt_"} {
 				if strings.Contains(curl, old) || strings.Contains(mcp, old) {
 					t.Errorf("%s still advertises %s", base, old)
