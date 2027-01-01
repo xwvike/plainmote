@@ -6,6 +6,8 @@
 
 English | [简体中文](README.zh-CN.md)
 
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/xwvike/plainmote)
+
 PlainMote is a self-hosted file manager for sharing files with people and machines. Organize files, edit configs and compare versions in your browser. Give each recipient a separate link or connect an AI app over MCP to manage your files.
 
 [Try PlainMote](https://plainmote.link/) · [Self-hosting guide](docs/deployment.md) · [Connect an AI app](docs/mcp.md)
